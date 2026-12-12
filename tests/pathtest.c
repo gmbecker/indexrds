@@ -1,0 +1,161 @@
+#include <stdio.h>
+#include <inttypes.h>
+#include "../src/rdsipath.c"
+
+static const char *axis_str(rdsipath_axis_t a) {
+    switch (a) {
+        case CHILD:      return "/";
+        case DESCENDENT: return "//";
+        default:         return "?";
+    }
+}
+
+static const char *name_type_str(rdsipath_name_type t) {
+    switch (t) {
+        case NAME_BARE:        return "BARE";
+        case NAME_ATED:        return "ATED";
+        case NAME_QUOTED:      return "QUOTED";
+        case NAME_ATED_QUOTED: return "ATED_QUOTED";
+        case WILDCARD:         return "WILDCARD";
+        case PARENT:           return "PARENT";
+        case HERE:             return "HERE";
+        case NO_NAME:          return "NO_NAME";
+        default:               return "BAD";
+    }
+}
+
+static const char *op_str(rdsipath_pred_type_t op) {
+    switch (op) {
+        case PATHEQUAL:   return "=";
+        case PATHNEQUAL:  return "!=";
+        case PATHGRTHAN:  return ">";
+        case PATHLTHAN:   return "<";
+        case PATHGEQTHAN: return ">=";
+        case PATHLEQTHAN: return "<=";
+        case PATHPOS:     return "POS";
+        case PATHNMEXIST: return "NMEXIST";
+        case PATHATEXIST: return "ATEXIST";
+        default:          return "?";
+    }
+}
+
+static const char *chain_str(rdsipath_chain_type_t c) {
+    switch (c) {
+        case NO_CHAIN: return "NONE";
+        case PATHAND:  return "AND";
+        case PATHOR:   return "OR";
+        default:       return "?";
+    }
+}
+
+static void dump_parsed(const rdsipath_stream_t *s) {
+    for (uint32_t i = 0; i < s->nsteps; i++) {
+        rdsipath_step_t *st = &s->step_table[i];
+        printf("    step[%u]: axis=%s name=%s", i, axis_str(st->axis), name_type_str(st->name.type));
+        if (st->name.type == NAME_BARE || st->name.type == NAME_QUOTED ||
+            st->name.type == NAME_ATED || st->name.type == NAME_ATED_QUOTED) {
+            printf("(\"%.*s\")", (int)st->name.len, s->stream + st->name.start);
+        }
+        printf(" preds=%u\n", st->n_predicates);
+        for (uint32_t j = 0; j < st->n_predicates; j++) {
+            rdsipath_predicate_t *p = &s->pred_table[st->first_pred_offset + j];
+            printf("      pred[%u]: chain=%s lhs=%s", j, chain_str(p->chain_op), name_type_str(p->lhs.type));
+            if (p->lhs.type != NO_NAME && p->lhs.start != UINT64_MAX) {
+                printf("(\"%.*s\")", (int)p->lhs.len, s->stream + p->lhs.start);
+            }
+            printf(" op=%s", op_str(p->op));
+            if (p->rhs.type == STRING) {
+                printf(" rhs=STR(\"%.*s\")", (int)p->rhs.len, s->stream + p->rhs.start);
+            } else if (p->rhs.type == NUMVALUE) {
+                printf(" rhs=NUM(%" PRId64 ")", p->rhs.num_val);
+            }
+            printf("\n");
+        }
+    }
+}
+
+typedef struct {
+    const char *label;
+    const char *path;
+    int expect_ok;
+    uint32_t expect_steps;
+    uint32_t expect_preds;
+} test_case_t;
+
+int main(int argc, char **argv) {
+    int verbose = (argc > 1 && strcmp(argv[1], "-v") == 0);
+    test_case_t cases[] = {
+        /* Valid cases */
+        {"simple child path",          "/a/b/c",                                                  1, 3, 0},
+        {"R dot/underscore names",     "/df/Sepal.Length/.hidden/..1",                            1, 4, 0},
+        {"descendant + wildcard",      "//results/*",                                             1, 2, 0},
+        {"parent and here",            "/a/b/.././c",                                             1, 5, 0},
+        {"quoted names + empty",       "/'my list'/\"col 1\"/\"\"",                               1, 3, 0},
+        {"at-ed bare and quoted",      "/tbl/@children/@'my slot'",                               1, 3, 0},
+        {"positional + chained []",    "/a[2]/b[1][10]",                                          1, 2, 3},
+        {"existence predicates",       "//df[col3]['my col'][@class][@'my attr']",                1, 1, 4},
+        {"eq single-quoted str",       "//*[@type = 'REALSXP']",                                  1, 1, 1},
+        {"eq-eq double-quoted str",    "//*[@type == \"INTSXP\"]",                                1, 1, 1},
+        {"neq int",                    "//*[@length != 0]",                                       1, 1, 1},
+        {"gt / gte / lt / lte",        "//*[@length > 10][@length >= 10][@length < 50][@length <= 50]", 1, 1, 4},
+        {"and chain",                  "//*[@type = 'REALSXP' and @length > 100]",                1, 1, 2},
+        {"or + and chain",             "//df[col3 or @length <= 10 and @type != 'NILSXP']",       1, 1, 3},
+        {"predicate-only step",        "//[@length = 5]",                                         1, 1, 1},
+        {"whitespace tolerance",       "/ a / b [ @length >= 10 and @type = 'VECSXP' ]",          1, 2, 2},
+        {"negative int rhs",           "//*[@val = -42]",                                         1, 1, 1},
+        {"int64 rhs > 2^32",           "//*[@length > 5000000000]",                               1, 1, 1},
+
+        /* Invalid cases */
+        {"ERR: no leading axis",       "a/b",                                                     0, 0, 0},
+        {"ERR: trailing slash",        "/a/",                                                     0, 0, 0},
+        {"ERR: unclosed quote",        "/'foo",                                                   0, 0, 0},
+        {"ERR: mismatched quote",      "/\"foo'",                                                 0, 0, 0},
+        {"ERR: bare trailing @",       "/@",                                                      0, 0, 0},
+        {"ERR: empty @ before [",      "/@[1]",                                                   0, 0, 0},
+        {"ERR: unclosed bracket",      "/a[1",                                                    0, 0, 0},
+        {"ERR: empty bracket",         "/a[]",                                                    0, 0, 0},
+        {"ERR: missing rhs",           "/a[@length =]",                                           0, 0, 0},
+        {"ERR: bad operator",          "/a[@length ~= 5]",                                        0, 0, 0},
+        {"ERR: unclosed rhs quote",    "/a[@type = 'REALSXP]",                                    0, 0, 0},
+        {"ERR: dangling and",          "/a[@length > 5 and]",                                     0, 0, 0},
+        {"ERR: unquoted str rhs",      "/a[@type = REALSXP]",                                     0, 0, 0},
+        {"ERR: trailing garbage",      "/a[1]foo",                                                0, 0, 0},
+    };
+
+    size_t n = sizeof(cases) / sizeof(cases[0]);
+    int passed = 0, failed = 0;
+
+    for (size_t i = 0; i < n; i++) {
+        test_case_t *tc = &cases[i];
+        rdsipath_stream_t *s = rdsipath_stream_init(tc->path);
+        if (!s) {
+            printf("[FAIL] %-28s  init returned NULL for \"%s\"\n", tc->label, tc->path);
+            failed++;
+            continue;
+        }
+        int ret = rdsipath_parse(s);
+        int ok;
+        if (tc->expect_ok) {
+            ok = (ret == 0 && s->curpos == s->max_pos &&
+                  s->nsteps == tc->expect_steps && s->npreds == tc->expect_preds);
+        } else {
+            ok = (ret != 0);
+        }
+
+        if (ok) {
+            printf("[PASS] %-28s  \"%s\"\n", tc->label, tc->path);
+            if (verbose && tc->expect_ok) dump_parsed(s);
+            passed++;
+        } else {
+            printf("[FAIL] %-28s  \"%s\"\n", tc->label, tc->path);
+            printf("       ret=%d curpos=%" PRIu64 "/%" PRIu64 " steps=%u (exp %u) preds=%u (exp %u)\n",
+                   ret, s->curpos, s->max_pos, s->nsteps, tc->expect_steps, s->npreds, tc->expect_preds);
+            if (tc->expect_ok || s->nsteps > 0) dump_parsed(s);
+            failed++;
+        }
+        rdsipath_free_stream(s);
+    }
+
+    printf("\nSummary: %d passed, %d failed (total %zu)\n", passed, failed, n);
+    return failed ? 1 : 0;
+}

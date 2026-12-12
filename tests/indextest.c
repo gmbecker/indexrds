@@ -1,0 +1,162 @@
+#include <stdio.h>
+#include <inttypes.h>
+#include <signal.h>
+#include <execinfo.h>
+#include <unistd.h>
+#include "../src/indexrds.h"
+
+static void crash_handler(int sig) {
+    void *bt[32];
+    int n = backtrace(bt, 32);
+    fprintf(stderr, "Caught signal %d:\n", sig);
+    backtrace_symbols_fd(bt, n, STDERR_FILENO);
+    _exit(128 + sig);
+}
+
+rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode file_type);
+void free_rdsi_input(rdsi_input_t *stream);
+
+static const char *sxp_label(uint32_t sxp) {
+    switch (sxp) {
+        case NILSXP:            return "NILSXP";
+        case SYMSXP:            return "SYMSXP";
+        case LISTSXP:           return "LISTSXP";
+        case CLOSXP:            return "CLOSXP";
+        case ENVSXP:            return "ENVSXP";
+        case PROMSXP:           return "PROMSXP";
+        case LANGSXP:           return "LANGSXP";
+        case SPECIALSXP:        return "SPECIALSXP";
+        case BUILTINSXP:        return "BUILTINSXP";
+        case CHARSXP:           return "CHARSXP";
+        case LGLSXP:            return "LGLSXP";
+        case INTSXP:            return "INTSXP";
+        case REALSXP:           return "REALSXP";
+        case CPLXSXP:           return "CPLXSXP";
+        case STRSXP:            return "STRSXP";
+        case DOTSXP:            return "DOTSXP";
+        case VECSXP:            return "VECSXP";
+        case EXPRSXP:           return "EXPRSXP";
+        case BCODESXP:          return "BCODESXP";
+        case EXTPTRSXP:         return "EXTPTRSXP";
+        case WEAKREFSXP:        return "WEAKREFSXP";
+        case RAWSXP:            return "RAWSXP";
+        case S4SXP:             return "S4SXP";
+        case REFSXP:            return "REFSXP";
+        case NILVALUE_SXP:      return "NILVALUE_SXP";
+        case GLOBALENV_SXP:     return "GLOBALENV_SXP";
+        case UNBOUNDVALUE_SXP:  return "UNBOUNDVALUE_SXP";
+        case MISSINGARG_SXP:    return "MISSINGARG_SXP";
+        case BASENAMESPACE_SXP: return "BASENAMESPACE_SXP";
+        case NAMESPACESXP:      return "NAMESPACESXP";
+        case PACKAGESXP:        return "PACKAGESXP";
+        case PERSISTSXP:        return "PERSISTSXP";
+        case EMPTYENV_SXP:      return "EMPTYENV_SXP";
+        case BASEENV_SXP:       return "BASEENV_SXP";
+        case ALTREP_SXP:        return "ALTREP_SXP";
+        default:                return "UNKNOWN";
+    }
+}
+
+int main(int argc, char **argv) {
+    signal(SIGSEGV, crash_handler);
+    signal(SIGBUS, crash_handler);
+    const char *path = (argc > 1) ? argv[1] : "tests/data/test.rds";
+
+    rdsi_input_t *stream = create_rdsi_stream(path, raw);
+    if (!stream) {
+        fprintf(stderr, "Failed to open stream for %s\n", path);
+        return 1;
+    }
+
+    rdsi_index_t *index = build_rdsi_index(stream);
+    if (!index) {
+        fprintf(stderr, "build_rdsi_index returned NULL (allocation failure)\n");
+        free_rdsi_input(stream);
+        return 1;
+    }
+
+    offset end_pos = stream->position(stream);
+
+    printf("=== Header ===\n");
+    printf("file:               %s\n", path);
+    printf("serial_mode:        %c\n", (char)index->header.serial_mode);
+    printf("serial_format_vers: %d\n", index->header.serial_format_vers);
+    printf("encod_str:          %s (%d bytes)\n",
+           index->header.encod_str ? (const char *)index->header.encod_str : "(none)",
+           index->header.encod_str_bytes);
+    printf("data_start_voffset: %" PRIu64 "\n", index->header.data_start_voffset);
+    printf("target_size:        %" PRIu64 "\n", index->header.target_size);
+    printf("stream end_pos:     %" PRIu64 " (%s)\n", end_pos,
+           end_pos == index->header.target_size ? "EXACT EOF MATCH" : "MISMATCH!");
+
+    printf("\n=== Status ===\n");
+    printf("first_error.code:   %d\n", (int)index->first_error.err_code);
+    if (index->first_error.err_code != RDSI_SUCCESS) {
+        printf("first_error.offset: %" PRIu64 "\n", index->first_error.fail_voffset);
+        printf("first_error.msg:    %s\n", index->first_error.msg);
+    }
+
+    printf("\n=== Summary ===\n");
+    printf("n_elts:             %" PRId64 "\n", index->elt_table.n_elts);
+    printf("n_refs:             %" PRId64 "\n", index->ref_table.n_refs);
+    printf("n_names:            %" PRId64 "\n", index->name_table.n_names);
+    printf("pool_nbytes:        %" PRId64 "\n", index->string_pool.pool_nbytes);
+    printf("names_ref_idx:      %" PRIu64 "\n", index->names_ref_idx);
+
+    printf("\n=== Element Table (%" PRId64 " rows) ===\n", index->elt_table.n_elts);
+    for (int64_t i = 0; i < index->elt_table.n_elts; i++) {
+        rdsi_elt_row_t *r = &index->elt_table.elt_table[i];
+        uint32_t sxp = r->packed_flags & 0xFFu;
+        printf("[%2" PRId64 "] %-16s len=%-4" PRId64 " kids=%-4" PRId64 " voff=[%" PRIu64 ", %" PRIu64 ")",
+               i, sxp_label(sxp), r->length, r->n_kids,
+               r->payload_start_voffset, r->payload_end_voffset);
+        if (r->attrib_start_voffset != UINT64_MAX) {
+            printf(" attr=[%" PRIu64 ", %" PRIu64 ")", r->attrib_start_voffset, r->attrib_end_voffset);
+        }
+        if (r->first_names_idx != UINT64_MAX) {
+            printf(" names_idx=%" PRIu64, r->first_names_idx);
+        }
+        if (r->first_elt_idx != UINT64_MAX) {
+            printf(" first_kid=%" PRIu64, r->first_elt_idx);
+        }
+        if (r->ref_row_idx != 0) {
+            printf(" ref=%" PRIu64, r->ref_row_idx);
+        }
+        if (r->parent_idx != UINT64_MAX) {
+            printf(" parent=%" PRIu64, r->parent_idx);
+        }
+        printf("\n");
+    }
+
+    printf("\n=== Ref Table (%" PRId64 " rows) ===\n", index->ref_table.n_refs);
+    for (int64_t i = 0; i < index->ref_table.n_refs; i++) {
+        rdsi_ref_row_t *rf = &index->ref_table.ref_table[i];
+        printf("[%2" PRId64 "] ref_idx=%" PRId64 " kind=%u voff=%" PRIu64,
+               i, rf->ref_index, (unsigned)rf->ref_kind, rf->ref_voffset);
+        if (rf->str_pool_offset != UINT64_MAX && rf->str_nbytes >= 0) {
+            printf(" str=\"%.*s\"", (int)rf->str_nbytes,
+                   (const char *)(index->string_pool.pool + rf->str_pool_offset));
+        }
+        printf("\n");
+    }
+
+    printf("\n=== Name Table (%" PRId64 " rows) ===\n", index->name_table.n_names);
+    for (int64_t i = 0; i < index->name_table.n_names; i++) {
+        rdsi_name_row_t *nm = &index->name_table.name_table[i];
+        if (nm->str_offset != UINT64_MAX && nm->str_nbytes >= 0) {
+            printf("[%2" PRId64 "] \"%.*s\" (off=%" PRIu64 ", len=%" PRId64 ")\n",
+                   i, (int)nm->str_nbytes,
+                   (const char *)(index->string_pool.pool + nm->str_offset),
+                   nm->str_offset, nm->str_nbytes);
+        } else {
+            printf("[%2" PRId64 "] <empty/NA> (len=%" PRId64 ")\n", i, nm->str_nbytes);
+        }
+    }
+
+    int exit_code = (index->first_error.err_code == RDSI_SUCCESS &&
+                     end_pos == index->header.target_size) ? 0 : 1;
+
+    free_rdsi_index(index);
+    free_rdsi_input(stream);
+    return exit_code;
+}
