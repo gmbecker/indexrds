@@ -97,33 +97,47 @@ int main(int argc, char **argv) {
     }
 
     printf("\n=== Summary ===\n");
+    printf("sizeof(elt_row):    %zu bytes\n", sizeof(rdsi_elt_row_t));
     printf("n_elts:             %" PRId64 "\n", index->elt_table.n_elts);
     printf("n_refs:             %" PRId64 "\n", index->ref_table.n_refs);
     printf("n_names:            %" PRId64 "\n", index->name_table.n_names);
     printf("pool_nbytes:        %" PRId64 "\n", index->string_pool.pool_nbytes);
-    printf("names_ref_idx:      %" PRIu64 "\n", index->names_ref_idx);
+    printf("names_ref_idx:      %" PRIu32 "\n", index->names_ref_idx);
 
     printf("\n=== Element Table (%" PRId64 " rows) ===\n", index->elt_table.n_elts);
     for (int64_t i = 0; i < index->elt_table.n_elts; i++) {
         rdsi_elt_row_t *r = &index->elt_table.elt_table[i];
         uint32_t sxp = r->packed_flags & 0xFFu;
-        printf("[%2" PRId64 "] %-16s len=%-4" PRId64 " kids=%-4" PRId64 " voff=[%" PRIu64 ", %" PRIu64 ")",
+        printf("[%2" PRId64 "] %-16s len=%-4" PRId64 " kids=%-4" PRIu32 " voff=[%" PRIu64 ", %" PRIu64 ")",
                i, sxp_label(sxp), r->length, r->n_kids,
                r->payload_start_voffset, r->payload_end_voffset);
         if (r->attrib_start_voffset != UINT64_MAX) {
             printf(" attr=[%" PRIu64 ", %" PRIu64 ")", r->attrib_start_voffset, r->attrib_end_voffset);
         }
-        if (r->first_names_idx != UINT64_MAX) {
-            printf(" names_idx=%" PRIu64, r->first_names_idx);
+        if (r->first_attr_elt_idx != RDSI_NO_IDX) {
+            printf(" attrs=%" PRIu32 "(%" PRIu32 ")", r->first_attr_elt_idx, r->n_attrib);
         }
-        if (r->first_elt_idx != UINT64_MAX) {
-            printf(" first_kid=%" PRIu64, r->first_elt_idx);
+        if (r->attr_tag_ref_idx != RDSI_NO_IDX && r->attr_tag_ref_idx >= 1 &&
+            (int64_t)r->attr_tag_ref_idx <= index->ref_table.n_refs) {
+            rdsi_ref_row_t *tag_rf = &index->ref_table.ref_table[r->attr_tag_ref_idx - 1];
+            if (tag_rf->str_pool_offset != UINT64_MAX && tag_rf->str_nbytes >= 0) {
+                printf(" @%.*s", (int)tag_rf->str_nbytes,
+                       (const char *)(index->string_pool.pool + tag_rf->str_pool_offset));
+            } else {
+                printf(" @ref%" PRIu32, r->attr_tag_ref_idx);
+            }
         }
-        if (r->ref_row_idx != 0) {
-            printf(" ref=%" PRIu64, r->ref_row_idx);
+        if (r->first_names_idx != RDSI_NO_IDX) {
+            printf(" names_idx=%" PRIu32, r->first_names_idx);
         }
-        if (r->parent_idx != UINT64_MAX) {
-            printf(" parent=%" PRIu64, r->parent_idx);
+        if (r->first_elt_idx != RDSI_NO_IDX) {
+            printf(" first_kid=%" PRIu32, r->first_elt_idx);
+        }
+        if (r->ref_row_idx != RDSI_NO_IDX) {
+            printf(" ref=%" PRIu32, r->ref_row_idx);
+        }
+        if (r->parent_idx != RDSI_NO_IDX) {
+            printf(" parent=%" PRIu32, r->parent_idx);
         }
         printf("\n");
     }
@@ -131,7 +145,7 @@ int main(int argc, char **argv) {
     printf("\n=== Ref Table (%" PRId64 " rows) ===\n", index->ref_table.n_refs);
     for (int64_t i = 0; i < index->ref_table.n_refs; i++) {
         rdsi_ref_row_t *rf = &index->ref_table.ref_table[i];
-        printf("[%2" PRId64 "] ref_idx=%" PRId64 " kind=%u voff=%" PRIu64,
+        printf("[%2" PRId64 "] ref_idx=%" PRIu32 " kind=%u voff=%" PRIu64,
                i, rf->ref_index, (unsigned)rf->ref_kind, rf->ref_voffset);
         if (rf->str_pool_offset != UINT64_MAX && rf->str_nbytes >= 0) {
             printf(" str=\"%.*s\"", (int)rf->str_nbytes,

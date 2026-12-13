@@ -98,6 +98,7 @@ typedef enum {
 } rdsi_return_t;
 
 typedef uint64_t offset;
+#define RDSI_NO_IDX UINT32_MAX
 
 #define ERR_BUFF_SIZE 256
 // length cutoff for VECSXP/EXPRSXP - only capture names
@@ -133,11 +134,11 @@ typedef struct {
 } rdsi_header_t;
 
 typedef struct {
-    int64_t ref_index;
-    uint8_t ref_kind;
     offset str_pool_offset; // UINT64_MAX for nonstring
-    int64_t str_nbytes; // -1 for nonstring
     offset ref_voffset; //into RDS file, UINT64_MAX for strings
+    int64_t str_nbytes; // -1 for nonstring
+    uint32_t ref_index;
+    uint8_t ref_kind;
 } rdsi_ref_row_t;
 
 typedef struct {
@@ -147,21 +148,22 @@ typedef struct {
 } rdsi_ref_table_t;
 
 typedef struct {
-    uint32_t packed_flags; // SEXPTYPE and flags for this object
     offset payload_start_voffset; // start of root obj in RDS
     offset payload_end_voffset;
-    int64_t length; //XLENGTH - R_xlen_t is signed int64
-    offset first_attr_elt_idx; // UINT64_MAX for no attributes
-    uint32_t n_attrib;
     offset attrib_start_voffset; // for slicing into the serialized object
     offset attrib_end_voffset;
-    offset attr_tag_ref_idx;  // 0 for elt that isn't something's attribute, SYMSXP ref idx for attribs
-    offset first_names_idx; //additional offset after header->name_table_offset
-    int64_t n_kids; // Number of direct children
     offset first_elt_voffset; // UINT64_MAX for no elements.
-    offset first_elt_idx; //index in elt_table for first kid
-    offset ref_row_idx; // 0 for not a reference
-    offset parent_idx; // UINT64_MAX for no parent
+    int64_t length; //XLENGTH - R_xlen_t is signed int64
+    uint32_t packed_flags; // SEXPTYPE and flags for this object
+    // all _idx fields use RDSI_NO_IDX as the none/not-applicable flag
+    uint32_t first_attr_elt_idx;
+    uint32_t n_attrib;
+    uint32_t attr_tag_ref_idx;
+    uint32_t first_names_idx;
+    uint32_t n_kids;
+    uint32_t first_elt_idx;
+    uint32_t ref_row_idx;
+    uint32_t parent_idx;
 } rdsi_elt_row_t;
 
 typedef struct {
@@ -215,7 +217,7 @@ typedef struct rdsi_index {
     rdsi_name_table_t name_table;
     rdsi_string_pool_t string_pool;
     rdsi_error_t first_error; // first_error.err_code == RDSI_SUCCESS (0) means no error
-    offset names_ref_idx; // index in ref table for "names" 
+    uint32_t names_ref_idx; // index in ref table for "names" (RDSI_NO_IDX if not seen)
 } rdsi_index_t;
 
 int write_rdsi_file(rdsi_index_t *index, FILE *fp); 
@@ -225,15 +227,15 @@ rdsi_index_t * build_rdsi_index(rdsi_input_t *stream);
 int build_zran_index(const char *gzfile, rdsi_seek_table_t *seek_table);
 int build_bgzf_index(const char *bgzffile, rdsi_seek_table_t *seek_table);
 
-offset ref_row_add(rdsi_index_t *rdsi, rdsi_ref_row_t *ref);
-rdsi_return_t elt_row_add(rdsi_index_t *rdsi, rdsi_elt_row_t *elt, offset row_idx);
+uint32_t ref_row_add(rdsi_index_t *rdsi, rdsi_ref_row_t *ref);
+rdsi_return_t elt_row_add(rdsi_index_t *rdsi, rdsi_elt_row_t *elt, uint32_t row_idx);
 rdsi_return_t name_entry_add(rdsi_index_t *rdsi, offset str_pool_offset, int64_t str_nbytes);
 // UINT64_MAX for failure.
 rdsi_return_t string_entry_add(rdsi_index_t *rdsi, const uint8_t *str, int32_t nbytes);
 rdsi_return_t seek_entry_add(rdsi_index_t *rdsi, const uint8_t *seek_row);
 
 // consume item and maybe add to element table
-rdsi_return_t read_item(rdsi_input_t *stream, rdsi_index_t *rdsi, offset row_idx, offset parent_idx, bool skip);
+rdsi_return_t read_item(rdsi_input_t *stream, rdsi_index_t *rdsi, uint32_t row_idx, uint32_t parent_idx, bool skip);
 // called from read_item to ensure contiguous array of elts for children of read item.
 int64_t reserve_child_elt_rows(rdsi_index_t *rdsi, int64_t n_kids);
 
@@ -335,5 +337,39 @@ typedef struct rdsipath {
   uint32_t npreds;
   uint32_t max_npred;
 } rdsipath_stream_t;
+
+// inflect is inflection point where it changes from doubling to x1.2
+static inline rdsi_return_t rdsi_grow_array(void **array, uint64_t curused, uint32_t *curmax, uint64_t n_new, size_t eltsize, uint32_t inflect){
+    uint64_t needed = curused + n_new;
+    // if needed is bigger than the structs themselves can handle, error immediately
+    if (needed > (uint64_t) UINT32_MAX - 1) return RDSI_UNSUPPORTED_ERR;
+    uint64_t newmax = *curmax;
+
+    if (needed <= newmax)
+        return RDSI_SUCCESS;
+
+    if (newmax == 0) newmax = 4;
+
+    while (newmax < needed) {
+        newmax += (newmax < inflect ? newmax : newmax / 5 + 1);
+    }
+    // max we're allowed to allocate, UINT32_MAX is a sentinel
+    // already guaranteed needed < UINT32_MAX -1
+    if (newmax > UINT32_MAX - 1) {
+        newmax = UINT32_MAX - 1;
+    } 
+    void *new_array = realloc(*array, (size_t) (newmax * eltsize));
+    if (!new_array) {
+        return RDSI_MEM_ERR;
+    }
+    *array = new_array;
+    *curmax = (uint32_t) newmax;
+    return RDSI_SUCCESS;
+}
+
+// array, current allocation, needed count, pt to change from doubling to x1.2
+#define RDSI_MAYBE_GROW(array, curused, curmax, req, inflect) \
+rdsi_grow_array((void **)&(array), (curused), &(curmax), (req), sizeof(*(array)), (inflect)) 
+
 
 #endif // INDEXRDS_H

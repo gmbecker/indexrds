@@ -80,9 +80,9 @@ int rdsipath_parse(rdsipath_stream_t *stream) {
 // safe even for corrupt partially initialized streams
 void rdsipath_free_stream(rdsipath_stream_t *stream) {
   if (!stream) return;
-  if (stream->stream) free(stream->stream);
-  if (stream->step_table) free(stream->step_table);
-  if (stream->pred_table) free(stream->pred_table);
+  free(stream->stream);
+  free(stream->step_table);
+  free(stream->pred_table);
   free(stream);
 }
 // return number of characters consumed, stream->curpos is updated in place
@@ -116,13 +116,8 @@ offset consume_name(rdsipath_stream_t *stream,
 }
 
 int add_path_step(rdsipath_stream_t *stream, rdsipath_step_t new_step) {
-  if (stream->nsteps >= stream->max_steps) {
-    uint32_t new_max = (stream->max_steps == 0) ? 2 : stream->max_steps * 2;
-    rdsipath_step_t *new_step_table = (rdsipath_step_t*)realloc(stream->step_table, new_max * sizeof(rdsipath_step_t));
-    if (!new_step_table) return -1;
-    stream->step_table = new_step_table;
-    stream->max_steps = new_max;
-  }
+  rdsi_return_t failure = RDSI_MAYBE_GROW(stream->step_table, stream->nsteps, stream->max_steps, 1, 256);
+  if (failure) return -1;
   stream->step_table[stream->nsteps] = new_step;
   stream->nsteps += 1;
   return 0;
@@ -398,17 +393,8 @@ int add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpr
 }
 
 int grow_pred_table(rdsipath_stream_t *stream, offset new_pred_idx) {
-  if (new_pred_idx < stream->max_npred)  return 0;
-  offset newsize = (stream->max_npred == 0) ? 4 : stream->max_npred * 2;
-  rdsipath_predicate_t *safety;
-  while (new_pred_idx >= stream->max_npred) {
-    safety = realloc(stream->pred_table,
-                                 newsize * sizeof(rdsipath_predicate_t));
-    if (safety == NULL)  return -1;
-    stream->pred_table = safety;
-    stream->max_npred = newsize;
-    newsize *= 2;
-  }
+  rdsi_return_t failure = RDSI_MAYBE_GROW(stream->pred_table, new_pred_idx, stream->max_npred, 1, 256);
+  if (failure) return -1;
   return 0;
 }
 
