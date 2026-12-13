@@ -74,6 +74,29 @@
 [PASS] int64 rhs > 2^32              "//*[@length > 5000000000]"
     step[0]: axis=// name=WILDCARD preds=1
       pred[0]: chain=NONE lhs=ATED("length") op=> rhs=NUM(5000000000)
+[PASS] step_table growth (10)        "/s1/s2/s3/s4/s5/s6/s7/s8/s9/s10"
+    step[0]: axis=/ name=BARE("s1") preds=0
+    step[1]: axis=/ name=BARE("s2") preds=0
+    step[2]: axis=/ name=BARE("s3") preds=0
+    step[3]: axis=/ name=BARE("s4") preds=0
+    step[4]: axis=/ name=BARE("s5") preds=0
+    step[5]: axis=/ name=BARE("s6") preds=0
+    step[6]: axis=/ name=BARE("s7") preds=0
+    step[7]: axis=/ name=BARE("s8") preds=0
+    step[8]: axis=/ name=BARE("s9") preds=0
+    step[9]: axis=/ name=BARE("s10") preds=0
+[PASS] pred_table growth (10)        "/a[1][2][3][4][5][6][7][8][9][10]"
+    step[0]: axis=/ name=BARE("a") preds=10
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(1)
+      pred[1]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(2)
+      pred[2]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(3)
+      pred[3]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(4)
+      pred[4]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(5)
+      pred[5]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(6)
+      pred[6]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(7)
+      pred[7]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(8)
+      pred[8]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(9)
+      pred[9]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(10)
 [PASS] ERR: no leading axis          "a/b"
 [PASS] ERR: trailing slash           "/a/"
 [PASS] ERR: unclosed quote           "/'foo"
@@ -89,4 +112,4 @@
 [PASS] ERR: unquoted str rhs         "/a[@type = REALSXP]"
 [PASS] ERR: trailing garbage         "/a[1]foo"
 
-Summary: 32 passed, 0 failed (total 32)
+Summary: 34 passed, 0 failed (total 34)

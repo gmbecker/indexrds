@@ -10,7 +10,7 @@ static const char *axis_str(rdsipath_axis_t a) {
     }
 }
 
-static const char *name_type_str(rdsipath_name_type t) {
+static const char *name_type_str(rdsipath_name_type_t t) {
     switch (t) {
         case NAME_BARE:        return "BARE";
         case NAME_ATED:        return "ATED";
@@ -104,6 +104,8 @@ int main(int argc, char **argv) {
         {"whitespace tolerance",       "/ a / b [ @length >= 10 and @type = 'VECSXP' ]",          1, 2, 2},
         {"negative int rhs",           "//*[@val = -42]",                                         1, 1, 1},
         {"int64 rhs > 2^32",           "//*[@length > 5000000000]",                               1, 1, 1},
+        {"step_table growth (10)",     "/s1/s2/s3/s4/s5/s6/s7/s8/s9/s10",                         1, 10, 0},
+        {"pred_table growth (10)",     "/a[1][2][3][4][5][6][7][8][9][10]",                       1, 1, 10},
 
         /* Invalid cases */
         {"ERR: no leading axis",       "a/b",                                                     0, 0, 0},

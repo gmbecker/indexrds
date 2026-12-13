@@ -435,6 +435,8 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
                 }
                 new_row.ref_row_idx = tmp;
             }
+            if (new_row.ref_row_idx > index->ref_table.n_refs)
+                return rdsi_ok_or_fail(start_voffset, index, RDSI_FORMAT_ERR, "Bad Format - REFSXP index out of range");
             new_row.payload_end_voffset = stream->position(stream);
             break;
         // these go into the reference table
@@ -737,8 +739,11 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
         new_row.length = (int64_t) length;
         tmppos = stream->position(stream);
         if (length > 0) {
-            snprintf(errmsgbuff, sizeof(errmsgbuff), "Read Failure - failed to skip %llu bytes of SEXPTYPE %d payload", (unsigned long long) length * valsize, (int)type);
-            failure = rdsi_ok_or_fail(tmppos, index, stream->skip(stream, length * valsize), errmsgbuff);
+            if ((uint64_t) length > UINT64_MAX / (uint64_t) valsize)
+                return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - atomic vector byte length overflow");
+            uint64_t skip_bytes = (uint64_t) length * (uint64_t) valsize;
+            snprintf(errmsgbuff, sizeof(errmsgbuff), "Read Failure - failed to skip %llu bytes of SEXPTYPE %d payload", (unsigned long long) skip_bytes, (int)type);
+            failure = rdsi_ok_or_fail(tmppos, index, stream->skip(stream, skip_bytes), errmsgbuff);
             if (failure) return failure;
         }
         new_row.payload_end_voffset = stream->position(stream);
@@ -878,7 +883,8 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
 
 // return newly added 1-based index or RDSI_NO_IDX for failure
 uint32_t ref_row_add(rdsi_index_t *index, rdsi_ref_row_t *new_row){
-    rdsi_return_t failure = RDSI_MAYBE_GROW(index->ref_table.ref_table, index->ref_table.n_refs, index->ref_table.max_n_refs, 1, 16384);
+    rdsi_return_t failure;
+    RDSI_MAYBE_GROW(index->ref_table.ref_table, index->ref_table.n_refs, index->ref_table.max_n_refs, 1, 16384, failure);
     if (failure) return RDSI_NO_IDX;
     uint32_t next_idx = index->ref_table.n_refs;
     // 1 indexed
@@ -892,38 +898,19 @@ uint32_t ref_row_add(rdsi_index_t *index, rdsi_ref_row_t *new_row){
 // *always* add nrows to array, returns start index or RDSI_NO_IDX on failure
 uint32_t elt_reserve_rows(rdsi_index_t *index, uint64_t nrows, uint32_t curstart) {
     uint64_t start = (curstart == RDSI_NO_IDX) ? (uint64_t) index->elt_table.n_elts : (uint64_t) curstart;
-    if (start + nrows >= (uint64_t) UINT32_MAX)
-        return RDSI_NO_IDX;
-    if (start + nrows > (uint64_t) index->elt_table.n_elts)
-        index->elt_table.n_elts = (int64_t) (start + nrows);
-    if (start + nrows <= (uint64_t) index->elt_table.max_n_elts) 
-        return (uint32_t) start; // no growth needed
-    uint64_t newmax = (uint64_t) index->elt_table.max_n_elts;
-    uint64_t needed = start + nrows - newmax;
-    if (needed > 0) {
-        while (start + nrows > newmax) {
-            if (newmax == 0) {
-                newmax = needed;
-            } else if (newmax < 2000000) { 
-                newmax *= 2;
-            } else {
-                newmax += (uint64_t) ((double) newmax * 0.2);
-            }
-        }
-        rdsi_elt_row_t *safety = (rdsi_elt_row_t*) realloc(index->elt_table.elt_table, sizeof(rdsi_elt_row_t) * (size_t) newmax);
-        if(!safety) return RDSI_NO_IDX;
-    
-        index->elt_table.elt_table = safety;
-    }
-    index->elt_table.max_n_elts = (int64_t) newmax;
+    rdsi_return_t failure;
+    RDSI_MAYBE_GROW(index->elt_table.elt_table, start, index->elt_table.max_n_elts, nrows, 2000000, failure);
+    if (failure) return RDSI_NO_IDX;
+    if (start + nrows > index->elt_table.n_elts)
+        index->elt_table.n_elts = (uint32_t) (start + nrows);
     return (uint32_t) start;
 }
 
 rdsi_return_t elt_row_add(rdsi_index_t *index, rdsi_elt_row_t *newrow, uint32_t idx) {
     if (idx == RDSI_NO_IDX) {
-        if (index->elt_table.n_elts >= (int64_t) UINT32_MAX)
+        if (index->elt_table.n_elts >= UINT32_MAX - 1)
             return rdsi_ok_or_fail(newrow->payload_start_voffset, index, RDSI_MEM_ERR, "Index Failure - elt table exceeds 32-bit index limit");
-        idx = (uint32_t) index->elt_table.n_elts;
+        idx = index->elt_table.n_elts;
     }
     uint32_t idx_out = elt_reserve_rows(index, 1, idx);
     if(idx_out != idx) {
@@ -932,38 +919,25 @@ rdsi_return_t elt_row_add(rdsi_index_t *index, rdsi_elt_row_t *newrow, uint32_t 
         return rdsi_ok_or_fail(newrow->payload_start_voffset, index, RDSI_MEM_ERR, errmsgbuff);
     }
     index->elt_table.elt_table[idx_out] = *newrow;
-    if ((int64_t) idx_out + 1 > index->elt_table.n_elts)
-        index->elt_table.n_elts = (int64_t) idx_out + 1;
+    if (idx_out + 1 > index->elt_table.n_elts)
+        index->elt_table.n_elts = idx_out + 1;
     return RDSI_SUCCESS;
 }
 
 
 uint32_t name_reserve_rows(rdsi_index_t *index, uint32_t curstart, uint32_t newrows) {
-    uint64_t newmax = (uint64_t) index->name_table.max_n_names;
     uint64_t start = (curstart == RDSI_NO_IDX) ? (uint64_t) index->name_table.n_names : (uint64_t) curstart;
-    if (start + newrows >= (uint64_t) UINT32_MAX)
-        return RDSI_NO_IDX;
-    while(newmax < start + newrows) {
-        if (newmax == 0) newmax = 20;
-        else if (newmax < 4096) {
-            newmax *= 2;
-        } else {
-            newmax += (uint64_t) ((double) newmax * 0.25); // up to 25% growth
-        }
-    }
-    if (newmax > (uint64_t) index->name_table.max_n_names) {
-        rdsi_name_row_t *safety = (rdsi_name_row_t*) realloc(index->name_table.name_table, sizeof(rdsi_name_row_t) * (size_t) newmax);
-        if(!safety) return RDSI_NO_IDX;
-        index->name_table.name_table = safety;
-        index->name_table.max_n_names = (int64_t) newmax;
-    }
+    rdsi_return_t failure;
+    RDSI_MAYBE_GROW(index->name_table.name_table, start, index->name_table.max_n_names, newrows, 4096, failure);
+    if (failure) return RDSI_NO_IDX;
     return (uint32_t) start;
 }
 
 
 // receives stream positioned at a STRSXP
-uint32_t read_names_into_table(rdsi_input_t *stream, rdsi_index_t *index, int32_t packed_flags) {
-    int32_t char_flags, cur_nbytes;
+uint32_t read_names_into_table(rdsi_input_t *stream, rdsi_index_t *index, uint32_t packed_flags) {
+    uint32_t char_flags;
+    int32_t cur_nbytes;
     R_xlen_t length;
     rdsi_return_t failure;
     offset str_pool_offset;
@@ -984,7 +958,7 @@ uint32_t read_names_into_table(rdsi_input_t *stream, rdsi_index_t *index, int32_
     }
     for (int32_t i = 0; i < length; i++) {
         tmppos = stream->position(stream);
-        failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &char_flags), "Read Failure - Names element packed flags");
+        failure = rdsi_ok_or_fail(tmppos, index, read_u32(stream, &char_flags), "Read Failure - Names element packed flags");
         if(failure) return RDSI_NO_IDX;
         if (RDS_SXPTYPE(char_flags) != CHARSXP) {
             rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Value - names element not a CHARSXP");
@@ -1023,7 +997,7 @@ uint32_t read_names_into_table(rdsi_input_t *stream, rdsi_index_t *index, int32_
         failure = rdsi_ok_or_fail(tmppos, index, read_attribs(stream, index, false, NULL, false, RDSI_NO_IDX, NULL, NULL), "Read Failure - Attributes on names");
         if (failure) return RDSI_NO_IDX;
     }
-    index->name_table.n_names += length;
+    index->name_table.n_names += (uint32_t) length;
     return name_idx;
 }
 
@@ -1093,6 +1067,10 @@ rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
                     if (cur_ref_idx == 0)
                         return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - ref idx 0 on attribute tag");
                 }
+                if (cur_ref_idx > index->ref_table.n_refs)
+                    return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - attribute tag REFSXP index out of range");
+                if (index->ref_table.ref_table[cur_ref_idx - 1].ref_kind != SYMSXP)
+                    return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - attribute tag REFSXP does not refer to SYMSXP");
                 cur_tag_ref_idx = cur_ref_idx;
                 is_names = cur_ref_idx == index->names_ref_idx;
             } else if (RDS_SXPTYPE(tag_flags) == SYMSXP) {
@@ -1138,7 +1116,7 @@ rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
         if (failure) return failure;
         nattribs++;
         if (index_attrs) {
-            failure = RDSI_MAYBE_GROW(scratch_rows, nattribs, max_nattribs, 1, 256);
+            RDSI_MAYBE_GROW(scratch_rows, nattribs, max_nattribs, 1, 256, failure);
             if (failure) {
                 free(scratch_rows);
                 snprintf(errmsgbuff, sizeof(errmsgbuff),

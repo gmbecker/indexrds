@@ -116,7 +116,8 @@ offset consume_name(rdsipath_stream_t *stream,
 }
 
 int add_path_step(rdsipath_stream_t *stream, rdsipath_step_t new_step) {
-  rdsi_return_t failure = RDSI_MAYBE_GROW(stream->step_table, stream->nsteps, stream->max_steps, 1, 256);
+  rdsi_return_t failure;
+  RDSI_MAYBE_GROW(stream->step_table, stream->nsteps, stream->max_steps, 1, 256, failure);
   if (failure) return -1;
   stream->step_table[stream->nsteps] = new_step;
   stream->nsteps += 1;
@@ -289,9 +290,9 @@ int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
   int64_t ncharread;
   // check for positional predicate
   // at least one digit and then closing bracket
-  if (stream->curpos >= stream->max_pos - 2)
+  if (stream->curpos + 2 > stream->max_pos)
     return -1;
-  if (isdigit(next_stream_char(stream))) {
+  if (isdigit((unsigned char) next_stream_char(stream))) {
     lhs_name.type = NO_NAME;
     lhs_name.start = UINT64_MAX;
     lhs_name.len = UINT64_MAX;
@@ -393,7 +394,8 @@ int add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpr
 }
 
 int grow_pred_table(rdsipath_stream_t *stream, offset new_pred_idx) {
-  rdsi_return_t failure = RDSI_MAYBE_GROW(stream->pred_table, new_pred_idx, stream->max_npred, 1, 256);
+  rdsi_return_t failure;
+  RDSI_MAYBE_GROW(stream->pred_table, new_pred_idx, stream->max_npred, 1, 256, failure);
   if (failure) return -1;
   return 0;
 }

@@ -167,8 +167,8 @@ typedef struct {
 } rdsi_elt_row_t;
 
 typedef struct {
-    int64_t n_elts; // total rows in elt table incl. 1 for root obj
-    int64_t max_n_elts; //growable array size
+    uint32_t n_elts; // total rows in elt table incl. 1 for root obj
+    uint32_t max_n_elts; //growable array size
     // first in table is self object
     rdsi_elt_row_t *elt_table; // allocated to n_elts
 } rdsi_elt_table_t;
@@ -179,8 +179,8 @@ typedef struct {
 } rdsi_name_row_t;
 
 typedef struct {
-    int64_t n_names;
-    int64_t max_n_names; //growable array size
+    uint32_t n_names;
+    uint32_t max_n_names; //growable array size
     rdsi_name_row_t *name_table;
 } rdsi_name_table_t;
 
@@ -302,10 +302,10 @@ typedef enum {
   HERE = 47,   // .
   NO_NAME = 48, // for use in positional predicates
   BADNAME = -1
-} rdsipath_name_type;
+} rdsipath_name_type_t;
 
 typedef struct {
-  rdsipath_name_type type;
+  rdsipath_name_type_t type;
   offset start;
   offset len;
 } rdsipath_name_t;
@@ -339,14 +339,21 @@ typedef struct rdsipath {
 } rdsipath_stream_t;
 
 // inflect is inflection point where it changes from doubling to x1.2
-static inline rdsi_return_t rdsi_grow_array(void **array, uint64_t curused, uint32_t *curmax, uint64_t n_new, size_t eltsize, uint32_t inflect){
-    uint64_t needed = curused + n_new;
+static inline void *rdsi_grow_array(void *array, uint64_t curused, uint32_t *curmax,
+                                    uint64_t n_new, size_t eltsize, uint32_t inflect,
+                                    rdsi_return_t *err_out) {
     // if needed is bigger than the structs themselves can handle, error immediately
-    if (needed > (uint64_t) UINT32_MAX - 1) return RDSI_UNSUPPORTED_ERR;
+    if (curused > (uint64_t) UINT32_MAX - 1 || n_new > (uint64_t) UINT32_MAX - 1 - curused) {
+        *err_out = RDSI_UNSUPPORTED_ERR;
+        return array;
+    }
+    uint64_t needed = curused + n_new;
     uint64_t newmax = *curmax;
 
-    if (needed <= newmax)
-        return RDSI_SUCCESS;
+    if (needed <= newmax) {
+        *err_out = RDSI_SUCCESS;
+        return array;
+    }
 
     if (newmax == 0) newmax = 4;
 
@@ -354,22 +361,22 @@ static inline rdsi_return_t rdsi_grow_array(void **array, uint64_t curused, uint
         newmax += (newmax < inflect ? newmax : newmax / 5 + 1);
     }
     // max we're allowed to allocate, UINT32_MAX is a sentinel
-    // already guaranteed needed < UINT32_MAX -1
-    if (newmax > UINT32_MAX - 1) {
-        newmax = UINT32_MAX - 1;
-    } 
-    void *new_array = realloc(*array, (size_t) (newmax * eltsize));
-    if (!new_array) {
-        return RDSI_MEM_ERR;
+    if (newmax > (uint64_t) UINT32_MAX - 1) {
+        newmax = (uint64_t) UINT32_MAX - 1;
     }
-    *array = new_array;
+    void *new_array = realloc(array, (size_t) (newmax * eltsize));
+    if (!new_array) {
+        *err_out = RDSI_MEM_ERR;
+        return array;
+    }
     *curmax = (uint32_t) newmax;
-    return RDSI_SUCCESS;
+    *err_out = RDSI_SUCCESS;
+    return new_array;
 }
 
-// array, current allocation, needed count, pt to change from doubling to x1.2
-#define RDSI_MAYBE_GROW(array, curused, curmax, req, inflect) \
-rdsi_grow_array((void **)&(array), (curused), &(curmax), (req), sizeof(*(array)), (inflect)) 
+// array, current used, current allocation, new count, inflection point, rdsi_return_t err var
+#define RDSI_MAYBE_GROW(array, curused, curmax, req, inflect, err) \
+    ((array) = rdsi_grow_array((array), (curused), &(curmax), (req), sizeof(*(array)), (inflect), &(err)))
 
 
 #endif // INDEXRDS_H

@@ -1,0 +1,305 @@
+=== Header ===
+file:               tests/data/grow_test.rds
+serial_mode:        X
+serial_format_vers: 3
+encod_str:          UTF-8 (5 bytes)
+data_start_voffset: 23
+target_size:        5626
+stream end_pos:     5626 (EXACT EOF MATCH)
+
+=== Status ===
+first_error.code:   0
+
+=== Summary ===
+sizeof(elt_row):    88 bytes
+n_elts:             141
+n_refs:             36
+n_names:            103
+pool_nbytes:        2511
+names_ref_idx:      36
+
+=== Element Table (141 rows) ===
+[ 0] VECSXP           len=100  kids=100  voff=[23, 2806) attr=[2806, 5626) attrs=140(1) names_idx=3 first_kid=1
+[ 1] VECSXP           len=3    kids=3    voff=[31, 75) attr=[75, 1618) attrs=104(36) names_idx=0 first_kid=101 parent=0
+[ 2] INTSXP           len=1    kids=0    voff=[1618, 1630) parent=0
+[ 3] INTSXP           len=1    kids=0    voff=[1630, 1642) parent=0
+[ 4] INTSXP           len=1    kids=0    voff=[1642, 1654) parent=0
+[ 5] INTSXP           len=1    kids=0    voff=[1654, 1666) parent=0
+[ 6] INTSXP           len=1    kids=0    voff=[1666, 1678) parent=0
+[ 7] INTSXP           len=1    kids=0    voff=[1678, 1690) parent=0
+[ 8] INTSXP           len=1    kids=0    voff=[1690, 1702) parent=0
+[ 9] INTSXP           len=1    kids=0    voff=[1702, 1714) parent=0
+[10] INTSXP           len=1    kids=0    voff=[1714, 1726) parent=0
+[11] INTSXP           len=1    kids=0    voff=[1726, 1738) parent=0
+[12] INTSXP           len=1    kids=0    voff=[1738, 1750) parent=0
+[13] INTSXP           len=1    kids=0    voff=[1750, 1762) parent=0
+[14] INTSXP           len=1    kids=0    voff=[1762, 1774) parent=0
+[15] INTSXP           len=1    kids=0    voff=[1774, 1786) parent=0
+[16] INTSXP           len=1    kids=0    voff=[1786, 1798) parent=0
+[17] INTSXP           len=1    kids=0    voff=[1798, 1810) parent=0
+[18] INTSXP           len=1    kids=0    voff=[1810, 1822) parent=0
+[19] INTSXP           len=1    kids=0    voff=[1822, 1834) parent=0
+[20] INTSXP           len=1    kids=0    voff=[1834, 1846) parent=0
+[21] INTSXP           len=1    kids=0    voff=[1846, 1858) parent=0
+[22] INTSXP           len=1    kids=0    voff=[1858, 1870) parent=0
+[23] INTSXP           len=1    kids=0    voff=[1870, 1882) parent=0
+[24] INTSXP           len=1    kids=0    voff=[1882, 1894) parent=0
+[25] INTSXP           len=1    kids=0    voff=[1894, 1906) parent=0
+[26] INTSXP           len=1    kids=0    voff=[1906, 1918) parent=0
+[27] INTSXP           len=1    kids=0    voff=[1918, 1930) parent=0
+[28] INTSXP           len=1    kids=0    voff=[1930, 1942) parent=0
+[29] INTSXP           len=1    kids=0    voff=[1942, 1954) parent=0
+[30] INTSXP           len=1    kids=0    voff=[1954, 1966) parent=0
+[31] INTSXP           len=1    kids=0    voff=[1966, 1978) parent=0
+[32] INTSXP           len=1    kids=0    voff=[1978, 1990) parent=0
+[33] INTSXP           len=1    kids=0    voff=[1990, 2002) parent=0
+[34] INTSXP           len=1    kids=0    voff=[2002, 2014) parent=0
+[35] INTSXP           len=1    kids=0    voff=[2014, 2026) parent=0
+[36] INTSXP           len=1    kids=0    voff=[2026, 2038) parent=0
+[37] INTSXP           len=1    kids=0    voff=[2038, 2050) parent=0
+[38] INTSXP           len=1    kids=0    voff=[2050, 2062) parent=0
+[39] INTSXP           len=1    kids=0    voff=[2062, 2074) parent=0
+[40] INTSXP           len=1    kids=0    voff=[2074, 2086) parent=0
+[41] INTSXP           len=1    kids=0    voff=[2086, 2098) parent=0
+[42] INTSXP           len=1    kids=0    voff=[2098, 2110) parent=0
+[43] INTSXP           len=1    kids=0    voff=[2110, 2122) parent=0
+[44] INTSXP           len=1    kids=0    voff=[2122, 2134) parent=0
+[45] INTSXP           len=1    kids=0    voff=[2134, 2146) parent=0
+[46] INTSXP           len=1    kids=0    voff=[2146, 2158) parent=0
+[47] INTSXP           len=1    kids=0    voff=[2158, 2170) parent=0
+[48] INTSXP           len=1    kids=0    voff=[2170, 2182) parent=0
+[49] INTSXP           len=1    kids=0    voff=[2182, 2194) parent=0
+[50] INTSXP           len=1    kids=0    voff=[2194, 2206) parent=0
+[51] INTSXP           len=1    kids=0    voff=[2206, 2218) parent=0
+[52] INTSXP           len=1    kids=0    voff=[2218, 2230) parent=0
+[53] INTSXP           len=1    kids=0    voff=[2230, 2242) parent=0
+[54] INTSXP           len=1    kids=0    voff=[2242, 2254) parent=0
+[55] INTSXP           len=1    kids=0    voff=[2254, 2266) parent=0
+[56] INTSXP           len=1    kids=0    voff=[2266, 2278) parent=0
+[57] INTSXP           len=1    kids=0    voff=[2278, 2290) parent=0
+[58] INTSXP           len=1    kids=0    voff=[2290, 2302) parent=0
+[59] INTSXP           len=1    kids=0    voff=[2302, 2314) parent=0
+[60] INTSXP           len=1    kids=0    voff=[2314, 2326) parent=0
+[61] INTSXP           len=1    kids=0    voff=[2326, 2338) parent=0
+[62] INTSXP           len=1    kids=0    voff=[2338, 2350) parent=0
+[63] INTSXP           len=1    kids=0    voff=[2350, 2362) parent=0
+[64] INTSXP           len=1    kids=0    voff=[2362, 2374) parent=0
+[65] INTSXP           len=1    kids=0    voff=[2374, 2386) parent=0
+[66] INTSXP           len=1    kids=0    voff=[2386, 2398) parent=0
+[67] INTSXP           len=1    kids=0    voff=[2398, 2410) parent=0
+[68] INTSXP           len=1    kids=0    voff=[2410, 2422) parent=0
+[69] INTSXP           len=1    kids=0    voff=[2422, 2434) parent=0
+[70] INTSXP           len=1    kids=0    voff=[2434, 2446) parent=0
+[71] INTSXP           len=1    kids=0    voff=[2446, 2458) parent=0
+[72] INTSXP           len=1    kids=0    voff=[2458, 2470) parent=0
+[73] INTSXP           len=1    kids=0    voff=[2470, 2482) parent=0
+[74] INTSXP           len=1    kids=0    voff=[2482, 2494) parent=0
+[75] INTSXP           len=1    kids=0    voff=[2494, 2506) parent=0
+[76] INTSXP           len=1    kids=0    voff=[2506, 2518) parent=0
+[77] INTSXP           len=1    kids=0    voff=[2518, 2530) parent=0
+[78] INTSXP           len=1    kids=0    voff=[2530, 2542) parent=0
+[79] INTSXP           len=1    kids=0    voff=[2542, 2554) parent=0
+[80] INTSXP           len=1    kids=0    voff=[2554, 2566) parent=0
+[81] INTSXP           len=1    kids=0    voff=[2566, 2578) parent=0
+[82] INTSXP           len=1    kids=0    voff=[2578, 2590) parent=0
+[83] INTSXP           len=1    kids=0    voff=[2590, 2602) parent=0
+[84] INTSXP           len=1    kids=0    voff=[2602, 2614) parent=0
+[85] INTSXP           len=1    kids=0    voff=[2614, 2626) parent=0
+[86] INTSXP           len=1    kids=0    voff=[2626, 2638) parent=0
+[87] INTSXP           len=1    kids=0    voff=[2638, 2650) parent=0
+[88] INTSXP           len=1    kids=0    voff=[2650, 2662) parent=0
+[89] INTSXP           len=1    kids=0    voff=[2662, 2674) parent=0
+[90] INTSXP           len=1    kids=0    voff=[2674, 2686) parent=0
+[91] INTSXP           len=1    kids=0    voff=[2686, 2698) parent=0
+[92] INTSXP           len=1    kids=0    voff=[2698, 2710) parent=0
+[93] INTSXP           len=1    kids=0    voff=[2710, 2722) parent=0
+[94] INTSXP           len=1    kids=0    voff=[2722, 2734) parent=0
+[95] INTSXP           len=1    kids=0    voff=[2734, 2746) parent=0
+[96] INTSXP           len=1    kids=0    voff=[2746, 2758) parent=0
+[97] INTSXP           len=1    kids=0    voff=[2758, 2770) parent=0
+[98] INTSXP           len=1    kids=0    voff=[2770, 2782) parent=0
+[99] INTSXP           len=1    kids=0    voff=[2782, 2794) parent=0
+[100] INTSXP           len=1    kids=0    voff=[2794, 2806) parent=0
+[101] INTSXP           len=1    kids=0    voff=[39, 51) parent=1
+[102] INTSXP           len=1    kids=0    voff=[51, 63) parent=1
+[103] INTSXP           len=1    kids=0    voff=[63, 75) parent=1
+[104] INTSXP           len=1    kids=0    voff=[105, 117) @custom_attr_01 parent=1
+[105] INTSXP           len=1    kids=0    voff=[147, 159) @custom_attr_02 parent=1
+[106] INTSXP           len=1    kids=0    voff=[189, 201) @custom_attr_03 parent=1
+[107] INTSXP           len=1    kids=0    voff=[231, 243) @custom_attr_04 parent=1
+[108] INTSXP           len=1    kids=0    voff=[273, 285) @custom_attr_05 parent=1
+[109] INTSXP           len=1    kids=0    voff=[315, 327) @custom_attr_06 parent=1
+[110] INTSXP           len=1    kids=0    voff=[357, 369) @custom_attr_07 parent=1
+[111] INTSXP           len=1    kids=0    voff=[399, 411) @custom_attr_08 parent=1
+[112] INTSXP           len=1    kids=0    voff=[441, 453) @custom_attr_09 parent=1
+[113] INTSXP           len=1    kids=0    voff=[483, 495) @custom_attr_10 parent=1
+[114] INTSXP           len=1    kids=0    voff=[525, 537) @custom_attr_11 parent=1
+[115] INTSXP           len=1    kids=0    voff=[567, 579) @custom_attr_12 parent=1
+[116] INTSXP           len=1    kids=0    voff=[609, 621) @custom_attr_13 parent=1
+[117] INTSXP           len=1    kids=0    voff=[651, 663) @custom_attr_14 parent=1
+[118] INTSXP           len=1    kids=0    voff=[693, 705) @custom_attr_15 parent=1
+[119] INTSXP           len=1    kids=0    voff=[735, 747) @custom_attr_16 parent=1
+[120] INTSXP           len=1    kids=0    voff=[777, 789) @custom_attr_17 parent=1
+[121] INTSXP           len=1    kids=0    voff=[819, 831) @custom_attr_18 parent=1
+[122] INTSXP           len=1    kids=0    voff=[861, 873) @custom_attr_19 parent=1
+[123] INTSXP           len=1    kids=0    voff=[903, 915) @custom_attr_20 parent=1
+[124] INTSXP           len=1    kids=0    voff=[945, 957) @custom_attr_21 parent=1
+[125] INTSXP           len=1    kids=0    voff=[987, 999) @custom_attr_22 parent=1
+[126] INTSXP           len=1    kids=0    voff=[1029, 1041) @custom_attr_23 parent=1
+[127] INTSXP           len=1    kids=0    voff=[1071, 1083) @custom_attr_24 parent=1
+[128] INTSXP           len=1    kids=0    voff=[1113, 1125) @custom_attr_25 parent=1
+[129] INTSXP           len=1    kids=0    voff=[1155, 1167) @custom_attr_26 parent=1
+[130] INTSXP           len=1    kids=0    voff=[1197, 1209) @custom_attr_27 parent=1
+[131] INTSXP           len=1    kids=0    voff=[1239, 1251) @custom_attr_28 parent=1
+[132] INTSXP           len=1    kids=0    voff=[1281, 1293) @custom_attr_29 parent=1
+[133] INTSXP           len=1    kids=0    voff=[1323, 1335) @custom_attr_30 parent=1
+[134] INTSXP           len=1    kids=0    voff=[1365, 1377) @custom_attr_31 parent=1
+[135] INTSXP           len=1    kids=0    voff=[1407, 1419) @custom_attr_32 parent=1
+[136] INTSXP           len=1    kids=0    voff=[1449, 1461) @custom_attr_33 parent=1
+[137] INTSXP           len=1    kids=0    voff=[1491, 1503) @custom_attr_34 parent=1
+[138] INTSXP           len=1    kids=0    voff=[1533, 1545) @custom_attr_35 parent=1
+[139] STRSXP           len=3    kids=0    voff=[1566, 1614) @names parent=1
+[140] STRSXP           len=100  kids=0    voff=[2814, 5622) @names parent=0
+
+=== Ref Table (36 rows) ===
+[ 0] ref_idx=1 kind=1 voff=79 str="custom_attr_01"
+[ 1] ref_idx=2 kind=1 voff=121 str="custom_attr_02"
+[ 2] ref_idx=3 kind=1 voff=163 str="custom_attr_03"
+[ 3] ref_idx=4 kind=1 voff=205 str="custom_attr_04"
+[ 4] ref_idx=5 kind=1 voff=247 str="custom_attr_05"
+[ 5] ref_idx=6 kind=1 voff=289 str="custom_attr_06"
+[ 6] ref_idx=7 kind=1 voff=331 str="custom_attr_07"
+[ 7] ref_idx=8 kind=1 voff=373 str="custom_attr_08"
+[ 8] ref_idx=9 kind=1 voff=415 str="custom_attr_09"
+[ 9] ref_idx=10 kind=1 voff=457 str="custom_attr_10"
+[10] ref_idx=11 kind=1 voff=499 str="custom_attr_11"
+[11] ref_idx=12 kind=1 voff=541 str="custom_attr_12"
+[12] ref_idx=13 kind=1 voff=583 str="custom_attr_13"
+[13] ref_idx=14 kind=1 voff=625 str="custom_attr_14"
+[14] ref_idx=15 kind=1 voff=667 str="custom_attr_15"
+[15] ref_idx=16 kind=1 voff=709 str="custom_attr_16"
+[16] ref_idx=17 kind=1 voff=751 str="custom_attr_17"
+[17] ref_idx=18 kind=1 voff=793 str="custom_attr_18"
+[18] ref_idx=19 kind=1 voff=835 str="custom_attr_19"
+[19] ref_idx=20 kind=1 voff=877 str="custom_attr_20"
+[20] ref_idx=21 kind=1 voff=919 str="custom_attr_21"
+[21] ref_idx=22 kind=1 voff=961 str="custom_attr_22"
+[22] ref_idx=23 kind=1 voff=1003 str="custom_attr_23"
+[23] ref_idx=24 kind=1 voff=1045 str="custom_attr_24"
+[24] ref_idx=25 kind=1 voff=1087 str="custom_attr_25"
+[25] ref_idx=26 kind=1 voff=1129 str="custom_attr_26"
+[26] ref_idx=27 kind=1 voff=1171 str="custom_attr_27"
+[27] ref_idx=28 kind=1 voff=1213 str="custom_attr_28"
+[28] ref_idx=29 kind=1 voff=1255 str="custom_attr_29"
+[29] ref_idx=30 kind=1 voff=1297 str="custom_attr_30"
+[30] ref_idx=31 kind=1 voff=1339 str="custom_attr_31"
+[31] ref_idx=32 kind=1 voff=1381 str="custom_attr_32"
+[32] ref_idx=33 kind=1 voff=1423 str="custom_attr_33"
+[33] ref_idx=34 kind=1 voff=1465 str="custom_attr_34"
+[34] ref_idx=35 kind=1 voff=1507 str="custom_attr_35"
+[35] ref_idx=36 kind=1 voff=1549 str="names"
+
+=== Name Table (103 rows) ===
+[ 0] "first" (off=495, len=5)
+[ 1] "second" (off=500, len=6)
+[ 2] "third" (off=506, len=5)
+[ 3] "element_name_001_pad" (off=511, len=20)
+[ 4] "element_name_002_pad" (off=531, len=20)
+[ 5] "element_name_003_pad" (off=551, len=20)
+[ 6] "element_name_004_pad" (off=571, len=20)
+[ 7] "element_name_005_pad" (off=591, len=20)
+[ 8] "element_name_006_pad" (off=611, len=20)
+[ 9] "element_name_007_pad" (off=631, len=20)
+[10] "element_name_008_pad" (off=651, len=20)
+[11] "element_name_009_pad" (off=671, len=20)
+[12] "element_name_010_pad" (off=691, len=20)
+[13] "element_name_011_pad" (off=711, len=20)
+[14] "element_name_012_pad" (off=731, len=20)
+[15] "element_name_013_pad" (off=751, len=20)
+[16] "element_name_014_pad" (off=771, len=20)
+[17] "element_name_015_pad" (off=791, len=20)
+[18] "element_name_016_pad" (off=811, len=20)
+[19] "element_name_017_pad" (off=831, len=20)
+[20] "element_name_018_pad" (off=851, len=20)
+[21] "element_name_019_pad" (off=871, len=20)
+[22] "element_name_020_pad" (off=891, len=20)
+[23] "element_name_021_pad" (off=911, len=20)
+[24] "element_name_022_pad" (off=931, len=20)
+[25] "element_name_023_pad" (off=951, len=20)
+[26] "element_name_024_pad" (off=971, len=20)
+[27] "element_name_025_pad" (off=991, len=20)
+[28] "element_name_026_pad" (off=1011, len=20)
+[29] "element_name_027_pad" (off=1031, len=20)
+[30] "element_name_028_pad" (off=1051, len=20)
+[31] "element_name_029_pad" (off=1071, len=20)
+[32] "element_name_030_pad" (off=1091, len=20)
+[33] "element_name_031_pad" (off=1111, len=20)
+[34] "element_name_032_pad" (off=1131, len=20)
+[35] "element_name_033_pad" (off=1151, len=20)
+[36] "element_name_034_pad" (off=1171, len=20)
+[37] "element_name_035_pad" (off=1191, len=20)
+[38] "element_name_036_pad" (off=1211, len=20)
+[39] "element_name_037_pad" (off=1231, len=20)
+[40] "element_name_038_pad" (off=1251, len=20)
+[41] "element_name_039_pad" (off=1271, len=20)
+[42] "element_name_040_pad" (off=1291, len=20)
+[43] "element_name_041_pad" (off=1311, len=20)
+[44] "element_name_042_pad" (off=1331, len=20)
+[45] "element_name_043_pad" (off=1351, len=20)
+[46] "element_name_044_pad" (off=1371, len=20)
+[47] "element_name_045_pad" (off=1391, len=20)
+[48] "element_name_046_pad" (off=1411, len=20)
+[49] "element_name_047_pad" (off=1431, len=20)
+[50] "element_name_048_pad" (off=1451, len=20)
+[51] "element_name_049_pad" (off=1471, len=20)
+[52] "element_name_050_pad" (off=1491, len=20)
+[53] "element_name_051_pad" (off=1511, len=20)
+[54] "element_name_052_pad" (off=1531, len=20)
+[55] "element_name_053_pad" (off=1551, len=20)
+[56] "element_name_054_pad" (off=1571, len=20)
+[57] "element_name_055_pad" (off=1591, len=20)
+[58] "element_name_056_pad" (off=1611, len=20)
+[59] "element_name_057_pad" (off=1631, len=20)
+[60] "element_name_058_pad" (off=1651, len=20)
+[61] "element_name_059_pad" (off=1671, len=20)
+[62] "element_name_060_pad" (off=1691, len=20)
+[63] "element_name_061_pad" (off=1711, len=20)
+[64] "element_name_062_pad" (off=1731, len=20)
+[65] "element_name_063_pad" (off=1751, len=20)
+[66] "element_name_064_pad" (off=1771, len=20)
+[67] "element_name_065_pad" (off=1791, len=20)
+[68] "element_name_066_pad" (off=1811, len=20)
+[69] "element_name_067_pad" (off=1831, len=20)
+[70] "element_name_068_pad" (off=1851, len=20)
+[71] "element_name_069_pad" (off=1871, len=20)
+[72] "element_name_070_pad" (off=1891, len=20)
+[73] "element_name_071_pad" (off=1911, len=20)
+[74] "element_name_072_pad" (off=1931, len=20)
+[75] "element_name_073_pad" (off=1951, len=20)
+[76] "element_name_074_pad" (off=1971, len=20)
+[77] "element_name_075_pad" (off=1991, len=20)
+[78] "element_name_076_pad" (off=2011, len=20)
+[79] "element_name_077_pad" (off=2031, len=20)
+[80] "element_name_078_pad" (off=2051, len=20)
+[81] "element_name_079_pad" (off=2071, len=20)
+[82] "element_name_080_pad" (off=2091, len=20)
+[83] "element_name_081_pad" (off=2111, len=20)
+[84] "element_name_082_pad" (off=2131, len=20)
+[85] "element_name_083_pad" (off=2151, len=20)
+[86] "element_name_084_pad" (off=2171, len=20)
+[87] "element_name_085_pad" (off=2191, len=20)
+[88] "element_name_086_pad" (off=2211, len=20)
+[89] "element_name_087_pad" (off=2231, len=20)
+[90] "element_name_088_pad" (off=2251, len=20)
+[91] "element_name_089_pad" (off=2271, len=20)
+[92] "element_name_090_pad" (off=2291, len=20)
+[93] "element_name_091_pad" (off=2311, len=20)
+[94] "element_name_092_pad" (off=2331, len=20)
+[95] "element_name_093_pad" (off=2351, len=20)
+[96] "element_name_094_pad" (off=2371, len=20)
+[97] "element_name_095_pad" (off=2391, len=20)
+[98] "element_name_096_pad" (off=2411, len=20)
+[99] "element_name_097_pad" (off=2431, len=20)
+[100] "element_name_098_pad" (off=2451, len=20)
+[101] "element_name_099_pad" (off=2471, len=20)
+[102] "element_name_100_pad" (off=2491, len=20)
