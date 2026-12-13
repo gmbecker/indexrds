@@ -1,0 +1,92 @@
+[PASS] simple child path             "/a/b/c"
+    step[0]: axis=/ name=BARE("a") preds=0
+    step[1]: axis=/ name=BARE("b") preds=0
+    step[2]: axis=/ name=BARE("c") preds=0
+[PASS] R dot/underscore names        "/df/Sepal.Length/.hidden/..1"
+    step[0]: axis=/ name=BARE("df") preds=0
+    step[1]: axis=/ name=BARE("Sepal.Length") preds=0
+    step[2]: axis=/ name=BARE(".hidden") preds=0
+    step[3]: axis=/ name=BARE("..1") preds=0
+[PASS] descendant + wildcard         "//results/*"
+    step[0]: axis=// name=BARE("results") preds=0
+    step[1]: axis=/ name=WILDCARD preds=0
+[PASS] parent and here               "/a/b/.././c"
+    step[0]: axis=/ name=BARE("a") preds=0
+    step[1]: axis=/ name=BARE("b") preds=0
+    step[2]: axis=/ name=PARENT preds=0
+    step[3]: axis=/ name=HERE preds=0
+    step[4]: axis=/ name=BARE("c") preds=0
+[PASS] quoted names + empty          "/'my list'/"col 1"/"""
+    step[0]: axis=/ name=QUOTED("my list") preds=0
+    step[1]: axis=/ name=QUOTED("col 1") preds=0
+    step[2]: axis=/ name=QUOTED("") preds=0
+[PASS] at-ed bare and quoted         "/tbl/@children/@'my slot'"
+    step[0]: axis=/ name=BARE("tbl") preds=0
+    step[1]: axis=/ name=ATED("children") preds=0
+    step[2]: axis=/ name=ATED_QUOTED("my slot") preds=0
+[PASS] positional + chained []       "/a[2]/b[1][10]"
+    step[0]: axis=/ name=BARE("a") preds=1
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(2)
+    step[1]: axis=/ name=BARE("b") preds=2
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(1)
+      pred[1]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(10)
+[PASS] existence predicates          "//df[col3]['my col'][@class][@'my attr']"
+    step[0]: axis=// name=BARE("df") preds=4
+      pred[0]: chain=NONE lhs=BARE("col3") op=NMEXIST
+      pred[1]: chain=NONE lhs=QUOTED("my col") op=NMEXIST
+      pred[2]: chain=NONE lhs=ATED("class") op=ATEXIST
+      pred[3]: chain=NONE lhs=ATED_QUOTED("my attr") op=ATEXIST
+[PASS] eq single-quoted str          "//*[@type = 'REALSXP']"
+    step[0]: axis=// name=WILDCARD preds=1
+      pred[0]: chain=NONE lhs=ATED("type") op== rhs=STR("REALSXP")
+[PASS] eq-eq double-quoted str       "//*[@type == "INTSXP"]"
+    step[0]: axis=// name=WILDCARD preds=1
+      pred[0]: chain=NONE lhs=ATED("type") op== rhs=STR("INTSXP")
+[PASS] neq int                       "//*[@length != 0]"
+    step[0]: axis=// name=WILDCARD preds=1
+      pred[0]: chain=NONE lhs=ATED("length") op=!= rhs=NUM(0)
+[PASS] gt / gte / lt / lte           "//*[@length > 10][@length >= 10][@length < 50][@length <= 50]"
+    step[0]: axis=// name=WILDCARD preds=4
+      pred[0]: chain=NONE lhs=ATED("length") op=> rhs=NUM(10)
+      pred[1]: chain=NONE lhs=ATED("length") op=>= rhs=NUM(10)
+      pred[2]: chain=NONE lhs=ATED("length") op=< rhs=NUM(50)
+      pred[3]: chain=NONE lhs=ATED("length") op=<= rhs=NUM(50)
+[PASS] and chain                     "//*[@type = 'REALSXP' and @length > 100]"
+    step[0]: axis=// name=WILDCARD preds=2
+      pred[0]: chain=NONE lhs=ATED("type") op== rhs=STR("REALSXP")
+      pred[1]: chain=AND lhs=ATED("length") op=> rhs=NUM(100)
+[PASS] or + and chain                "//df[col3 or @length <= 10 and @type != 'NILSXP']"
+    step[0]: axis=// name=BARE("df") preds=3
+      pred[0]: chain=NONE lhs=BARE("col3") op=NMEXIST
+      pred[1]: chain=OR lhs=ATED("length") op=<= rhs=NUM(10)
+      pred[2]: chain=AND lhs=ATED("type") op=!= rhs=STR("NILSXP")
+[PASS] predicate-only step           "//[@length = 5]"
+    step[0]: axis=// name=NO_NAME preds=1
+      pred[0]: chain=NONE lhs=ATED("length") op== rhs=NUM(5)
+[PASS] whitespace tolerance          "/ a / b [ @length >= 10 and @type = 'VECSXP' ]"
+    step[0]: axis=/ name=BARE("a") preds=0
+    step[1]: axis=/ name=BARE("b") preds=2
+      pred[0]: chain=NONE lhs=ATED("length") op=>= rhs=NUM(10)
+      pred[1]: chain=AND lhs=ATED("type") op== rhs=STR("VECSXP")
+[PASS] negative int rhs              "//*[@val = -42]"
+    step[0]: axis=// name=WILDCARD preds=1
+      pred[0]: chain=NONE lhs=ATED("val") op== rhs=NUM(-42)
+[PASS] int64 rhs > 2^32              "//*[@length > 5000000000]"
+    step[0]: axis=// name=WILDCARD preds=1
+      pred[0]: chain=NONE lhs=ATED("length") op=> rhs=NUM(5000000000)
+[PASS] ERR: no leading axis          "a/b"
+[PASS] ERR: trailing slash           "/a/"
+[PASS] ERR: unclosed quote           "/'foo"
+[PASS] ERR: mismatched quote         "/"foo'"
+[PASS] ERR: bare trailing @          "/@"
+[PASS] ERR: empty @ before [         "/@[1]"
+[PASS] ERR: unclosed bracket         "/a[1"
+[PASS] ERR: empty bracket            "/a[]"
+[PASS] ERR: missing rhs              "/a[@length =]"
+[PASS] ERR: bad operator             "/a[@length ~= 5]"
+[PASS] ERR: unclosed rhs quote       "/a[@type = 'REALSXP]"
+[PASS] ERR: dangling and             "/a[@length > 5 and]"
+[PASS] ERR: unquoted str rhs         "/a[@type = REALSXP]"
+[PASS] ERR: trailing garbage         "/a[1]foo"
+
+Summary: 32 passed, 0 failed (total 32)

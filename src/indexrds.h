@@ -142,8 +142,8 @@ typedef struct {
 } rdsi_ref_row_t;
 
 typedef struct {
-    int64_t n_refs;
-    int64_t max_n_refs; //growable array size
+    uint32_t n_refs;
+    uint32_t max_n_refs; //growable array size
     rdsi_ref_row_t *ref_table;
 } rdsi_ref_table_t;
 

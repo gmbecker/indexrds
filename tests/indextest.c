@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
     printf("\n=== Summary ===\n");
     printf("sizeof(elt_row):    %zu bytes\n", sizeof(rdsi_elt_row_t));
     printf("n_elts:             %" PRId64 "\n", index->elt_table.n_elts);
-    printf("n_refs:             %" PRId64 "\n", index->ref_table.n_refs);
+    printf("n_refs:             %" PRIu32 "\n", index->ref_table.n_refs);
     printf("n_names:            %" PRId64 "\n", index->name_table.n_names);
     printf("pool_nbytes:        %" PRId64 "\n", index->string_pool.pool_nbytes);
     printf("names_ref_idx:      %" PRIu32 "\n", index->names_ref_idx);
@@ -118,7 +118,7 @@ int main(int argc, char **argv) {
             printf(" attrs=%" PRIu32 "(%" PRIu32 ")", r->first_attr_elt_idx, r->n_attrib);
         }
         if (r->attr_tag_ref_idx != RDSI_NO_IDX && r->attr_tag_ref_idx >= 1 &&
-            (int64_t)r->attr_tag_ref_idx <= index->ref_table.n_refs) {
+            r->attr_tag_ref_idx <= index->ref_table.n_refs) {
             rdsi_ref_row_t *tag_rf = &index->ref_table.ref_table[r->attr_tag_ref_idx - 1];
             if (tag_rf->str_pool_offset != UINT64_MAX && tag_rf->str_nbytes >= 0) {
                 printf(" @%.*s", (int)tag_rf->str_nbytes,
@@ -142,10 +142,10 @@ int main(int argc, char **argv) {
         printf("\n");
     }
 
-    printf("\n=== Ref Table (%" PRId64 " rows) ===\n", index->ref_table.n_refs);
-    for (int64_t i = 0; i < index->ref_table.n_refs; i++) {
+    printf("\n=== Ref Table (%" PRIu32 " rows) ===\n", index->ref_table.n_refs);
+    for (uint32_t i = 0; i < index->ref_table.n_refs; i++) {
         rdsi_ref_row_t *rf = &index->ref_table.ref_table[i];
-        printf("[%2" PRId64 "] ref_idx=%" PRIu32 " kind=%u voff=%" PRIu64,
+        printf("[%2" PRIu32 "] ref_idx=%" PRIu32 " kind=%u voff=%" PRIu64,
                i, rf->ref_index, (unsigned)rf->ref_kind, rf->ref_voffset);
         if (rf->str_pool_offset != UINT64_MAX && rf->str_nbytes >= 0) {
             printf(" str=\"%.*s\"", (int)rf->str_nbytes,

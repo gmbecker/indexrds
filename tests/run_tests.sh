@@ -14,9 +14,14 @@ cc $CFLAGS tests/indextest.c src/indexrds.c -lz -o tests/bin/indextest
 cc $CFLAGS tests/pathtest.c -o tests/bin/pathtest
 
 echo ""
-echo "=== 1. Valid RDS indexing test ==="
-./tests/bin/indextest tests/data/test.rds > /dev/null
-echo "[PASS] tests/data/test.rds (exact EOF, 0 errors)"
+echo "=== 1. Valid RDS indexing test (EOF, 0 errors, exact table contents) ==="
+./tests/bin/indextest tests/data/test.rds > tests/bin/test.rds.out
+if diff -u tests/data/test.rds.expected tests/bin/test.rds.out; then
+    echo "[PASS] tests/data/test.rds (exact EOF, 0 errors, golden table match)"
+else
+    echo "[FAIL] tests/data/test.rds output differs from tests/data/test.rds.expected"
+    exit 1
+fi
 
 echo ""
 echo "=== 2. Corrupted RDS tests ==="
@@ -60,8 +65,14 @@ check_corrupt tests/data/corrupt/11_bad_names_char_len.rds -3 829
 echo "Corrupt RDS summary: $corrupt_pass passed, $corrupt_fail failed"
 
 echo ""
-echo "=== 3. RDSIPath parser tests ==="
-./tests/bin/pathtest
+echo "=== 3. RDSIPath parser tests (errors + exact AST contents) ==="
+./tests/bin/pathtest -v > tests/bin/pathtest.out
+if diff -u tests/data/pathtest.expected tests/bin/pathtest.out; then
+    echo "[PASS] pathtest -v (32/32 cases + golden AST match)"
+else
+    echo "[FAIL] pathtest -v output differs from tests/data/pathtest.expected"
+    exit 1
+fi
 
 if [ "$corrupt_fail" -ne 0 ]; then
     exit 1

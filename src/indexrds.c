@@ -878,22 +878,15 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
 
 // return newly added 1-based index or RDSI_NO_IDX for failure
 uint32_t ref_row_add(rdsi_index_t *index, rdsi_ref_row_t *new_row){
-    uint64_t next_idx = (uint64_t) index->ref_table.n_refs;
-    if (next_idx + 1 >= (uint64_t) UINT32_MAX) return RDSI_NO_IDX;
-    uint64_t newmax = (uint64_t) index->ref_table.max_n_refs;
-    if(next_idx >= newmax) {
-        newmax += 16384;
-        void *safety = realloc(index->ref_table.ref_table, newmax * sizeof(rdsi_ref_row_t));
-        if(!safety) return RDSI_NO_IDX;
-        index->ref_table.max_n_refs = (int64_t) newmax;
-        index->ref_table.ref_table = (rdsi_ref_row_t*) safety;
-    }
+    rdsi_return_t failure = RDSI_MAYBE_GROW(index->ref_table.ref_table, index->ref_table.n_refs, index->ref_table.max_n_refs, 1, 16384);
+    if (failure) return RDSI_NO_IDX;
+    uint32_t next_idx = index->ref_table.n_refs;
     // 1 indexed
-    new_row->ref_index = (uint32_t) (next_idx + 1);
+    new_row->ref_index = next_idx + 1;
     index->ref_table.ref_table[next_idx] = *new_row;
     // n is last index + 1 b/c 0-indexed
-    index->ref_table.n_refs = (int64_t) (next_idx + 1);
-    return (uint32_t) (next_idx + 1);
+    index->ref_table.n_refs = next_idx + 1;
+    return next_idx + 1;
 }
 
 // *always* add nrows to array, returns start index or RDSI_NO_IDX on failure
