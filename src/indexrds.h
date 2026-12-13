@@ -151,8 +151,11 @@ typedef struct {
     offset payload_start_voffset; // start of root obj in RDS
     offset payload_end_voffset;
     int64_t length; //XLENGTH - R_xlen_t is signed int64
-    offset attrib_start_voffset;
+    offset first_attr_elt_idx; // UINT64_MAX for no attributes
+    uint32_t n_attrib;
+    offset attrib_start_voffset; // for slicing into the serialized object
     offset attrib_end_voffset;
+    offset attr_tag_ref_idx;  // 0 for elt that isn't something's attribute, SYMSXP ref idx for attribs
     offset first_names_idx; //additional offset after header->name_table_offset
     int64_t n_kids; // Number of direct children
     offset first_elt_voffset; // UINT64_MAX for no elements.
