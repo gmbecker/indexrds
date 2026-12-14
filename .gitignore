@@ -1,0 +1,14 @@
+# C test binaries, debug symbols, and temporary test outputs
+src/src_tests/bin/
+*.dSYM/
+
+# Compiled C / R package build artifacts
+src/*.o
+src/*.so
+src/*.dll
+
+# Editor / OS clutter
+*~
+\#*#
+.#*
+.DS_Store

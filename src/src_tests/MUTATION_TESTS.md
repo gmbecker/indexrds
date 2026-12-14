@@ -1,0 +1,85 @@
+# Semantic Mutation Test Specifications
+
+These specs describe **silent semantic mutations** (faults that still compile and return `RDSI_SUCCESS` / `err=0`) used to verify that the test suite (`src/src_tests/accesstest.c` via `./src/src_tests/run_tests.sh`) catches subtle logic regressions rather than only crashing or checking error codes.
+
+Because code drifts across refactors, each mutation is specified by **behavior**, not line numbers.
+
+## Protocol
+
+For each mutation below:
+1. Introduce the described fault in the relevant traversal/indexing code.
+2. Rebuild and run the target test binary (e.g. `./src/src_tests/run_tests.sh` or `src/src_tests/bin/accesstest`).
+3. Verify the mutation is **killed**: at least one test fails on its asserted output (not on a compile error or runtime error code). If a mutation survives (0 failures), add a test case that catches it before moving on.
+4. Revert the mutation and confirm the full suite passes with 0 failures.
+
+---
+
+## `DESCENDENT` (`//`) Axis Traversal (`src/accessrds.c`)
+
+### M1: Omit `self` from descendant evaluation
+- **Semantic fault**: Collect/traverse the subtree starting from `cursor`, but skip applying the step (`CHILD` name/attribute + predicate check) to `cursor` itself — only evaluate strict descendants.
+- **Example injection**: In the loop that evaluates `step_through_cursor` over the collected subtree indices (`desc_idxs`), start at index `1` instead of `0`.
+- **Expected kills**:
+  - Direct children of root under `//` (e.g. `//s4`, `//'s3'`, `//*[@class]`, `//*[first]`).
+  - Direct attributes of a non-root cursor under `//` (e.g. `/s4//@a`, `/s4//@class[@package]`, `/*[@class]//@class`).
+  - Multi-depth queries that match at both `self` and deeper levels (e.g. `//*[1]`, `//*[2]`, `//@names`) must report fewer matches than expected.
+
+### M2: Drop the first child during subtree expansion
+- **Semantic fault**: When expanding a node's children (`first_elt_idx .. first_elt_idx + n_kids - 1`) into the descendant traversal queue/walk, omit the 0-th child (`j = 0`).
+- **Example injection**: Start the child-enqueue loop at `j = 1` instead of `j = 0` (or add `1` to `first_elt_idx` and decrement the count).
+- **Expected kills**:
+  - Root `//` queries whose targets live inside the 1st child of root (e.g. in `grow_test.rds`, `//second`, `//@custom_attr_35`, `//@names` missing nested `139`, `//*[2]` missing `102`, `//[3]` missing `103`).
+
+### M3: Omit attributes from subtree expansion
+- **Semantic fault**: Expand a node's `n_kids` children into the descendant traversal, but do not expand its `n_attrib` attribute elements into the queue/walk (so attributes-of-attributes and children-of-attributes are never reached).
+- **Example injection**: Disable the `n_attrib` enqueue branch in the subtree expansion loop (e.g. `if (0 && ...)`).
+- **Expected kills**:
+  - Both root and non-root `//` queries targeting nested attributes (attributes attached to another attribute), such as `//@package`, `//@'package'`, `/s4//@package`, and `/*[@class]//@package` (where `@package` is an attribute on `@class` of `/s4`).
+
+---
+
+## RDS Indexing & Golden Table Output (`src/indexrds.c`)
+
+Target test suites: `./src/src_tests/run_tests.sh` sections 1 (golden `indextest` diffs against `src/src_tests/data/test.rds.expected` and `src/src_tests/data/grow_test.rds.expected`), 2 (corrupt RDS tests), and 4 (`validatetest`).
+
+### I1: Omit `parent_idx` back-patching on nested attribute elements
+- **Semantic fault**: When reserving permanent `elt_table` rows for `scratch_rows` in `read_attribs`, skip updating `parent_idx` on direct children and sub-attributes of those attribute rows (leaving `parent_idx = RDSI_NO_IDX`).
+- **Example injection**: Disable the post-`elt_reserve_rows` back-patching loop in `read_attribs`.
+- **Expected kills**:
+  - Golden diff on `test.rds.expected` (nested attribute `elt[19]` `@package` loses `parent=21`).
+  - `validatetest` on `test.rds` (fails child/attribute `parent_idx` invariant).
+  - `accesstest` `PARENT` queries from nested attributes (`/s4/@class/@package/../..`).
+
+### I2: Drop attribute indexing while still consuming attribute bytes
+- **Semantic fault**: Still advance the stream past attributes (so exact EOF is preserved and `first_error.code == 0`), but pass `index_attrs = false` or discard `first_attr_elt_idx` / `n_attrib` on `S4SXP` or atomic/list vectors.
+- **Example injection**: In `read_item_content`, pass `false` for `index_attrs` in one of the `read_attribs` calls (e.g. `S4SXP` or the atomic-vector tail).
+- **Expected kills**:
+  - Golden diff on `test.rds.expected` (`n_elts`, `s3`/`s4` `attrs=...`) and/or `grow_test.rds.expected` (`elt[1]`'s 36 attributes).
+  - `accesstest` attribute queries (`/s3/@class`, `/s4/@a`, `/*[first]/@custom_attr_35`).
+
+### I3: Skip `ref_row_add` when `skip == true`
+- **Semantic fault**: Omit adding `SYMSXP`, `ENVSXP`, or `NAMESPACESXP` entries to `ref_table` when indexing in skip mode (e.g. guarding `ref_row_add` with `if (!skip)` or `if (row_out)`), desynchronizing 1-based `REFSXP` indices from R's serialization stream.
+- **Example injection**: Guard `ref_row_add` inside `case SYMSXP:` with `if (!skip)`.
+- **Expected kills**:
+  - Golden diff on `test.rds.expected` and `grow_test.rds.expected` (`n_refs`, `names_ref_idx`, `Ref Table`, `@tag` names).
+  - `validatetest` (`ref_index` / `attr_tag_ref_idx` invariants).
+
+### I4: Corrupt `payload_end_voffset` or `attrib_start_voffset` while still reaching EOF
+- **Semantic fault**: Record `payload_end_voffset` after attributes have been read (instead of at the boundary between payload and attributes), or omit setting `attrib_start_voffset`, while still consuming the full stream cleanly.
+- **Example injection**: Move `new_row.payload_end_voffset = stream->position(stream);` after `read_attribs` for `VECSXP` or atomic vectors.
+- **Expected kills**:
+  - Golden diff on `test.rds.expected` and `grow_test.rds.expected` (`voff=[..., ...)` / `attr=[..., ...)` columns).
+  - `validatetest` (payload/attribute offset boundary checks).
+
+### I5: Bypass `names` fast-path capture into `name_table`
+- **Semantic fault**: Consume a container's `names` `STRSXP` attribute via the generic attribute path without populating `name_table` / `first_names_idx` (still reaching exact EOF with `first_error.code == 0`).
+- **Example injection**: Disable the `capture_names && is_names && RDS_SXPTYPE(car_flags) == STRSXP` branch in `read_attribs`.
+- **Expected kills**:
+  - Golden diff on `test.rds.expected` (`n_names=17` → `0`, missing `names_idx=0`, empty `Name Table`) and `grow_test.rds.expected` (`n_names=103` → `0`).
+  - `accesstest` named-child queries (`/int`, `/s4`, `/element_name_100_pad`).
+
+### I6: Bypass build-time `REFSXP` bounds / kind validation
+- **Semantic fault**: Remove the `ref_idx == 0`, `ref_idx > n_refs`, or `ref_kind != SYMSXP` validation in `read_item_content` (`case REFSXP:`) or `read_attribs` (attribute tag `REFSXP`).
+- **Example injection**: Disable the `cur_ref_idx == 0` check in `case REFSXP:`.
+- **Expected kills**:
+  - Corrupt RDS test `src/src_tests/data/corrupt/08_bad_ref_zero.rds` (must fail with `code=-3 off=35`).

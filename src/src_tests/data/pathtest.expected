@@ -68,12 +68,25 @@
     step[1]: axis=/ name=BARE("b") preds=2
       pred[0]: chain=NONE lhs=ATED("length") op=>= rhs=NUM(10)
       pred[1]: chain=AND lhs=ATED("type") op== rhs=STR("VECSXP")
-[PASS] negative int rhs              "//*[@val = -42]"
+[PASS] negative int rhs              "//*[@length = -42]"
     step[0]: axis=// name=WILDCARD preds=1
-      pred[0]: chain=NONE lhs=ATED("val") op== rhs=NUM(-42)
+      pred[0]: chain=NONE lhs=ATED("length") op== rhs=NUM(-42)
 [PASS] int64 rhs > 2^32              "//*[@length > 5000000000]"
     step[0]: axis=// name=WILDCARD preds=1
       pred[0]: chain=NONE lhs=ATED("length") op=> rhs=NUM(5000000000)
+[PASS] all comparable @ fields       "//*[@n_kids >= 1 and @n_attrib > 0 and @nbytes <= 1024 and @is_obj = 1 and @is_s4 == 0]"
+    step[0]: axis=// name=WILDCARD preds=5
+      pred[0]: chain=NONE lhs=ATED("n_kids") op=>= rhs=NUM(1)
+      pred[1]: chain=AND lhs=ATED("n_attrib") op=> rhs=NUM(0)
+      pred[2]: chain=AND lhs=ATED("nbytes") op=<= rhs=NUM(1024)
+      pred[3]: chain=AND lhs=ATED("is_obj") op== rhs=NUM(1)
+      pred[4]: chain=AND lhs=ATED("is_s4") op== rhs=NUM(0)
+[PASS] compact cmp at eof            "/a[@n_kids=1]"
+    step[0]: axis=/ name=BARE("a") preds=1
+      pred[0]: chain=NONE lhs=ATED("n_kids") op== rhs=NUM(1)
+[PASS] quoted comparable @           "/a[@'n_attrib' >= 2]"
+    step[0]: axis=/ name=BARE("a") preds=1
+      pred[0]: chain=NONE lhs=ATED_QUOTED("n_attrib") op=>= rhs=NUM(2)
 [PASS] step_table growth (10)        "/s1/s2/s3/s4/s5/s6/s7/s8/s9/s10"
     step[0]: axis=/ name=BARE("s1") preds=0
     step[1]: axis=/ name=BARE("s2") preds=0
@@ -97,6 +110,11 @@
       pred[7]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(8)
       pred[8]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(9)
       pred[9]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(10)
+[PASS] ERR: non-comparable @val      "//*[@val = -42]"
+[PASS] ERR: non-comparable @class    "//*[@class = 'data.frame']"
+[PASS] ERR: non-cmp quoted @attr     "//*[@'my attr' = 1]"
+[PASS] ERR: non-@ child cmp          "//*[col1 = 5]"
+[PASS] ERR: non-@ quoted child cmp   "//*['my col' = 5]"
 [PASS] ERR: no leading axis          "a/b"
 [PASS] ERR: trailing slash           "/a/"
 [PASS] ERR: unclosed quote           "/'foo"
@@ -112,4 +130,4 @@
 [PASS] ERR: unquoted str rhs         "/a[@type = REALSXP]"
 [PASS] ERR: trailing garbage         "/a[1]foo"
 
-Summary: 34 passed, 0 failed (total 34)
+Summary: 42 passed, 0 failed (total 42)

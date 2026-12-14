@@ -63,7 +63,7 @@ rdsipath_stream_t *rdsipath_stream_init(const char* path_str) {
 }
 
 int rdsipath_parse(rdsipath_stream_t *stream) {
-  int failed;
+  int failed = -1;
   
   offset parent_idx = UINT64_MAX; // the index of the parent step, UINT64_MAX = no parent
   offset cur_idx = 0;
@@ -74,7 +74,7 @@ int rdsipath_parse(rdsipath_stream_t *stream) {
     cur_idx += 1;
   }
   (void) eat_spaces(stream, true);
-  return failed;
+  return 0;
 }
 
 // safe even for corrupt partially initialized streams
@@ -276,6 +276,7 @@ int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
   char *end; // used in strtoll calls
   rdsipath_name_t lhs_name;
   rdsipath_predicate_t pred_buff = {0};
+  pred_buff.comp_at = NONE;
   rdsipath_value_t rhs_val = {.start=UINT64_MAX, .len=UINT64_MAX, .type= NO_VALUE };
   int failed;
   if (chain_op == NO_CHAIN) {
@@ -337,10 +338,19 @@ int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
       return 0;
     }
 
+    // only valid attributes (ie ones with captured values) can appear in comparison predicates
+    // this catches the non-@ comparison and the disallowed @ comparison error cases. 
+    if (ated) {
+      pred_buff.comp_at = str_to_cmp_at(stream->stream + lhs_name.start, lhs_name.len);
+      if (pred_buff.comp_at == AT_NOT_COMPARABLE) return -1;
+    } else {
+      return -1;
+    }
+    
     // spaces eaten by check_predicate_end between name and op
     // not an exitence check so we need op value close (] or chain op).
     // at least 1 for op, one for value, one for ]
-    if (stream->curpos >= stream->max_pos - 3) return -1;
+    if (stream->curpos + 3 > stream->max_pos) return -1;
 
     if (strncmp(stream->stream + stream->curpos, ">=", 2) == 0) {
       pred_buff.op = PATHGEQTHAN;

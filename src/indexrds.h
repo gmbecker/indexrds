@@ -310,11 +310,25 @@ typedef struct {
   offset len;
 } rdsipath_name_t;
 
+typedef enum {
+    AT_NOT_COMPARABLE = -99,
+    AT_LENGTH = 100,
+    AT_TYPE = 101,
+    AT_N_KIDS = 102,
+    AT_N_ATTRIB = 103,
+    AT_NBYTES = 104,
+    AT_IS_OBJ = 105,
+    AT_IS_S4 = 106,
+    // new supported at fields to be added here.
+    NONE = 999
+} rdsipath_cmp_at_t;
+
 typedef struct {
   rdsipath_name_t lhs;
   rdsipath_pred_type_t op;
   rdsipath_value_t rhs;
   rdsipath_chain_type_t chain_op;
+  rdsipath_cmp_at_t comp_at;
 } rdsipath_predicate_t;
 
 typedef struct rdsipath_step {
@@ -337,6 +351,38 @@ typedef struct rdsipath {
   uint32_t npreds;
   uint32_t max_npred;
 } rdsipath_stream_t;
+
+
+typedef struct {
+    const char *name;
+    uint32_t name_bytes;
+    rdsipath_cmp_at_t id;
+} rdsi_comparable_at_t;
+
+// these are the only things that can be used in comparison predicates
+// because we track them in the index. Existence checking with @name is always
+// fine.
+// TODO add class, dim, once the indexer captures their *values*
+// rather than just their presence, as it does for all attributes
+#define RDSI_MAKE_COMPARABLE_AT(str, id) {(str), sizeof(str) - 1, (id)}
+static const rdsi_comparable_at_t COMPARABLE_AT_NAMES[] = {
+    RDSI_MAKE_COMPARABLE_AT("length", AT_LENGTH),
+    RDSI_MAKE_COMPARABLE_AT("type", AT_TYPE),
+    RDSI_MAKE_COMPARABLE_AT("n_kids", AT_N_KIDS),
+    RDSI_MAKE_COMPARABLE_AT("n_attrib", AT_N_ATTRIB),
+    RDSI_MAKE_COMPARABLE_AT("nbytes", AT_NBYTES),
+    RDSI_MAKE_COMPARABLE_AT("is_obj", AT_IS_OBJ),
+    RDSI_MAKE_COMPARABLE_AT("is_s4", AT_IS_S4)
+};
+
+static inline rdsipath_cmp_at_t str_to_cmp_at(const char *str, size_t len){
+    size_t n = sizeof(COMPARABLE_AT_NAMES)/sizeof(COMPARABLE_AT_NAMES[0]);
+    for(size_t i = 0; i < n; i++){
+        if(COMPARABLE_AT_NAMES[i].name_bytes == len && 
+        strncmp(str, COMPARABLE_AT_NAMES[i].name, len)== 0) return COMPARABLE_AT_NAMES[i].id;
+    }
+    return AT_NOT_COMPARABLE;
+}
 
 // inflect is inflection point where it changes from doubling to x1.2
 static inline void *rdsi_grow_array(void *array, uint64_t curused, uint32_t *curmax,
@@ -374,21 +420,36 @@ static inline void *rdsi_grow_array(void *array, uint64_t curused, uint32_t *cur
     return new_array;
 }
 
-// array, current used, current allocation, new count, inflection point, rdsi_return_t err var
+// grow array if needed to fit req new entries. populates err (RDSI_SUCCESS or
+//  RDSI_MEM_ERR or RDSI_UNSUPPORTED_ERR,  if realloc fails or would be too large,
+// respectively).
+// does NOT return on error
+// growth is doubling up to inflect, then adds 20%
+// array ptr, current used, current allocation, new count, inflection point, rdsi_return_t err var
+// **if reallocation succeeds** array ptr and curmax value are updated as side effects
 #define RDSI_MAYBE_GROW(array, curused, curmax, req, inflect, err) \
     ((array) = rdsi_grow_array((array), (curused), &(curmax), (req), sizeof(*(array)), (inflect), &(err)))
 
 rdsi_return_t rdsi_ok_or_fail(offset voffset, rdsi_index_t *index, rdsi_return_t code, const char *msg);
 
+// capture stream position in posvar, then attempt expr.
+// (that must return rdsi_return_t). On failure, capture
+// the error and its stream position in idx->first_error
+//  **if it is currently empty**.
+// On error ptr is freed.
 #define RDSI_OK_OR_RET_FREE(posvar, strm, idx, expr, msg, ptr) do { \
     (posvar) = (strm)->position(strm); \
     rdsi_return_t _rdsi_err = rdsi_ok_or_fail((posvar), (idx), (expr), (msg)); \
     if (_rdsi_err != RDSI_SUCCESS) { free(ptr); return _rdsi_err; } \
 } while (0)
 
+// as above without the free-on-error aspect.
 #define RDSI_OK_OR_RET(posvar, strm, idx, expr, msg) \
     RDSI_OK_OR_RET_FREE((posvar), (strm), (idx), (expr), (msg), NULL)
 
+// given ptr and fail (rdsi_return_t var name or value),
+// if fail != RDSI_SUCCESS, free ptr and set it to NULL
+// then return fail from the calling function.
 #define RDSI_ON_ERR_FREE_RET(ptr, fail) do { \
     rdsi_return_t _rdsi_f = (fail); \
     if (_rdsi_f != RDSI_SUCCESS) { free(ptr); (ptr) = NULL; return _rdsi_f; } \
