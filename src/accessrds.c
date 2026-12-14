@@ -76,22 +76,20 @@ rdsi_return_t step_through_cursor(rdsi_cursor_t cursor, rdsipath_step_t step,
     if (!scratch_cursors)
       return RDSI_MEM_ERR;
 
-    if (step.name.type == HERE) {
+    if (step.name.type == RDSI_HERE) {
         scratch_cursors[scratch_ncursors] = cursor;
         scratch_ncursors++;
-    } else if (step.name.type == PARENT) {
+    } else if (step.name.type == RDSI_PARENT) {
         cursor.elt_pos = cursor.index->elt_table.elt_table[cursor.elt_pos].parent_idx;
         if (cursor.elt_pos != RDSI_NO_IDX) {
             scratch_cursors[scratch_ncursors] = cursor;
             scratch_ncursors++;
         }
-    } else { // step.name.type == NO_NAME
+    } else { // RDSI_NAME, RDSI_WILDCARD, RDSI_NO_NAME
       rdsi_elt_row_t cur_elt =
           cursor.index->elt_table.elt_table[cursor.elt_pos];
-      bool ated =
-          (step.name.type == NAME_ATED || step.name.type == NAME_ATED_QUOTED);
-      bool need_name = (step.name.type == NAME_BARE ||
-                        step.name.type == NAME_QUOTED || ated);
+      bool ated = (step.name.num_ats == 1);
+      bool need_name = (step.name.type == RDSI_NAME);
       uint32_t base_idx =
           ated ? cur_elt.first_attr_elt_idx : cur_elt.first_elt_idx;
       uint32_t ntocheck = ated ? cur_elt.n_attrib : cur_elt.n_kids;
@@ -150,11 +148,11 @@ rdsi_return_t step_through_cursor(rdsi_cursor_t cursor, rdsipath_step_t step,
     return RDSI_SUCCESS;
 }
 
-rdsi_return_t name_or_tag(rdsi_index_t *index, uint32_t elt_idx, uint32_t i, rdsipath_name_type_t name_type, offset *str_offset_out, int64_t *len_out) {
+rdsi_return_t name_or_tag(rdsi_index_t *index, uint32_t elt_idx, uint32_t i, rdsipath_name_t targ, offset *str_offset_out, int64_t *len_out) {
+    if (targ.type != RDSI_NAME) return RDSI_UNSUPPORTED_ERR;
     rdsi_elt_row_t cur_elt = index->elt_table.elt_table[elt_idx];
-    switch (name_type) {
-        case NAME_BARE:
-        case NAME_QUOTED: {
+    switch (targ.num_ats) {
+        case 0: {
             if (i >= cur_elt.n_kids) return RDSI_FORMAT_ERR;
             uint32_t first_name_idx = cur_elt.first_names_idx;
             if (first_name_idx == RDSI_NO_IDX) return RDSI_FORMAT_ERR;  
@@ -163,8 +161,7 @@ rdsi_return_t name_or_tag(rdsi_index_t *index, uint32_t elt_idx, uint32_t i, rds
             *len_out = cur_name_row.str_nbytes;
             break;
         }
-        case NAME_ATED:
-        case NAME_ATED_QUOTED: {
+        case 1: {
             if (i >= cur_elt.n_attrib || cur_elt.first_attr_elt_idx == RDSI_NO_IDX) return RDSI_FORMAT_ERR;
             uint32_t attr_idx = cur_elt.first_attr_elt_idx + i;
             uint32_t tag_ref_idx = index->elt_table.elt_table[attr_idx].attr_tag_ref_idx;
@@ -185,7 +182,7 @@ bool rdsipath_name_match(rdsi_index_t *index, uint32_t elt_idx, uint32_t i,
                      rdsipath_name_t targ, rdsipath_stream_t path) {
     offset str_pool_off;
     int64_t str_pool_len;
-    rdsi_return_t failure = name_or_tag(index, elt_idx, i, targ.type, &str_pool_off, &str_pool_len);
+    rdsi_return_t failure = name_or_tag(index, elt_idx, i, targ, &str_pool_off, &str_pool_len);
     if (failure != RDSI_SUCCESS) return false;
     if (str_pool_len < 0 || (offset) str_pool_len != targ.len) return false;
     if (str_pool_len == 0) return true;
@@ -195,8 +192,8 @@ bool rdsipath_name_match(rdsi_index_t *index, uint32_t elt_idx, uint32_t i,
 
 uint32_t rdsi_first_match(rdsi_index_t *index, uint32_t elt_idx, rdsipath_name_t targ, rdsipath_stream_t path) {
   rdsi_elt_row_t cur_elt = index->elt_table.elt_table[elt_idx];
-  bool ated = targ.type == NAME_ATED || targ.type == NAME_ATED_QUOTED;
-  bool need_name = targ.type == NAME_BARE || targ.type == NAME_QUOTED || ated;
+  bool ated = (targ.num_ats == 1);
+  bool need_name = (targ.type == RDSI_NAME);
   uint32_t ntocheck = ated ? cur_elt.n_attrib : cur_elt.n_kids;
   uint32_t base_idx = ated ? cur_elt.first_attr_elt_idx : cur_elt.first_elt_idx;
   if (ntocheck == 0 || base_idx == RDSI_NO_IDX || 
@@ -269,8 +266,7 @@ bool pass = false;
     pass = (int64_t)(cursor_idx + 1) == cur_pred.rhs.num_val;
     break;
   }
-  case PATHNMEXIST:
-  case PATHATEXIST: {
+  case PATHEXIST: {
     pass = rdsi_first_match(cursor.index, cursor.elt_pos, cur_pred.lhs,
                             path) != RDSI_NO_IDX;
     break;

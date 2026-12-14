@@ -174,7 +174,7 @@ typedef struct {
 } rdsi_elt_table_t;
 
 typedef struct {
-    offset str_offset;
+    offset str_offset; // of actual name content
     int64_t str_nbytes;
 } rdsi_name_row_t;
 
@@ -266,8 +266,7 @@ typedef enum {
   PATHGEQTHAN = 15, // ">=",
   PATHLEQTHAN = 16,  // "<=",
   PATHPOS = 17,      // non-comparison predicate ([3])
-  PATHNMEXIST = 18,     // name child exists
-  PATHATEXIST = 19   // @name field exists
+  PATHEXIST = 18     // child name (num_ats==0) or @attr (num_ats==1) exists
 } rdsipath_pred_type_t;
 typedef enum {
   PATHAND = 21, // "and",
@@ -291,44 +290,42 @@ typedef struct {
 
 } rdsipath_value_t;
 
-// @-ed is non-ated-case + 1 
 typedef enum {
-  NAME_BARE = 41,
-  NAME_ATED= 42,
-  NAME_QUOTED = 43,
-  NAME_ATED_QUOTED = 44,
-  WILDCARD = 45,
-  PARENT = 46, //..
-  HERE = 47,   // .
-  NO_NAME = 48, // for use in positional predicates
-  BADNAME = -1
+  RDSI_NO_NAME = 40, // for use in positional predicates
+  RDSI_NAME = 41,    // named match (see num_ats and quote_char on rdsipath_name_t)
+  RDSI_WILDCARD = 42,
+  RDSI_PARENT = 43,  // ..
+  RDSI_HERE = 44,    // .
+  RDSI_BADNAME = -1
 } rdsipath_name_type_t;
 
 typedef struct {
   rdsipath_name_type_t type;
   offset start;
   offset len;
+  uint8_t num_ats;
+  uint8_t quote_char;
 } rdsipath_name_t;
 
 typedef enum {
-    AT_NOT_COMPARABLE = -99,
-    AT_LENGTH = 100,
-    AT_TYPE = 101,
-    AT_N_KIDS = 102,
-    AT_N_ATTRIB = 103,
-    AT_NBYTES = 104,
-    AT_IS_OBJ = 105,
-    AT_IS_S4 = 106,
-    // new supported at fields to be added here.
-    NONE = 999
-} rdsipath_cmp_at_t;
+    PRED_NOT_COMPARABLE = -99,
+    PRED_LENGTH = 100,
+    PRED_TYPE = 101,
+    PRED_N_KIDS = 102,
+    PRED_N_ATTRIB = 103,
+    PRED_NBYTES = 104,
+    PRED_IS_OBJ = 105,
+    PRED_IS_S4 = 106,
+    // new supported index fields to be added here.
+    PRED_NONE = 0
+} rdsi_pred_cmp_t;
 
 typedef struct {
   rdsipath_name_t lhs;
   rdsipath_pred_type_t op;
   rdsipath_value_t rhs;
   rdsipath_chain_type_t chain_op;
-  rdsipath_cmp_at_t comp_at;
+  rdsi_pred_cmp_t cmp_field;
 } rdsipath_predicate_t;
 
 typedef struct rdsipath_step {
@@ -356,32 +353,32 @@ typedef struct rdsipath {
 typedef struct {
     const char *name;
     uint32_t name_bytes;
-    rdsipath_cmp_at_t id;
-} rdsi_comparable_at_t;
+    rdsi_pred_cmp_t id;
+} rdsi_pred_comparable_t;
 
 // these are the only things that can be used in comparison predicates
 // because we track them in the index. Existence checking with @name is always
 // fine.
 // TODO add class, dim, once the indexer captures their *values*
 // rather than just their presence, as it does for all attributes
-#define RDSI_MAKE_COMPARABLE_AT(str, id) {(str), sizeof(str) - 1, (id)}
-static const rdsi_comparable_at_t COMPARABLE_AT_NAMES[] = {
-    RDSI_MAKE_COMPARABLE_AT("length", AT_LENGTH),
-    RDSI_MAKE_COMPARABLE_AT("type", AT_TYPE),
-    RDSI_MAKE_COMPARABLE_AT("n_kids", AT_N_KIDS),
-    RDSI_MAKE_COMPARABLE_AT("n_attrib", AT_N_ATTRIB),
-    RDSI_MAKE_COMPARABLE_AT("nbytes", AT_NBYTES),
-    RDSI_MAKE_COMPARABLE_AT("is_obj", AT_IS_OBJ),
-    RDSI_MAKE_COMPARABLE_AT("is_s4", AT_IS_S4)
+#define RDSI_MAKE_COMPARABLE_PRED(str, id) {(str), sizeof(str) - 1, (id)}
+static const rdsi_pred_comparable_t COMPARABLE_PRED_NAMES[] = {
+    RDSI_MAKE_COMPARABLE_PRED("length", PRED_LENGTH),
+    RDSI_MAKE_COMPARABLE_PRED("type", PRED_TYPE),
+    RDSI_MAKE_COMPARABLE_PRED("n_kids", PRED_N_KIDS),
+    RDSI_MAKE_COMPARABLE_PRED("n_attrib", PRED_N_ATTRIB),
+    RDSI_MAKE_COMPARABLE_PRED("nbytes", PRED_NBYTES),
+    RDSI_MAKE_COMPARABLE_PRED("is_obj", PRED_IS_OBJ),
+    RDSI_MAKE_COMPARABLE_PRED("is_s4", PRED_IS_S4)
 };
 
-static inline rdsipath_cmp_at_t str_to_cmp_at(const char *str, size_t len){
-    size_t n = sizeof(COMPARABLE_AT_NAMES)/sizeof(COMPARABLE_AT_NAMES[0]);
+static inline rdsi_pred_cmp_t str_to_pred_cmp(const char *str, size_t len){
+    size_t n = sizeof(COMPARABLE_PRED_NAMES)/sizeof(COMPARABLE_PRED_NAMES[0]);
     for(size_t i = 0; i < n; i++){
-        if(COMPARABLE_AT_NAMES[i].name_bytes == len && 
-        strncmp(str, COMPARABLE_AT_NAMES[i].name, len)== 0) return COMPARABLE_AT_NAMES[i].id;
+        if(COMPARABLE_PRED_NAMES[i].name_bytes == len && 
+        strncmp(str, COMPARABLE_PRED_NAMES[i].name, len)== 0) return COMPARABLE_PRED_NAMES[i].id;
     }
-    return AT_NOT_COMPARABLE;
+    return PRED_NOT_COMPARABLE;
 }
 
 // inflect is inflection point where it changes from doubling to x1.2

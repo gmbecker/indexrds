@@ -32,61 +32,68 @@
       pred[1]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(10)
 [PASS] existence predicates          "//df[col3]['my col'][@class][@'my attr']"
     step[0]: axis=// name=BARE("df") preds=4
-      pred[0]: chain=NONE lhs=BARE("col3") op=NMEXIST
-      pred[1]: chain=NONE lhs=QUOTED("my col") op=NMEXIST
-      pred[2]: chain=NONE lhs=ATED("class") op=ATEXIST
-      pred[3]: chain=NONE lhs=ATED_QUOTED("my attr") op=ATEXIST
-[PASS] eq single-quoted str          "//*[@type = 'REALSXP']"
+      pred[0]: chain=NONE lhs=BARE("col3") op=EXIST
+      pred[1]: chain=NONE lhs=QUOTED("my col") op=EXIST
+      pred[2]: chain=NONE lhs=ATED("class") op=EXIST
+      pred[3]: chain=NONE lhs=ATED_QUOTED("my attr") op=EXIST
+[PASS] R attr named @length          "/a/@length[1]"
+    step[0]: axis=/ name=BARE("a") preds=0
+    step[1]: axis=/ name=ATED("length") preds=1
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(1)
+[PASS] R attr @length exist          "/a[@length]"
+    step[0]: axis=/ name=BARE("a") preds=1
+      pred[0]: chain=NONE lhs=ATED("length") op=EXIST
+[PASS] eq single-quoted str          "//*[@@type = 'REALSXP']"
     step[0]: axis=// name=WILDCARD preds=1
-      pred[0]: chain=NONE lhs=ATED("type") op== rhs=STR("REALSXP")
-[PASS] eq-eq double-quoted str       "//*[@type == "INTSXP"]"
+      pred[0]: chain=NONE lhs=DBL_ATED("type") op== rhs=STR("REALSXP")
+[PASS] eq-eq double-quoted str       "//*[@@type == "INTSXP"]"
     step[0]: axis=// name=WILDCARD preds=1
-      pred[0]: chain=NONE lhs=ATED("type") op== rhs=STR("INTSXP")
-[PASS] neq int                       "//*[@length != 0]"
+      pred[0]: chain=NONE lhs=DBL_ATED("type") op== rhs=STR("INTSXP")
+[PASS] neq int                       "//*[@@length != 0]"
     step[0]: axis=// name=WILDCARD preds=1
-      pred[0]: chain=NONE lhs=ATED("length") op=!= rhs=NUM(0)
-[PASS] gt / gte / lt / lte           "//*[@length > 10][@length >= 10][@length < 50][@length <= 50]"
+      pred[0]: chain=NONE lhs=DBL_ATED("length") op=!= rhs=NUM(0)
+[PASS] gt / gte / lt / lte           "//*[@@length > 10][@@length >= 10][@@length < 50][@@length <= 50]"
     step[0]: axis=// name=WILDCARD preds=4
-      pred[0]: chain=NONE lhs=ATED("length") op=> rhs=NUM(10)
-      pred[1]: chain=NONE lhs=ATED("length") op=>= rhs=NUM(10)
-      pred[2]: chain=NONE lhs=ATED("length") op=< rhs=NUM(50)
-      pred[3]: chain=NONE lhs=ATED("length") op=<= rhs=NUM(50)
-[PASS] and chain                     "//*[@type = 'REALSXP' and @length > 100]"
+      pred[0]: chain=NONE lhs=DBL_ATED("length") op=> rhs=NUM(10)
+      pred[1]: chain=NONE lhs=DBL_ATED("length") op=>= rhs=NUM(10)
+      pred[2]: chain=NONE lhs=DBL_ATED("length") op=< rhs=NUM(50)
+      pred[3]: chain=NONE lhs=DBL_ATED("length") op=<= rhs=NUM(50)
+[PASS] and chain                     "//*[@@type = 'REALSXP' and @@length > 100]"
     step[0]: axis=// name=WILDCARD preds=2
-      pred[0]: chain=NONE lhs=ATED("type") op== rhs=STR("REALSXP")
-      pred[1]: chain=AND lhs=ATED("length") op=> rhs=NUM(100)
-[PASS] or + and chain                "//df[col3 or @length <= 10 and @type != 'NILSXP']"
+      pred[0]: chain=NONE lhs=DBL_ATED("type") op== rhs=STR("REALSXP")
+      pred[1]: chain=AND lhs=DBL_ATED("length") op=> rhs=NUM(100)
+[PASS] or + and chain                "//df[col3 or @@length <= 10 and @@type != 'NILSXP']"
     step[0]: axis=// name=BARE("df") preds=3
-      pred[0]: chain=NONE lhs=BARE("col3") op=NMEXIST
-      pred[1]: chain=OR lhs=ATED("length") op=<= rhs=NUM(10)
-      pred[2]: chain=AND lhs=ATED("type") op=!= rhs=STR("NILSXP")
-[PASS] predicate-only step           "//[@length = 5]"
+      pred[0]: chain=NONE lhs=BARE("col3") op=EXIST
+      pred[1]: chain=OR lhs=DBL_ATED("length") op=<= rhs=NUM(10)
+      pred[2]: chain=AND lhs=DBL_ATED("type") op=!= rhs=STR("NILSXP")
+[PASS] predicate-only step           "//[@@length = 5]"
     step[0]: axis=// name=NO_NAME preds=1
-      pred[0]: chain=NONE lhs=ATED("length") op== rhs=NUM(5)
-[PASS] whitespace tolerance          "/ a / b [ @length >= 10 and @type = 'VECSXP' ]"
+      pred[0]: chain=NONE lhs=DBL_ATED("length") op== rhs=NUM(5)
+[PASS] whitespace tolerance          "/ a / b [ @@length >= 10 and @@type = 'VECSXP' ]"
     step[0]: axis=/ name=BARE("a") preds=0
     step[1]: axis=/ name=BARE("b") preds=2
-      pred[0]: chain=NONE lhs=ATED("length") op=>= rhs=NUM(10)
-      pred[1]: chain=AND lhs=ATED("type") op== rhs=STR("VECSXP")
-[PASS] negative int rhs              "//*[@length = -42]"
+      pred[0]: chain=NONE lhs=DBL_ATED("length") op=>= rhs=NUM(10)
+      pred[1]: chain=AND lhs=DBL_ATED("type") op== rhs=STR("VECSXP")
+[PASS] negative int rhs              "//*[@@length = -42]"
     step[0]: axis=// name=WILDCARD preds=1
-      pred[0]: chain=NONE lhs=ATED("length") op== rhs=NUM(-42)
-[PASS] int64 rhs > 2^32              "//*[@length > 5000000000]"
+      pred[0]: chain=NONE lhs=DBL_ATED("length") op== rhs=NUM(-42)
+[PASS] int64 rhs > 2^32              "//*[@@length > 5000000000]"
     step[0]: axis=// name=WILDCARD preds=1
-      pred[0]: chain=NONE lhs=ATED("length") op=> rhs=NUM(5000000000)
-[PASS] all comparable @ fields       "//*[@n_kids >= 1 and @n_attrib > 0 and @nbytes <= 1024 and @is_obj = 1 and @is_s4 == 0]"
+      pred[0]: chain=NONE lhs=DBL_ATED("length") op=> rhs=NUM(5000000000)
+[PASS] all comparable @@ fields      "//*[@@n_kids >= 1 and @@n_attrib > 0 and @@nbytes <= 1024 and @@is_obj = 1 and @@is_s4 == 0]"
     step[0]: axis=// name=WILDCARD preds=5
-      pred[0]: chain=NONE lhs=ATED("n_kids") op=>= rhs=NUM(1)
-      pred[1]: chain=AND lhs=ATED("n_attrib") op=> rhs=NUM(0)
-      pred[2]: chain=AND lhs=ATED("nbytes") op=<= rhs=NUM(1024)
-      pred[3]: chain=AND lhs=ATED("is_obj") op== rhs=NUM(1)
-      pred[4]: chain=AND lhs=ATED("is_s4") op== rhs=NUM(0)
-[PASS] compact cmp at eof            "/a[@n_kids=1]"
+      pred[0]: chain=NONE lhs=DBL_ATED("n_kids") op=>= rhs=NUM(1)
+      pred[1]: chain=AND lhs=DBL_ATED("n_attrib") op=> rhs=NUM(0)
+      pred[2]: chain=AND lhs=DBL_ATED("nbytes") op=<= rhs=NUM(1024)
+      pred[3]: chain=AND lhs=DBL_ATED("is_obj") op== rhs=NUM(1)
+      pred[4]: chain=AND lhs=DBL_ATED("is_s4") op== rhs=NUM(0)
+[PASS] compact cmp at eof            "/a[@@n_kids=1]"
     step[0]: axis=/ name=BARE("a") preds=1
-      pred[0]: chain=NONE lhs=ATED("n_kids") op== rhs=NUM(1)
-[PASS] quoted comparable @           "/a[@'n_attrib' >= 2]"
+      pred[0]: chain=NONE lhs=DBL_ATED("n_kids") op== rhs=NUM(1)
+[PASS] quoted comparable @@          "/a[@@'n_attrib' >= 2]"
     step[0]: axis=/ name=BARE("a") preds=1
-      pred[0]: chain=NONE lhs=ATED_QUOTED("n_attrib") op=>= rhs=NUM(2)
+      pred[0]: chain=NONE lhs=DBL_ATED_QUOTED("n_attrib") op=>= rhs=NUM(2)
 [PASS] step_table growth (10)        "/s1/s2/s3/s4/s5/s6/s7/s8/s9/s10"
     step[0]: axis=/ name=BARE("s1") preds=0
     step[1]: axis=/ name=BARE("s2") preds=0
@@ -110,6 +117,12 @@
       pred[7]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(8)
       pred[8]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(9)
       pred[9]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(10)
+[PASS] ERR: @@ as child name         "/a/@@length"
+[PASS] ERR: @@ child + pos pred      "/a/@@length[1]"
+[PASS] ERR: @@ existence pred        "//*[@@type]"
+[PASS] ERR: unknown @@ field         "//*[@@val = -42]"
+[PASS] ERR: triple @@@ field         "//*[@@@length = 1]"
+[PASS] ERR: single-@ @length cmp     "//*[@length = 5]"
 [PASS] ERR: non-comparable @val      "//*[@val = -42]"
 [PASS] ERR: non-comparable @class    "//*[@class = 'data.frame']"
 [PASS] ERR: non-cmp quoted @attr     "//*[@'my attr' = 1]"
@@ -123,11 +136,11 @@
 [PASS] ERR: empty @ before [         "/@[1]"
 [PASS] ERR: unclosed bracket         "/a[1"
 [PASS] ERR: empty bracket            "/a[]"
-[PASS] ERR: missing rhs              "/a[@length =]"
-[PASS] ERR: bad operator             "/a[@length ~= 5]"
-[PASS] ERR: unclosed rhs quote       "/a[@type = 'REALSXP]"
-[PASS] ERR: dangling and             "/a[@length > 5 and]"
-[PASS] ERR: unquoted str rhs         "/a[@type = REALSXP]"
+[PASS] ERR: missing rhs              "/a[@@length =]"
+[PASS] ERR: bad operator             "/a[@@length ~= 5]"
+[PASS] ERR: unclosed rhs quote       "/a[@@type = 'REALSXP]"
+[PASS] ERR: dangling and             "/a[@@length > 5 and]"
+[PASS] ERR: unquoted str rhs         "/a[@@type = REALSXP]"
 [PASS] ERR: trailing garbage         "/a[1]foo"
 
-Summary: 42 passed, 0 failed (total 42)
+Summary: 50 passed, 0 failed (total 50)

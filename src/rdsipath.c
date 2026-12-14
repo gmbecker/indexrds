@@ -35,6 +35,7 @@ static inline char next_stream_char(rdsipath_stream_t *stream) { return stream->
 
 // names can be surrouned by " or ' and then can have spaces in them
 static inline bool is_quote_char(char c) { return c == '\'' || c == '"'; }
+int consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t *pred_buff);
 
 void rdsipath_free_stream(rdsipath_stream_t *stream);
 rdsipath_stream_t *rdsipath_stream_init(const char* path_str) {
@@ -88,10 +89,17 @@ void rdsipath_free_stream(rdsipath_stream_t *stream) {
 // return number of characters consumed, stream->curpos is updated in place
 // out is populated in place
 offset consume_name(rdsipath_stream_t *stream,
-                    rdsipath_name_t *out, bool in_quote) {
+                    rdsipath_name_t *out) {
+                      if (stream->curpos >= stream->max_pos) return UINT64_MAX;
   offset startpos;
+  int numats = 0;
+  while (next_stream_char(stream) == '@') {
+    numats += 1;
+    stream->curpos += 1;
+  }
+  
+  bool in_quote = false;
   char qchar = 0; // -Wmaybe-uninitialized
-  if (stream->curpos >= stream->max_pos) return UINT64_MAX; // bad starting pos
   if (is_quote_char(next_stream_char(stream))) {
     in_quote = true;
     qchar = next_stream_char(stream);
@@ -102,15 +110,20 @@ offset consume_name(rdsipath_stream_t *stream,
          is_name_char(next_stream_char(stream), in_quote)) {
     stream->curpos += 1;
   }
-  out->start = startpos; // after opening quote
+  if (numats > 2) {
+    return UINT64_MAX;
+  }
+  out->start = startpos; // after @s and opening quote
   out->len = stream->curpos - startpos;  // length without quotes
-
+  out->num_ats = (uint8_t) numats;
+  out->quote_char = (uint8_t) qchar;
+  out->type = RDSI_NAME;
   if (in_quote && (stream->curpos == stream->max_pos || stream->stream[stream->curpos] != qchar)) {
     return UINT64_MAX;
   } else if (!in_quote && stream->curpos == startpos) { // we didn't find any name (including "")
     return UINT64_MAX;
   } else {
-    stream->curpos += (offset)in_quote;
+    stream->curpos += (offset)in_quote; //consume closing quote
   }
    return (offset)(out->len);
 }
@@ -162,46 +175,29 @@ int parse_path_step(rdsipath_stream_t *stream, offset next_idx,
 
   // consume match if present (could be //[@length = 5])
   if (next2[0] == '*') {
-    new_step.name.type = WILDCARD;
+    new_step.name.type = RDSI_WILDCARD;
     new_step.name.len = 1;
     new_step.name.start = curpos;
     curpos += 1;
     stream->curpos = curpos;
   } else if (strncmp(next2, "..", 2) == 0 &&
              (curpos + 2 >= stream->max_pos || !is_name_char(next2[2], false))) {
-    new_step.name.type = PARENT;
+    new_step.name.type = RDSI_PARENT;
     curpos += 2;
     stream->curpos = curpos;
     // don't match .secretvar name to HERE
   } else if (strncmp(next2, ".", 1) == 0 &&
              (curpos + 1 >= stream->max_pos || !is_name_char(next2[1], false))) {
-    new_step.name.type = HERE;
+    new_step.name.type = RDSI_HERE;
     curpos += 1;
     stream->curpos = curpos;
-  } else if (is_name_char(next2[0], false)) {
-    new_step.name.type = NAME_BARE;
-    // consume name updates stream->curpos
-    offset newpos = consume_name(stream, &new_step.name, false);
-    if (newpos == UINT64_MAX)
-      return -1;
-    // TODO combine these because this separation is dumb!
-  } else if (is_quote_char(next2[0])) {
-    new_step.name.type = NAME_QUOTED;
-    offset newpos = consume_name(stream, &new_step.name, true);
-    if (newpos == UINT64_MAX)
-      return -1;
-  } else if (next2[0] == '@') {
-    new_step.name.type = is_quote_char(next2[1]) ? NAME_ATED_QUOTED : NAME_ATED;
-    stream->curpos += 1;
-    offset newpos = consume_name(stream, &new_step.name,
-                                 new_step.name.type == NAME_ATED_QUOTED);
-    if (newpos == UINT64_MAX)
-      return -1;
   } else if (next_stream_char(stream) == '[') {
-    new_step.name.type = NO_NAME;
+    new_step.name.type = RDSI_NO_NAME;
   } else {
-    // bad next char
-    return -1;
+    // handles bare @, @", @@, @@", ending quote chars
+    curpos = consume_name(stream, &new_step.name);
+    // @@ names actually not allowed here
+    if (curpos == UINT64_MAX || new_step.name.num_ats == 2) return -1;
   }
 
   eat_spaces(stream, true); // always returns 0 when end_ok is true
@@ -276,10 +272,10 @@ int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
   char *end; // used in strtoll calls
   rdsipath_name_t lhs_name;
   rdsipath_predicate_t pred_buff = {0};
-  pred_buff.comp_at = NONE;
+  pred_buff.cmp_field = PRED_NONE;
   rdsipath_value_t rhs_val = {.start=UINT64_MAX, .len=UINT64_MAX, .type= NO_VALUE };
   int failed;
-  if (chain_op == NO_CHAIN) {
+   if (chain_op == NO_CHAIN) {
     // consume starting [
     if (next_stream_char(stream) != '[')
       return -1;
@@ -294,7 +290,7 @@ int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
   if (stream->curpos + 2 > stream->max_pos)
     return -1;
   if (isdigit((unsigned char) next_stream_char(stream))) {
-    lhs_name.type = NO_NAME;
+    lhs_name.type = RDSI_NO_NAME;
     lhs_name.start = UINT64_MAX;
     lhs_name.len = UINT64_MAX;
     pred_buff.lhs = lhs_name;
@@ -311,25 +307,15 @@ int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
     return 0;
   } else { // existence and comparison predicate cases
     // name (possibly @-ed) <spaces> op <spaces> value (possibly quoted)
-    bool ated = false;
-    if (next_stream_char(stream) == '@') {
-      ated = true;
-      stream->curpos += 1;
-    }
-    // this will be incremented below if its ated
-    lhs_name.type = is_quote_char(next_stream_char(stream)) ? NAME_QUOTED : NAME_BARE;
-
-    tmplen = consume_name(stream, &lhs_name, is_quote_char(next_stream_char(stream)));
+  
+    tmplen = consume_name(stream, &lhs_name);
     if (tmplen == UINT64_MAX)
       return -1;
-    if (ated) {
-      lhs_name.type = lhs_name.type + 1; // BARE->ATED, QUOTED->ATED_QUOTED
-    }
-    lhs_name.len = tmplen;
     pred_buff.lhs = lhs_name;
     if (check_predicate_end(stream, next_chain_op) == 0) {
+      if (lhs_name.num_ats == 2) return -1; // [@@field] is not allowed 
       // we have a name by itself -> existence check;
-      pred_buff.op = ated ? PATHATEXIST : PATHNMEXIST;
+      pred_buff.op = PATHEXIST;
       pred_buff.rhs = rhs_val; // NO_VALUE
       pred_buff.chain_op = chain_op; // old value
       failed = add_predicate_to_table(stream, pred_buff, *next_pred_idx);
@@ -338,45 +324,22 @@ int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
       return 0;
     }
 
-    // only valid attributes (ie ones with captured values) can appear in comparison predicates
+    // from here we are in a *comparison predicate*.
+    // only fields  (@@) or attributes whose values we intern
+    // in the index are allowed on the lhs here
     // this catches the non-@ comparison and the disallowed @ comparison error cases. 
-    if (ated) {
-      pred_buff.comp_at = str_to_cmp_at(stream->stream + lhs_name.start, lhs_name.len);
-      if (pred_buff.comp_at == AT_NOT_COMPARABLE) return -1;
+    if (lhs_name.num_ats == 2) {
+      pred_buff.cmp_field = str_to_pred_cmp(stream->stream + lhs_name.start, lhs_name.len);
+      if (pred_buff.cmp_field == PRED_NOT_COMPARABLE) return -1;
+    } else if (lhs_name.num_ats == 1) {
+      // currently we don't intern any so none are allowed
+      // but this is where the check will go when we do...    
+      return -1;
     } else {
       return -1;
     }
-    
-    // spaces eaten by check_predicate_end between name and op
-    // not an exitence check so we need op value close (] or chain op).
-    // at least 1 for op, one for value, one for ]
-    if (stream->curpos + 3 > stream->max_pos) return -1;
-
-    if (strncmp(stream->stream + stream->curpos, ">=", 2) == 0) {
-      pred_buff.op = PATHGEQTHAN;
-      stream->curpos += 2;
-    } else if (strncmp(stream->stream + stream->curpos, ">", 1) == 0) {
-      pred_buff.op = PATHGRTHAN;
-      stream->curpos += 1;
-    } else if (strncmp(stream->stream + stream->curpos, "<=", 2) == 0) {
-      pred_buff.op = PATHLEQTHAN;
-      stream->curpos += 2;
-    } else if (strncmp(stream->stream + stream->curpos, "<", 1) == 0) {
-      pred_buff.op = PATHLTHAN;
-      stream->curpos += 1;
-    } else if (strncmp(stream->stream + stream->curpos, "!=", 2) == 0) {
-      pred_buff.op = PATHNEQUAL;
-      stream->curpos += 2;
-      // as a kindness for R users
-    } else if (strncmp(stream->stream + stream->curpos, "==", 2) == 0) {
-      pred_buff.op = PATHEQUAL;
-      stream->curpos += 2;
-    } else if (strncmp(stream->stream + stream->curpos, "=", 1) == 0) {
-      pred_buff.op = PATHEQUAL;
-      stream->curpos += 1;
-    } else {
-      return -1;
-    }
+    failed = consume_predicate_op(stream, &pred_buff);
+    if (failed) return -1;
 
     failed = consume_value(stream, &rhs_val, next_chain_op);
     if (failed) return -1;
@@ -389,6 +352,41 @@ int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
   
     return 0;
   }
+}
+
+int consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t *pred_buff) {
+  
+    // spaces eaten by check_predicate_end between name and op
+    // not an exitence check so we need op value close (] or chain op).
+    // at least 1 for op, one for value, one for ]
+    if (stream->curpos + 3 > stream->max_pos) return -1;
+
+    if (strncmp(stream->stream + stream->curpos, ">=", 2) == 0) {
+      pred_buff->op = PATHGEQTHAN;
+      stream->curpos += 2;
+    } else if (strncmp(stream->stream + stream->curpos, ">", 1) == 0) {
+      pred_buff->op = PATHGRTHAN;
+      stream->curpos += 1;
+    } else if (strncmp(stream->stream + stream->curpos, "<=", 2) == 0) {
+      pred_buff->op = PATHLEQTHAN;
+      stream->curpos += 2;
+    } else if (strncmp(stream->stream + stream->curpos, "<", 1) == 0) {
+      pred_buff->op = PATHLTHAN;
+      stream->curpos += 1;
+    } else if (strncmp(stream->stream + stream->curpos, "!=", 2) == 0) {
+      pred_buff->op = PATHNEQUAL;
+      stream->curpos += 2;
+      // as a kindness for R users
+    } else if (strncmp(stream->stream + stream->curpos, "==", 2) == 0) {
+      pred_buff->op = PATHEQUAL;
+      stream->curpos += 2;
+    } else if (strncmp(stream->stream + stream->curpos, "=", 1) == 0) {
+      pred_buff->op = PATHEQUAL;
+      stream->curpos += 1;
+    } else {
+      return -1;
+    }
+    return 0;
 }
 
 int add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpred, 

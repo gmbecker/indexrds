@@ -73,7 +73,7 @@ echo ""
 echo "=== 3. RDSIPath parser tests (errors + exact AST contents) ==="
 ./src/src_tests/bin/pathtest -v > src/src_tests/bin/pathtest.out
 if diff -u src/src_tests/data/pathtest.expected src/src_tests/bin/pathtest.out; then
-    echo "[PASS] pathtest -v (42/42 cases + golden AST match)"
+    echo "[PASS] pathtest -v (50/50 cases + golden AST match)"
 else
     echo "[FAIL] pathtest -v output differs from src/src_tests/data/pathtest.expected"
     exit 1

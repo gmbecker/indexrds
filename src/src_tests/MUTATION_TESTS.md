@@ -83,3 +83,39 @@ Target test suites: `./src/src_tests/run_tests.sh` sections 1 (golden `indextest
 - **Example injection**: Disable the `cur_ref_idx == 0` check in `case REFSXP:`.
 - **Expected kills**:
   - Corrupt RDS test `src/src_tests/data/corrupt/08_bad_ref_zero.rds` (must fail with `code=-3 off=35`).
+
+---
+
+## RDSIPath Parser (`src/rdsipath.c`)
+
+Target test suite: `./src/src_tests/run_tests.sh` section 3 (`pathtest -v` + golden AST diff against `src/src_tests/data/pathtest.expected`).
+
+### P1: Allow `@@` index fields as a path step name
+- **Semantic fault**: Accept `num_ats == 2` (`@@field`) as a child/step name in `parse_path_step` instead of rejecting it.
+- **Example injection**: Remove the `new_step.name.num_ats == 2` rejection right after `consume_name` in `parse_path_step`.
+- **Expected kills**:
+  - `ERR: @@ as child name` (`"/a/@@length"`) and `ERR: @@ child + pos pred` (`"/a/@@length[1]"`).
+
+### P2: Allow `[@@field]` as an existence predicate
+- **Semantic fault**: Accept a bare `@@field` with no comparison operator as an existence predicate instead of rejecting it.
+- **Example injection**: Disable the `lhs_name.num_ats == 2` rejection inside the `check_predicate_end == 0` branch of `consume_predicate`.
+- **Expected kills**:
+  - `ERR: @@ existence pred` (`"//*[@@type]"`).
+
+### P3: Allow single-`@` index field names in comparison predicates
+- **Semantic fault**: Accept `num_ats == 1` (`@length = 5`) on the LHS of comparison predicates for non-interned attributes.
+- **Example injection**: Change `lhs_name.num_ats == 2` to `lhs_name.num_ats >= 1` in `consume_predicate`.
+- **Expected kills**:
+  - `ERR: single-@ @length cmp` (`"//*[@length = 5]"`).
+
+### P4: Drop `.hidden` / `..1` dot-name disambiguation vs. `HERE` / `PARENT`
+- **Semantic fault**: Match leading `.` or `..` as `RDSI_HERE` / `RDSI_PARENT` without checking whether the next character continues a valid R identifier.
+- **Example injection**: Remove the `!is_name_char(next2[1], false)` guard on the `RDSI_HERE` branch in `parse_path_step`.
+- **Expected kills**:
+  - `R dot/underscore names` (`"/df/Sepal.Length/.hidden/..1"`).
+
+### P5: Match 1-character comparison operators before 2-character ones
+- **Semantic fault**: Check `>` before `>=` (or `<` before `<=`, `=` before `==`) in `consume_predicate_op`, leaving a stray `=` in the stream.
+- **Example injection**: Swap the `>` and `>=` branches in `consume_predicate_op`.
+- **Expected kills**:
+  - `gt / gte / lt / lte`, `whitespace tolerance`, `all comparable @@ fields`, and `quoted comparable @@`.
