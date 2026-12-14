@@ -1,8 +1,8 @@
 #include <stdio.h>
 #include <inttypes.h>
-#include "../src/indexrds.h"
-#include "../src/rdsipath.c"
-#include "../src/accessrds.c"
+#include "../indexrds.h"
+#include "../rdsipath.c"
+#include "../accessrds.c"
 
 rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode file_type);
 void free_rdsi_input(rdsi_input_t *stream);
@@ -89,11 +89,11 @@ static int check_query(rdsi_index_t *index, const char *label, const char *path_
 int main(void) {
     int passed = 0, failed = 0;
 
-    /* --- 1. Queries on tests/data/test.rds --- */
-    rdsi_input_t *s1 = create_rdsi_stream("tests/data/test.rds", raw);
+    /* --- 1. Queries on src/src_tests/data/test.rds --- */
+    rdsi_input_t *s1 = create_rdsi_stream("src/src_tests/data/test.rds", raw);
     rdsi_index_t *idx1 = build_rdsi_index(s1);
     if (!idx1 || idx1->first_error.err_code != RDSI_SUCCESS) {
-        fprintf(stderr, "Failed to index tests/data/test.rds\n");
+        fprintf(stderr, "Failed to index src/src_tests/data/test.rds\n");
         return 1;
     }
 
@@ -139,14 +139,35 @@ int main(void) {
     RUN_Q(idx1, "HERE with pred",              "/.[@names]",              0);
     RUN_EMPTY(idx1, "HERE failing pred",       "/.[@nonexistent]");
 
+    /* Descendent (//) — root and non-root on test.rds */
+    RUN_Q(idx1, "root // bare name",           "//s4",                    10);
+    RUN_Q(idx1, "root // quoted name",         "//'s3'",                  9);
+    RUN_EMPTY(idx1, "root // missing name",    "//does_not_exist");
+    RUN_Q(idx1, "root // @class (2 hits)",     "//@class",                18, 21);
+    RUN_Q(idx1, "root // nested @package",     "//@package",              19);
+    RUN_Q(idx1, "root // quoted @'package'",   "//@'package'",            19);
+    RUN_Q(idx1, "root // @class[@package]",    "//@class[@package]",      21);
+    RUN_Q(idx1, "root // *[@class]",           "//*[@class]",             9, 10);
+    RUN_Q(idx1, "root // *[@class and @a]",    "//*[@class and @a]",      10);
+    RUN_Q(idx1, "root // *[1] multi-depth",    "//*[1]",                  1, 22);
+    RUN_Q(idx1, "non-root /s4//@package",      "/s4//@package",           19);
+    RUN_Q(idx1, "non-root /s4//@a",            "/s4//@a",                 20);
+    RUN_Q(idx1, "non-root /s4//@class[@pkg]",  "/s4//@class[@package]",   21);
+    RUN_Q(idx1, "non-root /s4//@a[1]",         "/s4//@a[1]",              20);
+    RUN_EMPTY(idx1, "non-root /s4//@a[2]",     "/s4//@a[2]");
+    RUN_Q(idx1, "non-root /*[@class]//@pkg",   "/*[@class]//@package",    19);
+    RUN_Q(idx1, "non-root /*[@class]//@class", "/*[@class]//@class",      18, 21);
+    RUN_Q(idx1, "non-root /expr//*[1]",        "/expr//*[1]",             22);
+    RUN_EMPTY(idx1, "non-root /s3//@package",  "/s3//@package");
+
     free_rdsi_index(idx1);
     free_rdsi_input(s1);
 
-    /* --- 2. Queries on tests/data/grow_test.rds --- */
-    rdsi_input_t *s2 = create_rdsi_stream("tests/data/grow_test.rds", raw);
+    /* --- 2. Queries on src/src_tests/data/grow_test.rds --- */
+    rdsi_input_t *s2 = create_rdsi_stream("src/src_tests/data/grow_test.rds", raw);
     rdsi_index_t *idx2 = build_rdsi_index(s2);
     if (!idx2 || idx2->first_error.err_code != RDSI_SUCCESS) {
-        fprintf(stderr, "Failed to index tests/data/grow_test.rds\n");
+        fprintf(stderr, "Failed to index src/src_tests/data/grow_test.rds\n");
         return 1;
     }
 
@@ -156,6 +177,22 @@ int main(void) {
     RUN_Q(idx2, "step into 35th attr",         "/*[first]/@custom_attr_35", 138);
     RUN_Q(idx2, "mixed pos or exist",          "/*[2 or first]",          1, 2);
     RUN_Q(idx2, "100th named child",           "/element_name_100_pad",   100);
+
+    /* Descendent (//) — root and non-root on grow_test.rds */
+    RUN_Q(idx2, "root // deep child name",     "//second",                102);
+    RUN_Q(idx2, "root // deep @attr",          "//@custom_attr_35",       138);
+    RUN_Q(idx2, "root // @names (2 depths)",   "//@names",                140, 139);
+    RUN_Q(idx2, "root // *[first]",            "//*[first]",              1);
+    RUN_Q(idx2, "root // *[first and @35]",    "//*[first and @custom_attr_35]", 1);
+    RUN_Q(idx2, "root // *[2] (2 depths)",     "//*[2]",                  2, 102);
+    RUN_Q(idx2, "root // [3] (2 depths)",      "//[3]",                   3, 103);
+    RUN_Q(idx2, "non-root /elt1//second",      "/element_name_001_pad//second", 102);
+    RUN_Q(idx2, "non-root /elt1//@attr35",     "/element_name_001_pad//@custom_attr_35", 138);
+    RUN_Q(idx2, "non-root /*[first]//third",   "/*[first]//third",        103);
+    RUN_Q(idx2, "non-root /*[first]//[2]",     "/*[first]//[2]",          102);
+    RUN_Q(idx2, "non-root /*[@35]//@names",    "/*[@custom_attr_35]//@names", 139);
+    RUN_Q(idx2, "non-root exist+attr+//+pos",  "/*[first and @custom_attr_35]//second[1]", 102);
+    RUN_EMPTY(idx2, "non-root leaf //second",  "/element_name_002_pad//second");
 
     free_rdsi_index(idx2);
     free_rdsi_input(s2);

@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <inttypes.h>
 #include <sys/stat.h>
-#include "../src/indexrds.h"
+#include "../indexrds.h"
 
 rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode file_type);
 void free_rdsi_input(rdsi_input_t *stream);
@@ -375,14 +375,14 @@ int main(void) {
     int passed = 0, failed = 0;
 
     /* 1. Validate real indexed files */
-    const char *files[] = {"tests/data/test.rds", "tests/data/grow_test.rds"};
+    const char *files[] = {"src/src_tests/data/test.rds", "src/src_tests/data/grow_test.rds"};
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
         if (check_valid_file(files[i]) == 0) passed++;
         else failed++;
     }
 
     /* 2. Inject synthetic corruptions into a valid in-memory index (simulating bad .rdsi load) */
-    const char *base_path = "tests/data/test.rds";
+    const char *base_path = "src/src_tests/data/test.rds";
     uint64_t fsize = get_file_size(base_path);
     rdsi_input_t *stream = create_rdsi_stream(base_path, raw);
     rdsi_index_t *idx = build_rdsi_index(stream);

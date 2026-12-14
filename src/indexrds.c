@@ -14,6 +14,27 @@
 // 24 bits, only if SXPTYPE == REFSXP
 #define RDS_REF_IDX(f) ((f) >> 8)
 
+static const rdsi_elt_row_t RDSI_EMPTY_ELT_ROW = {
+    .payload_start_voffset = UINT64_MAX,
+    .payload_end_voffset   = UINT64_MAX,
+    .attrib_start_voffset  = UINT64_MAX,
+    .attrib_end_voffset    = UINT64_MAX,
+    .first_elt_voffset     = UINT64_MAX,
+    .first_attr_elt_idx    = RDSI_NO_IDX,
+    .attr_tag_ref_idx      = RDSI_NO_IDX,
+    .first_names_idx       = RDSI_NO_IDX,
+    .first_elt_idx         = RDSI_NO_IDX,
+    .ref_row_idx           = RDSI_NO_IDX,
+    .parent_idx            = RDSI_NO_IDX,
+};
+
+static const rdsi_ref_row_t RDSI_EMPTY_REF_ROW = {
+    .str_pool_offset = UINT64_MAX,
+    .ref_voffset     = UINT64_MAX,
+    .str_nbytes      = -1,
+    .ref_index       = RDSI_NO_IDX,
+};
+
 int close_zran(void *rdsi_in);
 int close_bgzf(void *rdsi_in);
 int close_raw(void *rdsi_in);
@@ -213,7 +234,6 @@ int write_rdsi_index(const char *filename, const rdsi_index_t *index) {
 }
 
 rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index) {
-    int failint;
     offset tmppos;
     if (stream->file_type == rda) {
         tmppos = stream->position(stream);
@@ -230,19 +250,11 @@ rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index) {
         return rdsi_ok_or_fail(tmppos, index, RDSI_UNSUPPORTED_ERR, "Unsupported serialization mode (only X and B supported)");
     stream->serial_mode = (ser_mode)buff[0];
     index->header.serial_mode = stream->serial_mode;
-    tmppos = stream->position(stream);
-    failint = read_i32(stream, &(index->header.serial_format_vers));
-    if (failint) return rdsi_ok_or_fail(tmppos, index, RDSI_READ_ERR, "Read Failure - serial format version");
-    tmppos = stream->position(stream);
-    failint = read_i32(stream, &(index->header.format_write_vers));
-    if (failint) return rdsi_ok_or_fail(tmppos, index, RDSI_READ_ERR, "Read Failure - format writer version");
-    tmppos = stream->position(stream);
-    failint = read_i32(stream, &(index->header.min_read_vers));
-    if (failint) return rdsi_ok_or_fail(tmppos, index, RDSI_READ_ERR, "Read Failure - minimum read version");
+    RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &(index->header.serial_format_vers)), "Read Failure - serial format version");
+    RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &(index->header.format_write_vers)), "Read Failure - format writer version");
+    RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &(index->header.min_read_vers)), "Read Failure - minimum read version");
     if (index->header.serial_format_vers >= 3) {
-        tmppos = stream->position(stream);
-        failint = read_i32(stream, &(index->header.encod_str_bytes));
-        if (failint) return rdsi_ok_or_fail(tmppos, index, RDSI_READ_ERR, "Read Failure - encoded string bytes");
+        RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &(index->header.encod_str_bytes)), "Read Failure - encoded string bytes");
         if (index->header.encod_str_bytes < 0)
             return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Format Failure - negative encoding string length");
         if (index->header.encod_str_bytes > 0) {
@@ -380,12 +392,9 @@ offset read_into_string_pool(rdsi_input_t *stream, rdsi_index_t *index, int32_t 
 
 // read packed_flag then calls down to read_item_content
 int read_item(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx, uint32_t parent_idx, bool skip) {
-    int failure; //used throughout
     offset tmppos; // for error handling
     uint32_t packed_flags;
-    tmppos = stream->position(stream);
-    failure = rdsi_ok_or_fail(tmppos, index, read_u32(stream, &packed_flags), "Read failure - packed flags (u32)");
-    if (failure) return failure;
+    RDSI_OK_OR_RET(tmppos, stream, index, read_u32(stream, &packed_flags), "Read failure - packed flags (u32)");
     return read_item_content(stream, index, row_idx, parent_idx, skip, tmppos, packed_flags, NULL);
 }
 
@@ -398,27 +407,15 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
     offset tmppos; // for error handling
 
     uint32_t ref_idx = RDSI_NO_IDX;
-    rdsi_elt_row_t new_row = {0}; // unconditionally define for nicety
-    rdsi_ref_row_t new_ref = {0};
+    rdsi_elt_row_t new_row = RDSI_EMPTY_ELT_ROW;
+    rdsi_ref_row_t new_ref = RDSI_EMPTY_REF_ROW;
     int valsize; // used for atomic vectors
     char errmsgbuff[ERR_BUFF_SIZE];
-    // initialize to unused case for these fields for convenience
-    new_ref.str_pool_offset = UINT64_MAX;
-    new_ref.str_nbytes = -1;
-    new_row.packed_flags         = packed_flags;
-    new_row.first_elt_voffset    = UINT64_MAX;
-    new_row.first_elt_idx        = RDSI_NO_IDX;
-    new_row.attrib_start_voffset = UINT64_MAX;
-    new_row.attrib_end_voffset   = UINT64_MAX;
-    new_row.first_names_idx      = RDSI_NO_IDX;
-    new_row.first_attr_elt_idx   = RDSI_NO_IDX;
-    new_row.attr_tag_ref_idx     = RDSI_NO_IDX;
-    new_row.ref_row_idx          = RDSI_NO_IDX;
-    
-    new_row.parent_idx           = parent_idx;
+    new_row.packed_flags          = packed_flags;
+    new_row.parent_idx            = parent_idx;
     // IF ref will be used its voffset is the same as the elt voffset
     new_row.payload_start_voffset = start_voffset; // voffset before packed_flags
-    new_ref.ref_voffset = start_voffset;
+    new_ref.ref_voffset           = start_voffset;
     int32_t type = RDS_SXPTYPE(new_row.packed_flags);
     switch(type) {
         case REFSXP:
@@ -454,10 +451,7 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
             }
             int32_t real_len;
             // len read as a u32 but convert to int32_t is the next step
-            tmppos = stream->position(stream);
-            failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &real_len), "Read failure i32");
-            if (failure)
-                return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &real_len), "Read failure i32");
             // -1 (NA_STRING) is not allowed for the SYMSXP case
             if (real_len < 0)
               return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR,
@@ -506,9 +500,7 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
             }
             new_row.ref_row_idx = ref_idx;
             int32_t locked;
-            tmppos = stream->position(stream);
-            failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &locked), "Read failure - ENVSXP locked");
-            if (failure) return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &locked), "Read failure - ENVSXP locked");
             failure = read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true); // enclosing env
             if (failure) return failure;
             failure = read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true); // frame
@@ -533,17 +525,13 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
             // no children ever
             new_ref.ref_kind = (uint8_t) type;
             int32_t reserved; // error if not 0
-            tmppos = stream->position(stream);
-            failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &reserved), "Read failure - InStringVec reserved");
-            if (failure) return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &reserved), "Read failure - InStringVec reserved");
             if (reserved != 0) {
                 snprintf(errmsgbuff, sizeof(errmsgbuff), "Bad Format - InStringVec reserved expected 0 got %d", reserved);
                 return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, errmsgbuff);
             }
             int32_t n_strings;
-            tmppos = stream->position(stream);
-            failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &n_strings), "Read failure - InStringVec n_strings");
-            if (failure) return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &n_strings), "Read failure - InStringVec n_strings");
             if (n_strings < 0 || (type != PERSISTSXP && n_strings < 1)) {
                 snprintf(errmsgbuff, sizeof(errmsgbuff), "Bad Format - Invalid InStringVec length %d", n_strings);
                 return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, errmsgbuff);
@@ -551,17 +539,13 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
             int32_t loop_start = 0;
             if (type != PERSISTSXP) { // package or namespace, capture first string
                 uint32_t inner_flags;
-                tmppos = stream->position(stream);
-                failure = rdsi_ok_or_fail(tmppos, index, read_u32(stream, &inner_flags), "Read failure - InStringVec CHARSXP flags");
-                if (failure) return failure;
+                RDSI_OK_OR_RET(tmppos, stream, index, read_u32(stream, &inner_flags), "Read failure - InStringVec CHARSXP flags");
                 if (RDS_SXPTYPE(inner_flags) != CHARSXP) {
                     snprintf(errmsgbuff, sizeof(errmsgbuff), "Bad Format - Expected CHARSXP got %d", RDS_SXPTYPE(inner_flags));
                     return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, errmsgbuff);
                 }
                 int32_t inner_nbytes;
-                tmppos = stream->position(stream);
-                failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &inner_nbytes), "Read failure - InStringVec CHARSXP len");
-                if (failure) return failure;
+                RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &inner_nbytes), "Read failure - InStringVec CHARSXP len");
                 if (inner_nbytes < 0)
                     return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - Negative package/namespace name length");
                 if (inner_nbytes > 0) {
@@ -663,10 +647,8 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
                     if (failure) return failure;
                     break;
                 }
-                tmppos = stream->position(stream);
                 uint32_t next_flags;
-                failure = rdsi_ok_or_fail(tmppos, index, read_u32(stream, &next_flags), "Read failure - LISTSXP next_flags");
-                if (failure) return failure;
+                RDSI_OK_OR_RET(tmppos, stream, index, read_u32(stream, &next_flags), "Read failure - LISTSXP next_flags");
                 if (RDS_SXPTYPE(next_flags) == NILVALUE_SXP) {
                     break;
                 } else if (RDS_SXPTYPE(next_flags) == LISTSXP) {
@@ -681,17 +663,15 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
         }
         case CHARSXP:
         case SPECIALSXP:
-        case BUILTINSXP:
+        case BUILTINSXP: {
             // len int32 -1 is NA_STRING (valid CHARSXP only)
             // 0 is ""
             // payload (if len > 0) len bytes
             // no interning into string pool
             // no attributes ever
             // no tag ever
-            tmppos = stream->position(stream);
             int32_t nbytes;
-            failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &nbytes), "Read Failure - CHARSXP length");
-            if (failure) return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &nbytes), "Read Failure - CHARSXP length");
             if (nbytes <= 0 && (type == SPECIALSXP || type == BUILTINSXP)) {
                 snprintf(errmsgbuff, sizeof(errmsgbuff), "Bad Format - SEXPTYPE %d length is zero", (int)type);
                 return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, errmsgbuff);
@@ -710,6 +690,7 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
             new_row.length = (int64_t) nbytes;
             new_row.payload_end_voffset = stream->position(stream);
             break;
+        }
         case CPLXSXP:
         case INTSXP:
         case REALSXP:
@@ -733,25 +714,19 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
                 break;
         }
         R_xlen_t length;
-        tmppos = stream->position(stream);
-        failure = rdsi_ok_or_fail(tmppos, index, read_r_xlen_t(stream, index, &length), "Read Failure - xlen_t length");
-        if (failure) return failure;
+        RDSI_OK_OR_RET(tmppos, stream, index, read_r_xlen_t(stream, index, &length), "Read Failure - xlen_t length");
         new_row.length = (int64_t) length;
-        tmppos = stream->position(stream);
         if (length > 0) {
             if ((uint64_t) length > UINT64_MAX / (uint64_t) valsize)
-                return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - atomic vector byte length overflow");
+                return rdsi_ok_or_fail(stream->position(stream), index, RDSI_FORMAT_ERR, "Bad Format - atomic vector byte length overflow");
             uint64_t skip_bytes = (uint64_t) length * (uint64_t) valsize;
             snprintf(errmsgbuff, sizeof(errmsgbuff), "Read Failure - failed to skip %llu bytes of SEXPTYPE %d payload", (unsigned long long) skip_bytes, (int)type);
-            failure = rdsi_ok_or_fail(tmppos, index, stream->skip(stream, skip_bytes), errmsgbuff);
-            if (failure) return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, stream->skip(stream, skip_bytes), errmsgbuff);
         }
         new_row.payload_end_voffset = stream->position(stream);
         if (RDS_HASATTR(new_row.packed_flags)) {
-            tmppos = stream->position(stream);
+            RDSI_OK_OR_RET(tmppos, stream, index, read_attribs(stream, index, false, NULL, !skip, row_idx, &new_row.first_attr_elt_idx, &new_row.n_attrib), "Read Failure - attributes");
             new_row.attrib_start_voffset = tmppos;
-            failure = rdsi_ok_or_fail(tmppos, index, read_attribs(stream, index, false, NULL, !skip, row_idx, &new_row.first_attr_elt_idx, &new_row.n_attrib), "Read Failure - attributes");
-            if (failure) return failure;
             new_row.attrib_end_voffset = stream->position(stream);
         }
         break;
@@ -762,10 +737,8 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
         R_xlen_t length;
         bool index_kids = (!skip && type != STRSXP);
         bool register_names; 
-        tmppos = stream->position(stream);
         // read_r_xlen_t handles the 32 or 64 bit switch
-        failure = rdsi_ok_or_fail(tmppos, index, read_r_xlen_t(stream, index, &length), "Read Failure - STRSXP x_len_t length");
-        if (failure) return failure;
+        RDSI_OK_OR_RET(tmppos, stream, index, read_r_xlen_t(stream, index, &length), "Read Failure - STRSXP x_len_t length");
         new_row.length = (int64_t) length;
         register_names = index_kids && length > 0 && length <= INTERN_NAMES_CUTOFF;
 
@@ -794,10 +767,8 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
         new_row.payload_end_voffset = stream->position(stream);
         if (RDS_HASATTR(new_row.packed_flags)) {
             uint32_t name_idx_out = RDSI_NO_IDX;
-            tmppos = stream->position(stream);
+            RDSI_OK_OR_RET(tmppos, stream, index, read_attribs(stream, index, register_names, &name_idx_out, !skip, row_idx, &new_row.first_attr_elt_idx, &new_row.n_attrib), "Read Failure - attributes");
             new_row.attrib_start_voffset = tmppos;
-            failure = rdsi_ok_or_fail(tmppos, index, read_attribs(stream, index, register_names, &name_idx_out, !skip, row_idx, &new_row.first_attr_elt_idx, &new_row.n_attrib), "Read Failure - attributes");
-            if (failure) return failure;
             if (register_names && name_idx_out != RDSI_NO_IDX) {
                 new_row.first_names_idx = name_idx_out;
             }
@@ -818,11 +789,9 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
         new_row.length = 0;
         break;
     case S4SXP:
-        tmppos = stream->position(stream);
-        new_row.payload_end_voffset = tmppos;
+        new_row.payload_end_voffset = stream->position(stream);
         if (RDS_HASATTR(packed_flags)) {
-            failure = rdsi_ok_or_fail(tmppos, index, read_attribs(stream, index, false, NULL, !skip, row_idx, &new_row.first_attr_elt_idx, &new_row.n_attrib), "Read Failure - Attributes");
-            if (failure) return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, read_attribs(stream, index, false, NULL, !skip, row_idx, &new_row.first_attr_elt_idx, &new_row.n_attrib), "Read Failure - Attributes");
             new_row.attrib_start_voffset = tmppos;
             new_row.attrib_end_voffset = stream->position(stream);
         }
@@ -831,28 +800,18 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
         // info RDS item
         // state RDS item
         // attribs always present
-        tmppos = stream->position(stream);
-        failure = rdsi_ok_or_fail(tmppos, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true), "Read Failure - Altrep info");
-        if (failure) return failure;
-        tmppos = stream->position(stream);
-        failure = rdsi_ok_or_fail(tmppos, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true), "Read Failure - Altrep state");
-        if (failure) return failure;
+        RDSI_OK_OR_RET(tmppos, stream, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true), "Read Failure - Altrep info");
+        RDSI_OK_OR_RET(tmppos, stream, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true), "Read Failure - Altrep state");
         new_row.payload_end_voffset = stream->position(stream);
-        tmppos = stream->position(stream);
-        failure = rdsi_ok_or_fail(tmppos, index, read_attribs(stream, index, false, NULL, !skip, row_idx, &new_row.first_attr_elt_idx, &new_row.n_attrib), "Read Failure - Attributes");
-        if (failure) return failure;
+        RDSI_OK_OR_RET(tmppos, stream, index, read_attribs(stream, index, false, NULL, !skip, row_idx, &new_row.first_attr_elt_idx, &new_row.n_attrib), "Read Failure - Attributes");
         new_row.attrib_start_voffset = tmppos;
         new_row.attrib_end_voffset = stream->position(stream);
         break;
     case BCODESXP:{
         int32_t nconst;
-        tmppos = stream->position(stream);
-        failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &nconst), "Read failure - BCODESXP nconst");
-        if (failure) return failure;
+        RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &nconst), "Read failure - BCODESXP nconst");
         if (nconst < 0 ) return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Read Failure - BCODESXP nconst is negative");
-        tmppos = stream->position(stream);
-        failure = rdsi_ok_or_fail(tmppos, index, read_bc1(stream, index), "Read Failure - Bytecode constant");
-        if (failure) return failure;
+        RDSI_OK_OR_RET(tmppos, stream, index, read_bc1(stream, index), "Read Failure - Bytecode constant");
         new_row.payload_end_voffset = stream->position(stream);
         break;
     }
@@ -1042,49 +1001,48 @@ rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
       }
     }
     while (1) {
-        tmppos = stream->position(stream);
-        failure = rdsi_ok_or_fail(tmppos, index, read_u32(stream, &cur_flags), "Read Failure - Single attribute packed_flags");
-        if (failure) return failure;
+        RDSI_OK_OR_RET_FREE(tmppos, stream, index, read_u32(stream, &cur_flags), "Read Failure - Single attribute packed_flags", scratch_rows);
         if (RDS_SXPTYPE(cur_flags) == NILVALUE_SXP) break;
         if (RDS_HASATTR(cur_flags)) {
-            tmppos = stream->position(stream);
             // always skip and never capture names on attributes of attributes
-            failure = rdsi_ok_or_fail(tmppos, index, read_attribs(stream, index, false, NULL, false, RDSI_NO_IDX, NULL, NULL), "Read Failure - Attributes on attribute payload");
-            if (failure) return failure;
+            RDSI_OK_OR_RET_FREE(tmppos, stream, index, read_attribs(stream, index, false, NULL, false, RDSI_NO_IDX, NULL, NULL), "Read Failure - Attributes on attribute payload", scratch_rows);
         }
         cur_tag_ref_idx = RDSI_NO_IDX;
         is_names = false;
         if (RDS_HASTAG(cur_flags)) {
-            tmppos = stream->position(stream);
-            failure = rdsi_ok_or_fail(tmppos, index, read_u32(stream, &tag_flags), "Read Failure - Tag on attribute");
-            if (failure) return failure;
+            RDSI_OK_OR_RET_FREE(tmppos, stream, index, read_u32(stream, &tag_flags), "Read Failure - Tag on attribute", scratch_rows);
 
             if (RDS_SXPTYPE(tag_flags) == REFSXP) {
                 cur_ref_idx = RDS_REF_IDX(tag_flags);
                 if (cur_ref_idx == 0) {
-                    failure = rdsi_ok_or_fail(tmppos, index, read_u32(stream, &cur_ref_idx), "Read Failure - Extended REFSXP tag");
-                    if (failure) return failure;
-                    if (cur_ref_idx == 0)
+                    RDSI_ON_ERR_FREE_RET(scratch_rows,
+                                      rdsi_ok_or_fail(tmppos, index, read_u32(stream, &cur_ref_idx), "Read Failure - Extended REFSXP tag"));
+                    if (cur_ref_idx == 0) {
+                        free(scratch_rows);
                         return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - ref idx 0 on attribute tag");
+                    }
                 }
-                if (cur_ref_idx > index->ref_table.n_refs)
+                if (cur_ref_idx > index->ref_table.n_refs) {
+                    free(scratch_rows);
                     return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - attribute tag REFSXP index out of range");
-                if (index->ref_table.ref_table[cur_ref_idx - 1].ref_kind != SYMSXP)
+                }
+                if (index->ref_table.ref_table[cur_ref_idx - 1].ref_kind != SYMSXP) {
+                    free(scratch_rows);
                     return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - attribute tag REFSXP does not refer to SYMSXP");
+                }
                 cur_tag_ref_idx = cur_ref_idx;
                 is_names = cur_ref_idx == index->names_ref_idx;
             } else if (RDS_SXPTYPE(tag_flags) == SYMSXP) {
-                failure = rdsi_ok_or_fail(tmppos, index, read_item_content(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true, tmppos, tag_flags, NULL), "Read Failure - TAG symbol");
-                if (failure) return failure;
+                RDSI_ON_ERR_FREE_RET(scratch_rows,
+                                  rdsi_ok_or_fail(tmppos, index, read_item_content(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true, tmppos, tag_flags, NULL), "Read Failure - TAG symbol"));
                 cur_tag_ref_idx = (uint32_t) (index->ref_table.n_refs);
                 is_names = index->names_ref_idx == cur_tag_ref_idx;
             } else {
+                free(scratch_rows);
                 return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Invalid tag on attribute");
             }
         }
-        tmppos = stream->position(stream);
-        failure = rdsi_ok_or_fail(tmppos, index, read_u32(stream, &car_flags), "Read Failure - Attribute CAR flags");
-        if (failure) return failure;
+        RDSI_OK_OR_RET_FREE(tmppos, stream, index, read_u32(stream, &car_flags), "Read Failure - Attribute CAR flags", scratch_rows);
         if (capture_names && is_names && RDS_SXPTYPE(car_flags) == STRSXP) {
             names_idx = read_names_into_table(stream, index, car_flags);
             if (names_idx == RDSI_NO_IDX) {
@@ -1094,26 +1052,19 @@ rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
             if (name_idx_out) *name_idx_out = names_idx;
             cur_tag_ref_idx = index->names_ref_idx;
             if (index_attrs) {
-                scratch_rows[nattribs] = (rdsi_elt_row_t){0};
-                scratch_rows[nattribs].attr_tag_ref_idx = index->names_ref_idx;
-                scratch_rows[nattribs].ref_row_idx = RDSI_NO_IDX;
-                scratch_rows[nattribs].length = index->name_table.n_names - names_idx;
+                scratch_rows[nattribs]                       = RDSI_EMPTY_ELT_ROW;
+                scratch_rows[nattribs].packed_flags          = car_flags;
+                scratch_rows[nattribs].attr_tag_ref_idx      = index->names_ref_idx;
+                scratch_rows[nattribs].length                = index->name_table.n_names - names_idx;
                 scratch_rows[nattribs].payload_start_voffset = tmppos;
-                scratch_rows[nattribs].payload_end_voffset = stream->position(stream);
-                scratch_rows[nattribs].parent_idx = parent_idx;
-                scratch_rows[nattribs].first_elt_voffset = UINT64_MAX;
-                scratch_rows[nattribs].first_elt_idx = RDSI_NO_IDX;
-                scratch_rows[nattribs].packed_flags = car_flags;
-                scratch_rows[nattribs].first_names_idx = RDSI_NO_IDX;
-                scratch_rows[nattribs].first_attr_elt_idx = RDSI_NO_IDX;
-                scratch_rows[nattribs].attrib_start_voffset = UINT64_MAX;
-                scratch_rows[nattribs].attrib_end_voffset = UINT64_MAX;
+                scratch_rows[nattribs].payload_end_voffset   = stream->position(stream);
+                scratch_rows[nattribs].parent_idx            = parent_idx;
             }
         } else {
-            failure = rdsi_ok_or_fail(tmppos, index, read_item_content(stream, index, RDSI_NO_IDX, parent_idx, !index_attrs, tmppos, car_flags, index_attrs ? scratch_rows + nattribs : NULL), "Read Failure - Attribute value");
+            RDSI_ON_ERR_FREE_RET(scratch_rows,
+                              rdsi_ok_or_fail(tmppos, index, read_item_content(stream, index, RDSI_NO_IDX, parent_idx, !index_attrs, tmppos, car_flags, index_attrs ? scratch_rows + nattribs : NULL), "Read Failure - Attribute value"));
             if (index_attrs) scratch_rows[nattribs].attr_tag_ref_idx = cur_tag_ref_idx;
         }
-        if (failure) return failure;
         nattribs++;
         if (index_attrs) {
             RDSI_MAYBE_GROW(scratch_rows, nattribs, max_nattribs, 1, 256, failure);
@@ -1138,13 +1089,9 @@ rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
         return rdsi_ok_or_fail(tmppos, index, RDSI_MEM_ERR, errmsgbuff);
       }
       for (uint32_t i = 0; i < nattribs; i++) {
-        // elt_row_add doesn't move stream so tmppos is not stale
-        failure = rdsi_ok_or_fail(
-            tmppos, index,
+        RDSI_OK_OR_RET_FREE(tmppos, stream, index,
             elt_row_add(index, scratch_rows + i, attr_elt_idx + i),
-            "Failed to add elt row for attribute value.");
-        if (failure)
-          return failure;
+            "Failed to add elt row for attribute value.", scratch_rows);
         if (scratch_rows[i].n_kids > 0 &&
             scratch_rows[i].first_elt_idx != RDSI_NO_IDX) {
           for (uint32_t k = 0; k < scratch_rows[i].n_kids; k++) {
@@ -1170,19 +1117,14 @@ rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
 rdsi_return_t read_bc1( rdsi_input_t *stream, rdsi_index_t *index) {
     rdsi_return_t failure;
     int32_t nconst, ctype;
+    offset tmppos;
     // code
-    offset tmppos = stream->position(stream);
-    failure = rdsi_ok_or_fail(tmppos, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true), "Read Failure - Bytecode Code");
-    if (failure) return failure;
+    RDSI_OK_OR_RET(tmppos, stream, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true), "Read Failure - Bytecode Code");
     // constant pool
-    tmppos = stream->position(stream);
-    failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &nconst), "Read Failure - Bytecode constant pool length");
-    if (failure) return failure;
+    RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &nconst), "Read Failure - Bytecode constant pool length");
     if (nconst < 0) return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Read Failure - Bytecode constant pool length is negative");
     for (int32_t i = 0; i < nconst; i++) {
-        tmppos = stream->position(stream);
-        failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &ctype), "Read Failure - constant pool type");
-        if (failure) return failure;
+        RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &ctype), "Read Failure - constant pool type");
         tmppos = stream->position(stream);
         switch (ctype) {
             case BCODESXP:
@@ -1208,16 +1150,14 @@ rdsi_return_t read_bc1( rdsi_input_t *stream, rdsi_index_t *index) {
 }
 
 rdsi_return_t read_bclang( rdsi_input_t *stream, rdsi_index_t *index, int32_t type) {
-    rdsi_return_t failure;
-    offset tmppos = stream->position(stream);
+    offset tmppos;
     int32_t val32, real_type;
     // all cases are pure consumption + symbol reference registration
     // we don't care about the values at all for index building
     switch (type) {
         case BCREPREF:
             // don't need to track values, just consume 4 bytes from stream      
-            failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &val32), "Read Failure - Bytecode BCREPREF pos");
-            if (failure) return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &val32), "Read Failure - Bytecode BCREPREF pos");
             break;
         case BCREPDEF:
         case ATTRLANGSXP:
@@ -1226,41 +1166,28 @@ rdsi_return_t read_bclang( rdsi_input_t *stream, rdsi_index_t *index, int32_t ty
         case LISTSXP:
             real_type = type;
             if (type == BCREPDEF) {
-                failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &val32), "Read Failure - Bytecode BCRPDEF pos");
-                if (failure) return failure;
-                failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &real_type), "Read Failure - Bytecode BCRPDEF type");
-                if (failure) return failure;
+                RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &val32), "Read Failure - Bytecode BCRPDEF pos");
+                RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &real_type), "Read Failure - Bytecode BCRPDEF type");
             }
             if (real_type == ATTRLANGSXP || real_type == ATTRLISTSXP) {
                 // consume attributes
-                tmppos = stream->position(stream);
-                failure = rdsi_ok_or_fail(tmppos, index, read_attribs(stream, index, false, NULL, false, RDSI_NO_IDX, NULL, NULL), "Read Failure - Bytecode attributes");
-                if (failure) return failure;
+                RDSI_OK_OR_RET(tmppos, stream, index, read_attribs(stream, index, false, NULL, false, RDSI_NO_IDX, NULL, NULL), "Read Failure - Bytecode attributes");
             }
             // consume tag (always), NILVALUE_SXP for no tag
-            tmppos = stream->position(stream);
-            failure = rdsi_ok_or_fail(tmppos, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true), "Read Failure - Bytecode tag");
-            if (failure) return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true), "Read Failure - Bytecode tag");
             // CAR
-            tmppos = stream->position(stream);
-            failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &val32), "Read Failure - Bytecode CAR type");
-            if (failure) return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &val32), "Read Failure - Bytecode CAR type");
             // recurse into CAR
-            tmppos = stream->position(stream);
-            failure = rdsi_ok_or_fail(tmppos, index, read_bclang(stream, index, val32), "Read Failure - Bytecode CAR");
-            if (failure) return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, read_bclang(stream, index, val32), "Read Failure - Bytecode CAR");
             // CDR
-            tmppos = stream->position(stream);
-            failure = rdsi_ok_or_fail(tmppos, index, read_i32(stream, &val32), "Read Failure - Bytecode CDR type");
-            if (failure) return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &val32), "Read Failure - Bytecode CDR type");
             // recurse into CDR
-            tmppos = stream->position(stream);
-            failure = rdsi_ok_or_fail(tmppos, index, read_bclang(stream, index, val32), "Read Failure - Bytecode CDR");
-            if (failure) return failure;
+            RDSI_OK_OR_RET(tmppos, stream, index, read_bclang(stream, index, val32), "Read Failure - Bytecode CDR");
             break;
         default:
             // normal RDS item
-            return rdsi_ok_or_fail(stream->position(stream), index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true), "Read Failure - Bytecode leaf value");
+            RDSI_OK_OR_RET(tmppos, stream, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true), "Read Failure - Bytecode leaf value");
+            break;
     }
     return RDSI_SUCCESS;
 }
@@ -1291,23 +1218,17 @@ offset position_raw(void *rdsi_in) {
 rdsi_return_t read_r_xlen_t(rdsi_input_t *stream, rdsi_index_t *index, R_xlen_t *buf) {
     uint32_t lo, hi;
     int32_t len;
-    int failint;
     R_xlen_t out;
-    offset tmppos = stream->position(stream);
-    failint = read_i32(stream, &len);
-    if (failint != 0) return rdsi_ok_or_fail(tmppos, index, RDSI_READ_ERR, "Read Failure - initial 32 bits of r_xlen_t");
+    offset tmppos;
+    RDSI_OK_OR_RET(tmppos, stream, index, read_i32(stream, &len), "Read Failure - initial 32 bits of r_xlen_t");
     if (len < -1) return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Value - R_xlen_t initial 32-bit < -1");
     if (len >= 0) {
         *buf = (R_xlen_t)len;
         return RDSI_SUCCESS;
     }
     lo = 0;
-    tmppos = stream->position(stream);
-    failint = read_u32(stream, &hi);
-    if (failint != 0) return rdsi_ok_or_fail(tmppos, index, RDSI_READ_ERR, "Read Failure - R_xlen_t hi failed");
-    tmppos = stream->position(stream);
-    failint = read_u32(stream, &lo);
-    if (failint != 0) return rdsi_ok_or_fail(tmppos, index, RDSI_READ_ERR, "Read Failure - R_xlen_t lo failed");
+    RDSI_OK_OR_RET(tmppos, stream, index, read_u32(stream, &hi), "Read Failure - R_xlen_t hi failed");
+    RDSI_OK_OR_RET(tmppos, stream, index, read_u32(stream, &lo), "Read Failure - R_xlen_t lo failed");
 
     out = (R_xlen_t)(((uint64_t)hi) << 32 | (uint64_t)lo);
     if (out < 0) return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Read Failure - R_xlen_t negative 64bit value.");

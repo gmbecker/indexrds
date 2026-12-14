@@ -378,5 +378,20 @@ static inline void *rdsi_grow_array(void *array, uint64_t curused, uint32_t *cur
 #define RDSI_MAYBE_GROW(array, curused, curmax, req, inflect, err) \
     ((array) = rdsi_grow_array((array), (curused), &(curmax), (req), sizeof(*(array)), (inflect), &(err)))
 
+rdsi_return_t rdsi_ok_or_fail(offset voffset, rdsi_index_t *index, rdsi_return_t code, const char *msg);
+
+#define RDSI_OK_OR_RET_FREE(posvar, strm, idx, expr, msg, ptr) do { \
+    (posvar) = (strm)->position(strm); \
+    rdsi_return_t _rdsi_err = rdsi_ok_or_fail((posvar), (idx), (expr), (msg)); \
+    if (_rdsi_err != RDSI_SUCCESS) { free(ptr); return _rdsi_err; } \
+} while (0)
+
+#define RDSI_OK_OR_RET(posvar, strm, idx, expr, msg) \
+    RDSI_OK_OR_RET_FREE((posvar), (strm), (idx), (expr), (msg), NULL)
+
+#define RDSI_ON_ERR_FREE_RET(ptr, fail) do { \
+    rdsi_return_t _rdsi_f = (fail); \
+    if (_rdsi_f != RDSI_SUCCESS) { free(ptr); (ptr) = NULL; return _rdsi_f; } \
+} while (0)
 
 #endif // INDEXRDS_H

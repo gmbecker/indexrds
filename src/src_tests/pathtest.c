@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <inttypes.h>
-#include "../src/rdsipath.c"
+#include "../rdsipath.c"
 
 static const char *axis_str(rdsipath_axis_t a) {
     switch (a) {

@@ -3,7 +3,7 @@
 #include <signal.h>
 #include <execinfo.h>
 #include <unistd.h>
-#include "../src/indexrds.h"
+#include "../indexrds.h"
 
 static void crash_handler(int sig) {
     void *bt[32];
@@ -60,7 +60,7 @@ static const char *sxp_label(uint32_t sxp) {
 int main(int argc, char **argv) {
     signal(SIGSEGV, crash_handler);
     signal(SIGBUS, crash_handler);
-    const char *path = (argc > 1) ? argv[1] : "tests/data/test.rds";
+    const char *path = (argc > 1) ? argv[1] : "src/src_tests/data/test.rds";
 
     rdsi_input_t *stream = create_rdsi_stream(path, raw);
     if (!stream) {

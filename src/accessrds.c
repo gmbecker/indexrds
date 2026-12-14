@@ -19,6 +19,8 @@ rdsi_return_t step_through_cursor(rdsi_cursor_t cursor, rdsipath_step_t step,
 
 rdsi_return_t append_cursors(rdsi_traversal_step_t src, rdsi_traversal_step_t *dst);
 
+rdsi_return_t cursor_full_subtree(rdsi_cursor_t cursor, rdsipath_stream_t path, rdsipath_step_t step, rdsi_traversal_step_t *tv_out);
+
 
 bool rdsipath_name_match(rdsi_index_t *index, uint32_t elt_idx, uint32_t i,
                      rdsipath_name_t targ, rdsipath_stream_t path);
@@ -31,20 +33,12 @@ rdsi_return_t one_cursor_apply_preds(rdsi_cursor_t *cursors, uint32_t cursor_idx
 
 rdsi_return_t traverse_cursors(rdsi_traversal_step_t tv_in, rdsipath_step_t step,
                                rdsipath_stream_t path, rdsi_traversal_step_t *result) {
-  rdsi_return_t failed;
   rdsi_traversal_step_t scratch = {0};
   for (uint32_t i = 0; i < tv_in.ncursors; i++) {
-    failed = step_through_cursor(tv_in.cursor_table[i], step, path, &scratch);
-    if (failed != RDSI_SUCCESS) {
-        free(scratch.cursor_table);
-        return failed;
-    }
+    RDSI_ON_ERR_FREE_RET(scratch.cursor_table,
+                      step_through_cursor(tv_in.cursor_table[i], step, path, &scratch));
     if (scratch.ncursors) {
-        failed = append_cursors(scratch, result);
-        if (failed != RDSI_SUCCESS) {
-            free(scratch.cursor_table);
-            return failed;
-        }
+      RDSI_ON_ERR_FREE_RET(scratch.cursor_table, append_cursors(scratch, result));
     }
     scratch.ncursors = 0;
   }
@@ -72,6 +66,9 @@ static inline rdsi_ref_row_t *rdsi_attr_tag_ref(rdsi_index_t *index, uint32_t at
 
 rdsi_return_t step_through_cursor(rdsi_cursor_t cursor, rdsipath_step_t step,
                                   rdsipath_stream_t path, rdsi_traversal_step_t *tv_out) {
+                                    if (step.axis == DESCENDENT) {
+                                      return cursor_full_subtree(cursor, path, step, tv_out);
+                                    }
     rdsi_return_t failure;
     uint32_t scratch_max_cursors = 16;
     rdsi_cursor_t *scratch_cursors = calloc(scratch_max_cursors, sizeof(rdsi_cursor_t));
@@ -121,10 +118,7 @@ rdsi_return_t step_through_cursor(rdsi_cursor_t cursor, rdsipath_step_t step,
           // all candidates pass here,will be trimmed by predicate(s)
           RDSI_MAYBE_GROW(scratch_cursors, scratch_ncursors,
                           scratch_max_cursors, 1, 256, failure);
-          if (failure) {
-            free(scratch_cursors);
-            return failure;
-          }
+          RDSI_ON_ERR_FREE_RET(scratch_cursors, failure);
           scratch_cursors[scratch_ncursors].elt_pos = base_idx + i;
           scratch_cursors[scratch_ncursors].index = cursor.index;
           scratch_ncursors++;
@@ -138,20 +132,14 @@ rdsi_return_t step_through_cursor(rdsi_cursor_t cursor, rdsipath_step_t step,
     // predicates
     if (step.n_predicates > 0) {
       for (uint32_t i = 0; i < scratch_ncursors; i++) {
-        failure = one_cursor_apply_preds(scratch_cursors, i, step, &path);
-        if (failure != RDSI_SUCCESS) {
-          free(scratch_cursors);
-          return failure;
-        }
+        RDSI_ON_ERR_FREE_RET(scratch_cursors,
+                          one_cursor_apply_preds(scratch_cursors, i, step, &path));
       }
     }
 
     RDSI_MAYBE_GROW(tv_out->cursor_table, tv_out->ncursors, tv_out->max_cursors,
                     scratch_ncursors, 512, failure);
-    if (failure) {
-      free(scratch_cursors);
-      return failure;
-    }
+    RDSI_ON_ERR_FREE_RET(scratch_cursors, failure);
     for (uint32_t i = 0; i < scratch_ncursors; i++) {
       if (scratch_cursors[i].index == NULL) continue;
       tv_out->cursor_table[tv_out->ncursors] = scratch_cursors[i];
@@ -291,4 +279,59 @@ bool pass = false;
     return false;
   } 
 return pass;
+}
+
+
+rdsi_return_t cursor_full_subtree(rdsi_cursor_t cursor, rdsipath_stream_t path, rdsipath_step_t step, rdsi_traversal_step_t *tv_out) {
+    uint32_t *desc_idxs = NULL;
+    uint32_t n_idxs = 0;
+    uint32_t max_idxs = 0;
+    uint32_t cur_idx = cursor.elt_pos;
+    rdsi_return_t failure;
+
+    rdsi_elt_row_t tmpelt = {0};
+    rdsi_index_t *index = cursor.index;
+
+    RDSI_MAYBE_GROW(desc_idxs, 0, max_idxs, 1, 1024, failure);
+    RDSI_ON_ERR_FREE_RET(desc_idxs, failure);
+    desc_idxs[0] = cur_idx;
+    n_idxs++;
+    
+    rdsipath_step_t next_step = step;
+    next_step.axis = CHILD;
+
+    // n_idxs is being dynamically grown within the loop here
+    // so we won't be done until we've gathered all the descendents
+    for (uint32_t i = 0; i < n_idxs; i++) {
+        cur_idx = desc_idxs[i];        
+        tmpelt = index->elt_table.elt_table[cur_idx];
+        if (tmpelt.n_kids > 0 && tmpelt.first_elt_idx != RDSI_NO_IDX) {
+            RDSI_MAYBE_GROW(desc_idxs, n_idxs, max_idxs, tmpelt.n_kids, 1024, failure);
+            RDSI_ON_ERR_FREE_RET(desc_idxs, failure);
+            for (uint32_t j = 0; j < tmpelt.n_kids; j++) {
+                desc_idxs[n_idxs] = tmpelt.first_elt_idx + j;
+                n_idxs++;
+            }
+        }
+        if (tmpelt.n_attrib > 0 && tmpelt.first_attr_elt_idx != RDSI_NO_IDX) {
+           RDSI_MAYBE_GROW(desc_idxs, n_idxs, max_idxs, tmpelt.n_attrib, 1024, failure);
+            RDSI_ON_ERR_FREE_RET(desc_idxs, failure);
+            for (uint32_t j = 0; j < tmpelt.n_attrib; j++) {
+                desc_idxs[n_idxs] = tmpelt.first_attr_elt_idx + j;
+                n_idxs++;
+            }
+ 
+        }
+        
+    }
+
+    rdsi_cursor_t local_cursor = {0};
+    for (uint32_t i = 0; i < n_idxs; i++) {
+        local_cursor = (rdsi_cursor_t) {index, desc_idxs[i]};
+        failure = step_through_cursor(local_cursor, next_step, path, tv_out);
+        RDSI_ON_ERR_FREE_RET(desc_idxs, failure);
+    }
+
+    free(desc_idxs);
+    return RDSI_SUCCESS;
 }
