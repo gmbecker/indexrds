@@ -71,6 +71,85 @@
 
 // end from serialize.c
 
+// Packed serialization flags bitfield helpers
+// 8 bits
+#define RDS_SXPTYPE(f) ((f) & 0xFFu)
+// 1 bit
+#define RDS_ISOBJ(f)   (((f) >> 8) & 1u)
+// 1 bit
+#define RDS_HASATTR(f) (((f) >> 9) & 1u)
+// 1 bit
+#define RDS_HASTAG(f)  (((f) >> 10) & 1u)
+// 16 bits (gp / levels)
+#define RDS_LEVELS(f)  (((f) >> 12) & 0xFFFFu)
+// S4_OBJECT_MASK = 1 << 4 in gp/levels
+#define RDS_ISS4(f)    ((RDS_LEVELS(f) & 0x10u) != 0)
+// 24 bits, only if SXPTYPE == REFSXP
+#define RDS_REF_IDX(f) ((f) >> 8)
+
+typedef struct {
+    const char *name;
+    uint32_t len;
+} rdsi_sxp_str_t;
+
+#define RDSI_SXP_ENTRY(sxp) [sxp] = { #sxp, sizeof(#sxp) - 1 }
+static const rdsi_sxp_str_t RDS_SXPTYPE_TABLE[256] = {
+    // basic "real" SEXP types
+    RDSI_SXP_ENTRY(NILSXP),
+    RDSI_SXP_ENTRY(SYMSXP),
+    RDSI_SXP_ENTRY(LISTSXP),
+    RDSI_SXP_ENTRY(CLOSXP),
+    RDSI_SXP_ENTRY(ENVSXP),
+    RDSI_SXP_ENTRY(PROMSXP),
+    RDSI_SXP_ENTRY(LANGSXP),
+    RDSI_SXP_ENTRY(SPECIALSXP),
+    RDSI_SXP_ENTRY(BUILTINSXP),
+    RDSI_SXP_ENTRY(CHARSXP),
+    RDSI_SXP_ENTRY(LGLSXP),
+    RDSI_SXP_ENTRY(INTSXP),
+    RDSI_SXP_ENTRY(REALSXP),
+    RDSI_SXP_ENTRY(CPLXSXP),
+    RDSI_SXP_ENTRY(STRSXP),
+    RDSI_SXP_ENTRY(DOTSXP),
+    RDSI_SXP_ENTRY(ANYSXP),
+    RDSI_SXP_ENTRY(VECSXP),
+    RDSI_SXP_ENTRY(EXPRSXP),
+    RDSI_SXP_ENTRY(BCODESXP),
+    RDSI_SXP_ENTRY(EXTPTRSXP),
+    RDSI_SXP_ENTRY(WEAKREFSXP),
+    RDSI_SXP_ENTRY(RAWSXP),
+    RDSI_SXP_ENTRY(S4SXP),
+    // Serialization specific additional types
+    RDSI_SXP_ENTRY(ALTREP_SXP),
+    RDSI_SXP_ENTRY(ATTRLISTSXP),
+    RDSI_SXP_ENTRY(ATTRLANGSXP),
+    RDSI_SXP_ENTRY(BASEENV_SXP),
+    RDSI_SXP_ENTRY(EMPTYENV_SXP),
+    RDSI_SXP_ENTRY(BCREPREF),
+    RDSI_SXP_ENTRY(BCREPDEF),
+    RDSI_SXP_ENTRY(GENERICREFSXP),
+    RDSI_SXP_ENTRY(CLASSREFSXP),
+    RDSI_SXP_ENTRY(PERSISTSXP),
+    RDSI_SXP_ENTRY(PACKAGESXP),
+    RDSI_SXP_ENTRY(NAMESPACESXP),
+    RDSI_SXP_ENTRY(BASENAMESPACE_SXP),
+    RDSI_SXP_ENTRY(MISSINGARG_SXP),
+    RDSI_SXP_ENTRY(UNBOUNDVALUE_SXP),
+    RDSI_SXP_ENTRY(GLOBALENV_SXP),
+    RDSI_SXP_ENTRY(NILVALUE_SXP),
+    RDSI_SXP_ENTRY(REFSXP)
+};
+
+static inline const char *rds_type_to_sxpstr(uint32_t sxptype) {
+    if (sxptype > 255u) return NULL;
+    return RDS_SXPTYPE_TABLE[sxptype].name;
+}
+
+static inline uint32_t rds_sxptype_strlen(uint32_t sxptype) {
+    if (sxptype > 255u) return 0;
+    return RDS_SXPTYPE_TABLE[sxptype].len;
+}
+
 typedef enum {
     raw = 0,
     zran = 1, // zran-compatible
@@ -220,28 +299,21 @@ typedef struct rdsi_index {
     uint32_t names_ref_idx; // index in ref table for "names" (RDSI_NO_IDX if not seen)
 } rdsi_index_t;
 
+rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode file_type);
+void free_rdsi_input(rdsi_input_t *stream);
+
 int write_rdsi_file(rdsi_index_t *index, FILE *fp); 
 
 rdsi_index_t * build_rdsi_index(rdsi_input_t *stream);
+void free_rdsi_index(rdsi_index_t *rdsi);
 
 int build_zran_index(const char *gzfile, rdsi_seek_table_t *seek_table);
 int build_bgzf_index(const char *bgzffile, rdsi_seek_table_t *seek_table);
 
-uint32_t ref_row_add(rdsi_index_t *rdsi, rdsi_ref_row_t *ref);
-rdsi_return_t elt_row_add(rdsi_index_t *rdsi, rdsi_elt_row_t *elt, uint32_t row_idx);
-rdsi_return_t name_entry_add(rdsi_index_t *rdsi, offset str_pool_offset, int64_t str_nbytes);
-// UINT64_MAX for failure.
-rdsi_return_t string_entry_add(rdsi_index_t *rdsi, const uint8_t *str, int32_t nbytes);
-rdsi_return_t seek_entry_add(rdsi_index_t *rdsi, const uint8_t *seek_row);
-
-// consume item and maybe add to element table
-rdsi_return_t read_item(rdsi_input_t *stream, rdsi_index_t *rdsi, uint32_t row_idx, uint32_t parent_idx, bool skip);
-// called from read_item to ensure contiguous array of elts for children of read item.
-int64_t reserve_child_elt_rows(rdsi_index_t *rdsi, int64_t n_kids);
-
+int read_u32(rdsi_input_t *stream, uint32_t *out);
+int read_i32(rdsi_input_t *stream, int32_t *out);
+int read_u64(rdsi_input_t *stream, uint64_t *out);
 rdsi_return_t read_r_xlen_t(rdsi_input_t *stream, rdsi_index_t *rdsi, R_xlen_t *r_xlen_out);
-
-void free_rdsi_index(rdsi_index_t *rdsi);
 
 typedef struct {
     FILE    *fp;
@@ -277,9 +349,10 @@ typedef enum {
 
 typedef enum {
   // value/match types
-  STRING = 32,   // "foo" or 'foo'
-  NUMVALUE = 33, // 64bit signed integer 123 (possibly or float in future)
-  NO_VALUE = 34, // placeholder for no value (predicates that don't use one)
+  STRINGVAL = 32, // "foo" or 'foo'
+  NUMVAL = 33,    // 64bit signed integer 123 (possibly or float in future)
+  BOOLVAL = 34,   // boolean (0/1, or TRUE/FALSE in future)
+  NO_VALUE = 35,  // placeholder for no value (predicates that don't use one)
 } rdsipath_value_type_t;
 
 typedef struct {
@@ -309,16 +382,42 @@ typedef struct {
 
 typedef enum {
     PRED_NOT_COMPARABLE = -99,
+    // numeric valued
     PRED_LENGTH = 100,
-    PRED_TYPE = 101,
-    PRED_N_KIDS = 102,
-    PRED_N_ATTRIB = 103,
-    PRED_NBYTES = 104,
-    PRED_IS_OBJ = 105,
-    PRED_IS_S4 = 106,
-    // new supported index fields to be added here.
+    PRED_N_KIDS = 101,
+    PRED_N_ATTRIB = 102,
+    PRED_NBYTES = 103,
+    // new numeric index fields to be added here
+    // when supported
+    // PRED_ATTRIB_NUM = 110,
+// -----------------------------
+    // boolean (currently numeric-> 0/1)
+    PRED_IS_OBJ = 120,
+    PRED_IS_S4 = 121,
+    // new boolean index fields to be added here
+    // when supported
+    // PRED_ATTRIB_BOOL = 130,
+// -----------------------------
+    // string valued
+    PRED_TYPE = 140,
+    // new string valued index fields to be added here
+    // when supported
+    // PRED_ATTRIB_STR = 150,
     PRED_NONE = 0
 } rdsi_pred_cmp_t;
+
+
+static inline rdsipath_value_type_t pred_cmp_to_valtype(rdsi_pred_cmp_t cmp) {
+    rdsipath_value_type_t ret = NO_VALUE;
+    if (cmp >= 140) {
+        ret = STRINGVAL;
+    } else if (cmp >= 120) {
+        ret = BOOLVAL;
+    } else if (cmp >= 100) {
+        ret = NUMVAL;
+    }
+    return ret;
+}
 
 typedef struct {
   rdsipath_name_t lhs;
@@ -348,6 +447,18 @@ typedef struct rdsipath {
   uint32_t npreds;
   uint32_t max_npred;
 } rdsipath_stream_t;
+
+typedef struct {
+    uint32_t max_elts;
+    uint32_t n_elts;
+    uint32_t *elt_idxs;  // indices into index->elt_table (RDSI_NO_IDX = tombstone)
+} rdsi_matchset_t;
+
+rdsipath_stream_t *rdsipath_stream_init(const char *path_str);
+int rdsipath_parse(rdsipath_stream_t *stream);
+void rdsipath_free_stream(rdsipath_stream_t *stream);
+rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
+                             rdsi_matchset_t *ms_out);
 
 
 typedef struct {

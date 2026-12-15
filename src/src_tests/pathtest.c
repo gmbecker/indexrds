@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <inttypes.h>
-#include "../rdsipath.c"
+#include "../indexrds.h"
 
 static const char *axis_str(rdsipath_axis_t a) {
     switch (a) {
@@ -63,9 +63,9 @@ static void dump_parsed(const rdsipath_stream_t *s) {
                 printf("(\"%.*s\")", (int)p->lhs.len, s->stream + p->lhs.start);
             }
             printf(" op=%s", op_str(p->op));
-            if (p->rhs.type == STRING) {
+            if (p->rhs.type == STRINGVAL) {
                 printf(" rhs=STR(\"%.*s\")", (int)p->rhs.len, s->stream + p->rhs.start);
-            } else if (p->rhs.type == NUMVALUE) {
+            } else if (p->rhs.type == NUMVAL) {
                 printf(" rhs=NUM(%" PRId64 ")", p->rhs.num_val);
             }
             printf("\n");

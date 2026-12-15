@@ -8,7 +8,7 @@ Because code drifts across refactors, each mutation is specified by **behavior**
 
 For each mutation below:
 1. Introduce the described fault in the relevant traversal/indexing code.
-2. Rebuild and run the target test binary (e.g. `./src/src_tests/run_tests.sh` or `src/src_tests/bin/accesstest`).
+2. Rebuild `libindexrds.so` via `R CMD SHLIB` and run the suite with `./src/src_tests/run_tests.sh` (test binaries link dynamically against `src/src_tests/bin/libindexrds.so`, so always rebuild the shared library before re-running any test binary).
 3. Verify the mutation is **killed**: at least one test fails on its asserted output (not on a compile error or runtime error code). If a mutation survives (0 failures), add a test case that catches it before moving on.
 4. Revert the mutation and confirm the full suite passes with 0 failures.
 
@@ -119,3 +119,45 @@ Target test suite: `./src/src_tests/run_tests.sh` section 3 (`pathtest -v` + gol
 - **Example injection**: Swap the `>` and `>=` branches in `consume_predicate_op`.
 - **Expected kills**:
   - `gt / gte / lt / lte`, `whitespace tolerance`, `all comparable @@ fields`, and `quoted comparable @@`.
+
+---
+
+## Comparison Predicates (`src/accessrds.c`)
+
+Target test suite: `./src/src_tests/run_tests.sh` section 5 (`src/src_tests/accesstest.c`).
+
+### C1: Ignore `PATHNEQUAL` (`!=`) on same-length string comparisons
+- **Semantic fault**: Return `cmpres == 0` for both `PATHEQUAL` and `PATHNEQUAL` in `pred_string_comp` (failing to invert `!=` when string lengths match).
+- **Example injection**: Replace `*out = (pred.op == PATHEQUAL && cmpres == 0) || (pred.op == PATHNEQUAL && cmpres != 0);` with `*out = (cmpres == 0);`.
+- **Expected kills**:
+  - `@@type !=` tests with matching-length strings (`/s4//@a[@@type != 'STRSXP']`, `/s4//@a[@@type != 'INTSXP']`, `/s3/@class[@@type != 'INTSXP']`, `/s3/@class[@@type != 'STRSXP']`).
+
+### C2: Off-by-one boundary on `PATHGEQTHAN` (`>=` → `>`)
+- **Semantic fault**: Evaluate `PATHGEQTHAN` as strict `>` instead of `>=` in `pred_num_comp`.
+- **Example injection**: Change `elt_val >= pred.rhs.num_val` to `elt_val > pred.rhs.num_val` in `case PATHGEQTHAN:`.
+- **Expected kills**:
+  - Boundary-equality `>=` tests (`/*[@@length >= 2]`, `/*[@@n_attrib >= 2]`, `/*[@@length >= 2][@@nbytes < 20]`, `/*[@@is_obj = 1][@@n_attrib >= 2]/@a`, `/*[@@n_kids = 3 or @@n_attrib >= 36]`).
+
+### C3: Conflate `PRED_IS_S4` with `PRED_IS_OBJ`
+- **Semantic fault**: Return `RDS_ISOBJ(packed_flags)` instead of `RDS_ISS4(packed_flags)` for `PRED_IS_S4` in `elt_field_attrib_val`, misclassifying S3 objects as S4.
+- **Example injection**: Change `RDS_ISS4(elt_row.packed_flags)` to `RDS_ISOBJ(elt_row.packed_flags)` in `case PRED_IS_S4:`.
+- **Expected kills**:
+  - S3/S4 discrimination tests (`/*[@@is_s4 = 1]`, `/*[@@is_obj = 1 and @@is_s4 = 0]`, `/*[@@is_obj = 1 and @@is_s4 != 0]`, `/*[@@is_s4 = 1]/@a`, `/*[@@is_obj = 1 and @@is_s4 = 0]/@class`).
+
+### C4: Allow ordering operators (`>`, `<=`) on boolean fields
+- **Semantic fault**: Omit the equality-only operator guard in `pred_bool_comp`.
+- **Example injection**: Disable `if (!(pred.op == PATHEQUAL || pred.op == PATHNEQUAL)) return -1;` in `pred_bool_comp`.
+- **Expected kills**:
+  - `ERR: bool > operator` (`/*[@@is_s4 > 0]`) and `ERR: bool <= operator` (`/*[@@is_obj <= 1]`).
+
+### C5: Skip `NUMVAL` RHS type check in `pred_num_comp`
+- **Semantic fault**: Omit `if (pred.rhs.type != NUMVAL) return -1;` in `pred_num_comp`, allowing string RHS values to silently compare against `num_val == 0`.
+- **Example injection**: Disable `if (pred.rhs.type != NUMVAL) return -1;` in `pred_num_comp`.
+- **Expected kills**:
+  - `ERR: num field str rhs` (`/*[@@length = 'foo']`) and `ERR: bool str rhs` (`/*[@@is_s4 = 'true']`).
+
+### C6: Compute `PRED_NBYTES` from `length` instead of payload voffsets
+- **Semantic fault**: Return `elt_row.length` instead of `payload_end_voffset - payload_start_voffset` for `PRED_NBYTES` in `elt_field_attrib_val`.
+- **Example injection**: Change `case PRED_NBYTES:` to return `(int64_t) elt_row.length`.
+- **Expected kills**:
+  - `@@nbytes` tests (`/*[@@nbytes >= 100]`, `/*[@@nbytes < 10]`, `/*[@@length >= 2][@@nbytes < 20]`, `/*[@@n_kids = 3]//@custom_attr_35[@@nbytes = 12]`).

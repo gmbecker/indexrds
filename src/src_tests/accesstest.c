@@ -1,69 +1,28 @@
 #include <stdio.h>
-#include <inttypes.h>
 #include "../indexrds.h"
-#include "../rdsipath.c"
-#include "../accessrds.c"
 
 rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode file_type);
 void free_rdsi_input(rdsi_input_t *stream);
 
-static rdsi_return_t eval_path(rdsi_index_t *index, const char *path_str,
-                               rdsi_traversal_step_t *out) {
-    rdsipath_stream_t *p = rdsipath_stream_init(path_str);
-    if (!p) return RDSI_MEM_ERR;
-    if (rdsipath_parse(p) != 0) {
-        rdsipath_free_stream(p);
-        return RDSI_FORMAT_ERR;
-    }
-
-    rdsi_traversal_step_t cur = {0};
-    rdsi_return_t err;
-    RDSI_MAYBE_GROW(cur.cursor_table, cur.ncursors, cur.max_cursors, 1, 16, err);
-    if (err != RDSI_SUCCESS) {
-        rdsipath_free_stream(p);
-        return err;
-    }
-    cur.cursor_table[0].index = index;
-    cur.cursor_table[0].elt_pos = 0;
-    cur.ncursors = 1;
-
-    for (uint32_t s = 0; s < p->nsteps; s++) {
-        rdsi_traversal_step_t next = {0};
-        err = traverse_cursors(cur, p->step_table[s], *p, &next);
-        free(cur.cursor_table);
-        if (err != RDSI_SUCCESS) {
-            free(next.cursor_table);
-            rdsipath_free_stream(p);
-            return err;
-        }
-        cur = next;
-        if (cur.ncursors == 0) break;
-    }
-
-    rdsipath_free_stream(p);
-    *out = cur;
-    return RDSI_SUCCESS;
-}
-
 static int check_query(rdsi_index_t *index, const char *label, const char *path_str,
                        const uint32_t *exp_elts, uint32_t exp_n) {
-    rdsi_traversal_step_t res = {0};
-    rdsi_return_t err = eval_path(index, path_str, &res);
-    int ok = (err == RDSI_SUCCESS && res.ncursors == exp_n);
+    rdsi_matchset_t res = {0};
+    rdsi_return_t failure = apply_rdsipath(index, path_str, &res);
+    int ok = (failure == RDSI_SUCCESS && res.n_elts == exp_n);
     if (ok) {
         for (uint32_t i = 0; i < exp_n; i++) {
-            if (res.cursor_table[i].elt_pos != exp_elts[i]) {
+            if (res.elt_idxs[i] != exp_elts[i]) {
                 ok = 0;
                 break;
             }
         }
     }
     if (ok) {
-        printf("[PASS] %-30s  \"%s\" -> %u match(es)\n", label, path_str, res.ncursors);
+        printf("[PASS] %-30s  \"%s\" -> %u match(es)\n", label, path_str, res.n_elts);
     } else {
-        printf("[FAIL] %-30s  \"%s\" err=%d got %u [", label, path_str, (int)err, res.ncursors);
-        for (uint32_t i = 0; i < res.ncursors; i++) {
-            printf("%s%u", i ? "," : "", res.cursor_table[i].elt_pos);
+        printf("[FAIL] %-30s  \"%s\" err=%d got %u [", label, path_str, (int)failure, res.n_elts);
+        for (uint32_t i = 0; i < res.n_elts; i++) {
+            printf("%s%u", i ? "," : "", res.elt_idxs[i]);
         }
         printf("] exp %u [", exp_n);
         for (uint32_t i = 0; i < exp_n; i++) {
@@ -71,7 +30,21 @@ static int check_query(rdsi_index_t *index, const char *label, const char *path_
         }
         printf("]\n");
     }
-    free(res.cursor_table);
+    free(res.elt_idxs);
+    return ok ? 0 : 1;
+}
+
+static int check_error(rdsi_index_t *index, const char *label, const char *path_str) {
+    rdsi_matchset_t res = {0};
+    rdsi_return_t failure = apply_rdsipath(index, path_str, &res);
+    int ok = (failure != RDSI_SUCCESS);
+    if (ok) {
+        printf("[PASS] %-30s  \"%s\" -> err=%d\n", label, path_str, (int)failure);
+    } else {
+        printf("[FAIL] %-30s  \"%s\" expected error, got RDSI_SUCCESS (%u match(es))\n",
+               label, path_str, res.n_elts);
+    }
+    free(res.elt_idxs);
     return ok ? 0 : 1;
 }
 
@@ -83,6 +56,11 @@ static int check_query(rdsi_index_t *index, const char *label, const char *path_
 
 #define RUN_EMPTY(idx, label, path) do { \
     if (check_query((idx), (label), (path), NULL, 0) == 0) \
+        passed++; else failed++; \
+} while (0)
+
+#define RUN_ERR(idx, label, path) do { \
+    if (check_error((idx), (label), (path)) == 0) \
         passed++; else failed++; \
 } while (0)
 
@@ -160,6 +138,70 @@ int main(void) {
     RUN_Q(idx1, "non-root /expr//*[1]",        "/expr//*[1]",             22);
     RUN_EMPTY(idx1, "non-root /s3//@package",  "/s3//@package");
 
+    /* Comparison predicates — string (@@type), numeric, boolean */
+    RUN_Q(idx1, "cmp @@type = INTSXP",         "/*[@@type = 'INTSXP']",   3, 9);
+    RUN_Q(idx1, "cmp @@type == S4SXP",         "/*[@@type == \"S4SXP\"]", 10);
+    RUN_Q(idx1, "cmp @@type = CLOSXP",         "/*[@@type = 'CLOSXP']",   14, 15);
+    RUN_Q(idx1, "cmp // @@type = LANGSXP",     "//*[@@type = 'LANGSXP']", 22);
+    RUN_Q(idx1, "cmp non-root // @@type =",    "/s4//@a[@@type = 'INTSXP']",  20);
+    RUN_Q(idx1, "cmp non-root // @@type !=",   "/s4//@a[@@type != 'STRSXP']", 20);
+    RUN_EMPTY(idx1, "cmp @@type != same",      "/s4//@a[@@type != 'INTSXP']");
+    RUN_EMPTY(idx1, "cmp @@type valid 0 hits", "/*[@@type = 'DOTSXP']");
+    RUN_EMPTY(idx1, "cmp @@type unknown str",  "/*[@@type = 'NOT_A_TYPE']");
+    RUN_Q(idx1, "cmp @class @@type != INTSXP", "/s3/@class[@@type != 'INTSXP']", 18);
+    RUN_EMPTY(idx1, "cmp @class @@type != STR","/s3/@class[@@type != 'STRSXP']");
+
+    RUN_Q(idx1, "cmp @@length = 3",            "/*[@@length = 3]",        6, 16);
+    RUN_Q(idx1, "cmp @@length > 2",            "/*[@@length > 2]",        6, 16);
+    RUN_Q(idx1, "cmp @@length >= 2",           "/*[@@length >= 2]",       2, 3, 4, 6, 16, 17);
+    RUN_EMPTY(idx1, "cmp @@length < 0",        "/*[@@length < 0]");
+    RUN_Q(idx1, "cmp @@length <= 1 & INTSXP",  "/*[@@length <= 1 and @@type = 'INTSXP']", 9);
+    RUN_Q(idx1, "cmp @@n_kids > 0",            "/*[@@n_kids > 0]",        11);
+    RUN_Q(idx1, "cmp @@n_kids = 1",            "/*[@@n_kids = 1]",        11);
+    RUN_Q(idx1, "cmp @@n_attrib > 0",          "/*[@@n_attrib > 0]",      9, 10);
+    RUN_Q(idx1, "cmp @@n_attrib >= 2",         "/*[@@n_attrib >= 2]",     10);
+    RUN_Q(idx1, "cmp //@class @@n_attrib = 1", "//@class[@@n_attrib = 1]", 21);
+    RUN_Q(idx1, "cmp @@nbytes >= 100",         "/*[@@nbytes >= 100]",     8, 15);
+    RUN_Q(idx1, "cmp @@nbytes < 10",           "/*[@@nbytes < 10]",       1, 7, 10);
+
+    RUN_Q(idx1, "cmp @@is_obj = 1",            "/*[@@is_obj = 1]",        9, 10);
+    RUN_Q(idx1, "cmp @@is_s4 = 1",             "/*[@@is_s4 = 1]",         10);
+    RUN_Q(idx1, "cmp plain INTSXP (not obj)",  "/*[@@type = 'INTSXP' and @@is_obj = 0]", 3);
+    RUN_Q(idx1, "cmp S3 only (obj & !s4)",     "/*[@@is_obj = 1 and @@is_s4 = 0]",       9);
+    RUN_Q(idx1, "cmp S4 only (obj & s4!=0)",   "/*[@@is_obj = 1 and @@is_s4 != 0]",      10);
+
+    /* Non-terminal, compound (and/or precedence, mixed), and chained [][] comparisons */
+    RUN_Q(idx1, "non-term @@is_s4=1/@a",       "/*[@@is_s4 = 1]/@a",                     20);
+    RUN_Q(idx1, "non-term @@type/@class/@pkg", "/*[@@type = 'S4SXP']/@class/@package",   19);
+    RUN_Q(idx1, "non-term @@n_kids>0/*",       "/*[@@n_kids > 0]/*",                     22);
+    RUN_Q(idx1, "non-term S3/@class",          "/*[@@is_obj = 1 and @@is_s4 = 0]/@class", 18);
+    RUN_Q(idx1, "non-term + term cmp",         "/*[@@is_obj = 1]/@class[@@n_attrib = 1]", 21);
+    RUN_Q(idx1, "cmp or/and precedence (A|B&C)","/*[@@type = 'S4SXP' or @@type = 'INTSXP' and @@is_obj = 1]", 9, 10);
+    RUN_Q(idx1, "cmp and/or precedence (A&B|C)","/*[@@type = 'INTSXP' and @@is_obj = 0 or @@type = 'S4SXP']", 3, 10);
+    RUN_Q(idx1, "mixed exist and cmp",         "/*[@class and @@type = 'INTSXP']",       9);
+    RUN_Q(idx1, "mixed pos or cmp",            "/*[1 or @@type = 'S4SXP']",              1, 10);
+    RUN_Q(idx1, "mixed 3-term exist&cmp|cmp",  "/*[@class and @@n_attrib = 1 or @@n_kids > 0]", 9, 11);
+    RUN_Q(idx1, "chained [][] cmp",            "/*[@@type = 'INTSXP'][@@is_obj = 0]",    3);
+    RUN_Q(idx1, "chained [][] num cmp",        "/*[@@length >= 2][@@nbytes < 20]",       2, 3, 16, 17);
+    RUN_Q(idx1, "chained [][] non-term/@a",    "/*[@@is_obj = 1][@@n_attrib >= 2]/@a",   20);
+    RUN_Q(idx1, "chained [or][cmp]",           "/*[@@type = 'INTSXP' or @@type = 'S4SXP'][@@is_obj = 1]", 9, 10);
+
+    /* Expected failures — disallowed fields, types, and operators */
+    RUN_ERR(idx1, "ERR: unknown @@ field",     "/*[@@bogus = 1]");
+    RUN_ERR(idx1, "ERR: @class comparison",    "/*[@class = 'foo']");
+    RUN_ERR(idx1, "ERR: single-@ @length cmp", "/*[@length = 2]");
+    RUN_ERR(idx1, "ERR: bare child cmp",       "/*[int = 2]");
+    RUN_ERR(idx1, "ERR: @@ as step name",      "/@@length");
+    RUN_ERR(idx1, "ERR: @@ existence pred",    "/*[@@type]");
+    RUN_ERR(idx1, "ERR: str > operator",       "/*[@@type > 'INTSXP']");
+    RUN_ERR(idx1, "ERR: str <= operator",      "/*[@@type <= 'STRSXP']");
+    RUN_ERR(idx1, "ERR: str field num rhs",    "/*[@@type = 13]");
+    RUN_ERR(idx1, "ERR: @@type empty str",     "/*[@@type = '']");
+    RUN_ERR(idx1, "ERR: num field str rhs",    "/*[@@length = 'foo']");
+    RUN_ERR(idx1, "ERR: bool > operator",      "/*[@@is_s4 > 0]");
+    RUN_ERR(idx1, "ERR: bool <= operator",     "/*[@@is_obj <= 1]");
+    RUN_ERR(idx1, "ERR: bool str rhs",         "/*[@@is_s4 = 'true']");
+
     free_rdsi_index(idx1);
     free_rdsi_input(s1);
 
@@ -193,6 +235,13 @@ int main(void) {
     RUN_Q(idx2, "non-root /*[@35]//@names",    "/*[@custom_attr_35]//@names", 139);
     RUN_Q(idx2, "non-root exist+attr+//+pos",  "/*[first and @custom_attr_35]//second[1]", 102);
     RUN_EMPTY(idx2, "non-root leaf //second",  "/element_name_002_pad//second");
+
+    /* Comparison predicates on grow_test.rds */
+    RUN_Q(idx2, "cmp n_kids=3 & n_attrib=36",  "/*[@@n_kids = 3 and @@n_attrib = 36]", 1);
+    RUN_Q(idx2, "cmp non-root // + type&len",  "/*[first]//second[@@type = 'INTSXP' and @@length = 1]", 102);
+    RUN_Q(idx2, "cmp n_kids -> //@attr nbytes","/*[@@n_kids = 3]//@custom_attr_35[@@nbytes = 12]", 138);
+    RUN_Q(idx2, "cmp or n_kids=3 / n_attr>=36","/*[@@n_kids = 3 or @@n_attrib >= 36]", 1);
+    RUN_Q(idx2, "chained cmp+exist non-term",  "/*[@@n_kids = 3][first]/second[@@length = 1]", 102);
 
     free_rdsi_index(idx2);
     free_rdsi_input(s2);

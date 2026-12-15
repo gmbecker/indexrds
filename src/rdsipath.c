@@ -4,25 +4,25 @@
 
 // 0 for success including noop, -1 for reaching EOB without nonspaces iff !end_ok
 // always returns 0 if end_ok
-int eat_spaces(rdsipath_stream_t *stream, bool end_ok);
+static int eat_spaces(rdsipath_stream_t *stream, bool end_ok);
 
 // 0 for found predicate end (] or chain op, discounting spaces)
 // -1 for no predicate end found before EOF or non-space non-predicate-ending char
-int check_predicate_end(rdsipath_stream_t *stream, rdsipath_chain_type_t *next_chain_op);
+static int check_predicate_end(rdsipath_stream_t *stream, rdsipath_chain_type_t *next_chain_op);
 
-int consume_value(rdsipath_stream_t *stream, rdsipath_value_t *val, rdsipath_chain_type_t *next_chain_op);
+static int consume_value(rdsipath_stream_t *stream, rdsipath_value_t *val, rdsipath_chain_type_t *next_chain_op);
 // 0 for successful add, -1 for failure
 // will grow stream->pred_table as needed
-int add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpred, 
+static int add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpred, 
                             offset pred_idx);
 
-int grow_pred_table(rdsipath_stream_t *stream, offset new_pred_idx);
+static int grow_pred_table(rdsipath_stream_t *stream, offset new_pred_idx);
 
-int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
+static int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
                       rdsipath_chain_type_t chain_op,
                       rdsipath_chain_type_t *next_chain_op);
 
-int parse_path_step(rdsipath_stream_t *stream, offset next_idx,
+static int parse_path_step(rdsipath_stream_t *stream, offset next_idx,
                     offset parent_idx);
 
 // names can have . or _ in them in R
@@ -35,7 +35,7 @@ static inline char next_stream_char(rdsipath_stream_t *stream) { return stream->
 
 // names can be surrouned by " or ' and then can have spaces in them
 static inline bool is_quote_char(char c) { return c == '\'' || c == '"'; }
-int consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t *pred_buff);
+static int consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t *pred_buff);
 
 void rdsipath_free_stream(rdsipath_stream_t *stream);
 rdsipath_stream_t *rdsipath_stream_init(const char* path_str) {
@@ -88,7 +88,7 @@ void rdsipath_free_stream(rdsipath_stream_t *stream) {
 }
 // return number of characters consumed, stream->curpos is updated in place
 // out is populated in place
-offset consume_name(rdsipath_stream_t *stream,
+static offset consume_name(rdsipath_stream_t *stream,
                     rdsipath_name_t *out) {
                       if (stream->curpos >= stream->max_pos) return UINT64_MAX;
   offset startpos;
@@ -128,7 +128,7 @@ offset consume_name(rdsipath_stream_t *stream,
    return (offset)(out->len);
 }
 
-int add_path_step(rdsipath_stream_t *stream, rdsipath_step_t new_step) {
+static int add_path_step(rdsipath_stream_t *stream, rdsipath_step_t new_step) {
   rdsi_return_t failure;
   RDSI_MAYBE_GROW(stream->step_table, stream->nsteps, stream->max_steps, 1, 256, failure);
   if (failure) return -1;
@@ -137,7 +137,7 @@ int add_path_step(rdsipath_stream_t *stream, rdsipath_step_t new_step) {
   return 0;
 }
 
-int parse_path_step(rdsipath_stream_t *stream, offset next_idx,
+static int parse_path_step(rdsipath_stream_t *stream, offset next_idx,
                     offset parent_idx) {
   offset curpos = stream->curpos;
   const char *next2 = stream->stream + curpos;
@@ -228,7 +228,7 @@ int parse_path_step(rdsipath_stream_t *stream, offset next_idx,
 
 }
 
-int eat_spaces(rdsipath_stream_t *stream, bool end_ok) {
+static int eat_spaces(rdsipath_stream_t *stream, bool end_ok) {
 
   if (stream->curpos == stream->max_pos ||
       next_stream_char(stream) != ' ') {
@@ -245,15 +245,15 @@ int eat_spaces(rdsipath_stream_t *stream, bool end_ok) {
 }
 
 // Currently we only support a subset of XPath's valid predicates,
-// that are guaranteed to be resolvable with only the index:
-//   [@name op value] op comparison of metadata field against value
+// with one extension,  that are guaranteed to be resolvable with only the index:
+//   [@@name op value] op comparison of metadata field against value
 //   [value] for value int > 0  for positional predicates
 //   [name] - existence of direct child <name> (quoted or not)
-//   [@name] existence of metadata field <name>
+//   [@attrib] existence of R-level attribute <attrib>
 //
 // Predicates can be combined with `and` or `or`:
-// [@foo = 3 or @bar <= 10]
-// [foo and @bar > 3]
+// [@@foo = 3 or @@bar <= 10]
+// [foo and @@bar > 3]
 // Most of the remaining predicate types require *values* of nodes
 // which are not captured in the index. e.g. [./foo="bar"] requires
 // the *value* of ./foo which is only in the actual serialization.
@@ -264,7 +264,7 @@ int eat_spaces(rdsipath_stream_t *stream, bool end_ok) {
 // practice.
 //
 // updates stream->curpos, stream->pred_table, and *next_pred_idx
-int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
+static int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
                          rdsipath_chain_type_t chain_op,
                          rdsipath_chain_type_t *next_chain_op) {
   offset pos_start = stream->curpos;
@@ -354,7 +354,7 @@ int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
   }
 }
 
-int consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t *pred_buff) {
+static int consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t *pred_buff) {
   
     // spaces eaten by check_predicate_end between name and op
     // not an exitence check so we need op value close (] or chain op).
@@ -389,7 +389,7 @@ int consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t *pred_b
     return 0;
 }
 
-int add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpred, 
+static int add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpred, 
                             offset pred_idx) {
   int failed;
   if (pred_idx >= stream->max_npred) {
@@ -401,14 +401,14 @@ int add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpr
   return 0;
 }
 
-int grow_pred_table(rdsipath_stream_t *stream, offset new_pred_idx) {
+static int grow_pred_table(rdsipath_stream_t *stream, offset new_pred_idx) {
   rdsi_return_t failure;
   RDSI_MAYBE_GROW(stream->pred_table, new_pred_idx, stream->max_npred, 1, 256, failure);
   if (failure) return -1;
   return 0;
 }
 
-int check_predicate_end(rdsipath_stream_t *stream, rdsipath_chain_type_t *next_chain_op) {
+static int check_predicate_end(rdsipath_stream_t *stream, rdsipath_chain_type_t *next_chain_op) {
   int ret = -1;
   int fail = eat_spaces(stream, false);
   if (fail) return -1;
@@ -433,7 +433,7 @@ int check_predicate_end(rdsipath_stream_t *stream, rdsipath_chain_type_t *next_c
   return ret;
 }
 
-int consume_value(rdsipath_stream_t *stream, rdsipath_value_t *val, rdsipath_chain_type_t *next_chain_op) {
+static int consume_value(rdsipath_stream_t *stream, rdsipath_value_t *val, rdsipath_chain_type_t *next_chain_op) {
   int failed = eat_spaces(stream, false);
   if (failed) return -1;
   offset pos_start = stream->curpos;
@@ -454,7 +454,7 @@ int consume_value(rdsipath_stream_t *stream, rdsipath_value_t *val, rdsipath_cha
 
     val->start = pos_start;
     val->len = stream->curpos - pos_start;
-    val->type = STRING;
+    val->type = STRINGVAL;
     stream->curpos += 1; // closing quote
   } else {
     char *end;
@@ -463,7 +463,7 @@ int consume_value(rdsipath_stream_t *stream, rdsipath_value_t *val, rdsipath_cha
       return -1;
     val->start = pos_start;
     val->len = end - (stream->stream + pos_start);
-    val->type = NUMVALUE;
+    val->type = NUMVAL;
     val->num_val = numval;
     stream->curpos = pos_start + val->len;
   }

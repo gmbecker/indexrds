@@ -5,15 +5,23 @@ ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 R_INC="$(Rscript -e 'cat(R.home("include"))')"
-CFLAGS="-g -O0 -fsanitize=undefined -Wall -Wextra -I${R_INC}"
+PKG_FLAGS="${PKG_FLAGS:--g -O2 -fsanitize=undefined -Wall -Wextra -Wstrict-aliasing=2}"
+CFLAGS="${PKG_FLAGS} -I${R_INC}"
+SHLIB="src/src_tests/bin/libindexrds.so"
+LINK_FLAGS="-Lsrc/src_tests/bin -lindexrds -Wl,-rpath,${ROOT_DIR}/src/src_tests/bin -lz"
 
 mkdir -p src/src_tests/bin
 
+echo "=== Building core shared library via R CMD SHLIB ==="
+rm -f src/indexrds.o src/rdsipath.o src/accessrds.o "$SHLIB"
+PKG_CFLAGS="$PKG_FLAGS" PKG_LIBS="-lz -fsanitize=undefined" \
+    R CMD SHLIB -o "$SHLIB" src/indexrds.c src/rdsipath.c src/accessrds.c
+
 echo "=== Building test binaries ==="
-cc $CFLAGS src/src_tests/indextest.c src/indexrds.c -lz -o src/src_tests/bin/indextest
-cc $CFLAGS src/src_tests/validatetest.c src/indexrds.c -lz -o src/src_tests/bin/validatetest
-cc $CFLAGS src/src_tests/pathtest.c -o src/src_tests/bin/pathtest
-cc $CFLAGS src/src_tests/accesstest.c src/indexrds.c -lz -o src/src_tests/bin/accesstest
+cc $CFLAGS src/src_tests/indextest.c    $LINK_FLAGS -o src/src_tests/bin/indextest
+cc $CFLAGS src/src_tests/validatetest.c $LINK_FLAGS -o src/src_tests/bin/validatetest
+cc $CFLAGS src/src_tests/pathtest.c     $LINK_FLAGS -o src/src_tests/bin/pathtest
+cc $CFLAGS src/src_tests/accesstest.c   $LINK_FLAGS -o src/src_tests/bin/accesstest
 
 echo ""
 echo "=== 1. Valid RDS indexing tests (EOF, 0 errors, exact table contents) ==="

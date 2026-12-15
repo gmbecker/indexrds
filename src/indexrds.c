@@ -1,19 +1,6 @@
 #include "indexrds.h"
 #include <sys/stat.h>
 
-// 8 bits
-#define RDS_SXPTYPE(f) ((f) & 0xFFu)
-// 1 bit
-#define RDS_ISOBJ(f) (((f) >> 8) & 1u)
-// 1 bit
-#define RDS_HASATTR(f) (((f) >> 9) & 1u)
-// 1 bit
-#define RDS_HASTAG(f)  (((f) >> 10) & 1u)
-// 16 bits
-#define RDS_LEVELS(f) (((f) >> 12) & 0xFFFFu)
-// 24 bits, only if SXPTYPE == REFSXP
-#define RDS_REF_IDX(f) ((f) >> 8)
-
 static const rdsi_elt_row_t RDSI_EMPTY_ELT_ROW = {
     .payload_start_voffset = UINT64_MAX,
     .payload_end_voffset   = UINT64_MAX,
@@ -35,23 +22,22 @@ static const rdsi_ref_row_t RDSI_EMPTY_REF_ROW = {
     .ref_index       = RDSI_NO_IDX,
 };
 
-int close_zran(void *rdsi_in);
-int close_bgzf(void *rdsi_in);
-int close_raw(void *rdsi_in);
-int read_u32(rdsi_input_t *stream, uint32_t *out);
-int read_i32(rdsi_input_t *stream, int32_t *out);
-int read_u64(rdsi_input_t *stream, uint64_t *out);
-int get_file_fingerprint(rdsi_input_t *stream, rdsi_index_t *index);
-uint32_t elt_reserve_rows(rdsi_index_t *index, uint64_t nrows, uint32_t curstart);
-rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index, bool capture_names, uint32_t *name_idx_out, bool index_attrs, uint32_t parent_idx, uint32_t *first_attr_idx_out, uint32_t *n_attrs_out);
-rdsi_return_t rdsi_ok_or_fail(offset voffset, rdsi_index_t *index, rdsi_return_t code, const char *msg);
-int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx, uint32_t parent_idx, bool skip, offset start_voffset, uint32_t packed_flags, rdsi_elt_row_t *row_out);
-rdsi_return_t read_bc1( rdsi_input_t *stream, rdsi_index_t *index);
-rdsi_return_t read_bclang( rdsi_input_t *stream, rdsi_index_t *index, int32_t type);
-offset read_raw(void *rdsi_in, void *buf, uint64_t n);
-int skip_raw(void *rdsi_in, uint64_t n);
-offset position_raw(void *rdsi_in);
-rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index);
+static int close_zran(void *rdsi_in);
+static int close_bgzf(void *rdsi_in);
+static int close_raw(void *rdsi_in);
+static int get_file_fingerprint(rdsi_input_t *stream, rdsi_index_t *index);
+static uint32_t ref_row_add(rdsi_index_t *index, rdsi_ref_row_t *new_row);
+static uint32_t elt_reserve_rows(rdsi_index_t *index, uint64_t nrows, uint32_t curstart);
+static rdsi_return_t elt_row_add(rdsi_index_t *index, rdsi_elt_row_t *newrow, uint32_t idx);
+static rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index, bool capture_names, uint32_t *name_idx_out, bool index_attrs, uint32_t parent_idx, uint32_t *first_attr_idx_out, uint32_t *n_attrs_out);
+static int read_item(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx, uint32_t parent_idx, bool skip);
+static int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx, uint32_t parent_idx, bool skip, offset start_voffset, uint32_t packed_flags, rdsi_elt_row_t *row_out);
+static rdsi_return_t read_bc1( rdsi_input_t *stream, rdsi_index_t *index);
+static rdsi_return_t read_bclang( rdsi_input_t *stream, rdsi_index_t *index, int32_t type);
+static offset read_raw(void *rdsi_in, void *buf, uint64_t n);
+static int skip_raw(void *rdsi_in, uint64_t n);
+static offset position_raw(void *rdsi_in);
+static rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index);
 
 rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode file_type) {
     if (strlen(filename) <4) return NULL; // fix this somehow later
@@ -121,7 +107,7 @@ void free_rdsi_input(rdsi_input_t *stream) {
     return;
 }
 
-int close_zran(void *rdsi_in) {
+static int close_zran(void *rdsi_in) {
     zran_stream_t *zstream = (zran_stream_t*)((rdsi_input_t*)rdsi_in)->stream;
     inflateEnd(&(zstream->strm));
     fclose(zstream->fp);
@@ -129,14 +115,14 @@ int close_zran(void *rdsi_in) {
     return 0;
 }
 
-int close_raw(void *rdsi_in) {
+static int close_raw(void *rdsi_in) {
     FILE *fp = (FILE*)((rdsi_input_t*)rdsi_in)->stream;
     fclose(fp);
     return 0;
 }
 
 //not implemented yet
-int close_bgzf(void *rdsi_in) {
+static int close_bgzf(void *rdsi_in) {
     return 0;
 }
 
@@ -233,7 +219,7 @@ int write_rdsi_index(const char *filename, const rdsi_index_t *index) {
     return 0;
 }
 
-rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index) {
+static rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index) {
     offset tmppos;
     if (stream->file_type == rda) {
         tmppos = stream->position(stream);
@@ -277,7 +263,7 @@ rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index) {
     return RDSI_SUCCESS;
 }
 
-int get_file_fingerprint(rdsi_input_t *stream, rdsi_index_t *index) {
+static int get_file_fingerprint(rdsi_input_t *stream, rdsi_index_t *index) {
     FILE *fp;
     switch(stream->mode) {
         case raw:
@@ -344,7 +330,7 @@ int read_u64(rdsi_input_t *stream, uint64_t *out) {
 }
 
 // grow actual block of characters to fit at least newbytes ... new bytes.
-int string_pool_grow(rdsi_index_t *index, int32_t newbytes) {
+static int string_pool_grow(rdsi_index_t *index, int32_t newbytes) {
     int64_t newmax = index->string_pool.max_pool_nbytes;
     while(newmax < index->string_pool.pool_nbytes + newbytes) {
         if (newmax < 16000000) // ~ 16MB, close enough
@@ -361,7 +347,7 @@ int string_pool_grow(rdsi_index_t *index, int32_t newbytes) {
 
 // grow block of characters if needed, then return offset
 // to start writing next string
-offset string_pool_reserve(rdsi_index_t *index, int32_t length) {
+static offset string_pool_reserve(rdsi_index_t *index, int32_t length) {
     rdsi_string_pool_t *string_pool = &index->string_pool;
     if (string_pool->pool_nbytes + length > string_pool->max_pool_nbytes){
         int failure = string_pool_grow(index, length);
@@ -372,7 +358,7 @@ offset string_pool_reserve(rdsi_index_t *index, int32_t length) {
 }
 
 // stream is at the start of the character data
-offset read_into_string_pool(rdsi_input_t *stream, rdsi_index_t *index, int32_t nbytes) {
+static offset read_into_string_pool(rdsi_input_t *stream, rdsi_index_t *index, int32_t nbytes) {
     offset pos = string_pool_reserve(index, nbytes);
     offset voffset = stream->position(stream);
     if (pos == UINT64_MAX) {
@@ -391,7 +377,7 @@ offset read_into_string_pool(rdsi_input_t *stream, rdsi_index_t *index, int32_t 
 }
 
 // read packed_flag then calls down to read_item_content
-int read_item(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx, uint32_t parent_idx, bool skip) {
+static int read_item(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx, uint32_t parent_idx, bool skip) {
     offset tmppos; // for error handling
     uint32_t packed_flags;
     RDSI_OK_OR_RET(tmppos, stream, index, read_u32(stream, &packed_flags), "Read failure - packed flags (u32)");
@@ -400,7 +386,7 @@ int read_item(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx, uint3
 
 // row_idx RDSI_NO_IDX means use the first empty row. handled in elt_row_add
 // takes packed_flags
-int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx,
+static int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx,
      uint32_t parent_idx, bool skip, offset start_voffset, uint32_t packed_flags,
     rdsi_elt_row_t *row_out) { // row_out NULL means call elt_add_row, otherwise put the new row here instead
     int failure; //used throughout
@@ -841,7 +827,7 @@ int read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_id
 }
 
 // return newly added 1-based index or RDSI_NO_IDX for failure
-uint32_t ref_row_add(rdsi_index_t *index, rdsi_ref_row_t *new_row){
+static uint32_t ref_row_add(rdsi_index_t *index, rdsi_ref_row_t *new_row){
     rdsi_return_t failure;
     RDSI_MAYBE_GROW(index->ref_table.ref_table, index->ref_table.n_refs, index->ref_table.max_n_refs, 1, 16384, failure);
     if (failure) return RDSI_NO_IDX;
@@ -855,7 +841,7 @@ uint32_t ref_row_add(rdsi_index_t *index, rdsi_ref_row_t *new_row){
 }
 
 // *always* add nrows to array, returns start index or RDSI_NO_IDX on failure
-uint32_t elt_reserve_rows(rdsi_index_t *index, uint64_t nrows, uint32_t curstart) {
+static uint32_t elt_reserve_rows(rdsi_index_t *index, uint64_t nrows, uint32_t curstart) {
     uint64_t start = (curstart == RDSI_NO_IDX) ? (uint64_t) index->elt_table.n_elts : (uint64_t) curstart;
     rdsi_return_t failure;
     RDSI_MAYBE_GROW(index->elt_table.elt_table, start, index->elt_table.max_n_elts, nrows, 2000000, failure);
@@ -865,7 +851,7 @@ uint32_t elt_reserve_rows(rdsi_index_t *index, uint64_t nrows, uint32_t curstart
     return (uint32_t) start;
 }
 
-rdsi_return_t elt_row_add(rdsi_index_t *index, rdsi_elt_row_t *newrow, uint32_t idx) {
+static rdsi_return_t elt_row_add(rdsi_index_t *index, rdsi_elt_row_t *newrow, uint32_t idx) {
     if (idx == RDSI_NO_IDX) {
         if (index->elt_table.n_elts >= UINT32_MAX - 1)
             return rdsi_ok_or_fail(newrow->payload_start_voffset, index, RDSI_MEM_ERR, "Index Failure - elt table exceeds 32-bit index limit");
@@ -884,7 +870,7 @@ rdsi_return_t elt_row_add(rdsi_index_t *index, rdsi_elt_row_t *newrow, uint32_t 
 }
 
 
-uint32_t name_reserve_rows(rdsi_index_t *index, uint32_t curstart, uint32_t newrows) {
+static uint32_t name_reserve_rows(rdsi_index_t *index, uint32_t curstart, uint32_t newrows) {
     uint64_t start = (curstart == RDSI_NO_IDX) ? (uint64_t) index->name_table.n_names : (uint64_t) curstart;
     rdsi_return_t failure;
     RDSI_MAYBE_GROW(index->name_table.name_table, start, index->name_table.max_n_names, newrows, 4096, failure);
@@ -894,7 +880,7 @@ uint32_t name_reserve_rows(rdsi_index_t *index, uint32_t curstart, uint32_t newr
 
 
 // receives stream positioned at a STRSXP
-uint32_t read_names_into_table(rdsi_input_t *stream, rdsi_index_t *index, uint32_t packed_flags) {
+static uint32_t read_names_into_table(rdsi_input_t *stream, rdsi_index_t *index, uint32_t packed_flags) {
     uint32_t char_flags;
     int32_t cur_nbytes;
     R_xlen_t length;
@@ -974,7 +960,7 @@ rdsi_return_t rdsi_ok_or_fail(offset fail_voffset, rdsi_index_t *index, rdsi_ret
 
 // never adds elements to the elt table
 // optionally reads names attribute into names table
-rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
+static rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
      bool capture_names, uint32_t *name_idx_out,
       bool index_attrs, uint32_t parent_idx,
       uint32_t *first_attr_idx_out, uint32_t *n_attrs_out) {
@@ -1114,7 +1100,7 @@ rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
     return RDSI_SUCCESS;
 }
 
-rdsi_return_t read_bc1( rdsi_input_t *stream, rdsi_index_t *index) {
+static rdsi_return_t read_bc1( rdsi_input_t *stream, rdsi_index_t *index) {
     rdsi_return_t failure;
     int32_t nconst, ctype;
     offset tmppos;
@@ -1149,7 +1135,7 @@ rdsi_return_t read_bc1( rdsi_input_t *stream, rdsi_index_t *index) {
     return RDSI_SUCCESS;
 }
 
-rdsi_return_t read_bclang( rdsi_input_t *stream, rdsi_index_t *index, int32_t type) {
+static rdsi_return_t read_bclang( rdsi_input_t *stream, rdsi_index_t *index, int32_t type) {
     offset tmppos;
     int32_t val32, real_type;
     // all cases are pure consumption + symbol reference registration
@@ -1192,7 +1178,7 @@ rdsi_return_t read_bclang( rdsi_input_t *stream, rdsi_index_t *index, int32_t ty
     return RDSI_SUCCESS;
 }
 
-offset read_raw(void *rdsi_in, void *buf, uint64_t n) {
+static offset read_raw(void *rdsi_in, void *buf, uint64_t n) {
     offset ret;
     FILE *fp = (FILE *)((rdsi_input_t *)rdsi_in)->stream;
     int64_t read_out = fread(buf, 1, (size_t)n, fp);
@@ -1200,13 +1186,13 @@ offset read_raw(void *rdsi_in, void *buf, uint64_t n) {
     return ret;
 }
 
-int skip_raw(void *rdsi_in, uint64_t n) {
+static int skip_raw(void *rdsi_in, uint64_t n) {
     FILE *fp = (FILE *)((rdsi_input_t *)rdsi_in)->stream;
     int64_t seek_out = RDSI_FSEEK(fp, (int64_t)n, SEEK_CUR);
     return (seek_out == 0) ? 0 : -1;
 }
 
-offset position_raw(void *rdsi_in) {
+static offset position_raw(void *rdsi_in) {
     offset ret;
     FILE *fp = (FILE *)((rdsi_input_t *)rdsi_in)->stream;
     int64_t tell_out =  RDSI_FTELL(fp);
