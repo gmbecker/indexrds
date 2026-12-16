@@ -13,7 +13,7 @@ static void crash_handler(int sig) {
     _exit(128 + sig);
 }
 
-rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode file_type);
+rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type);
 void free_rdsi_input(rdsi_input_t *stream);
 
 static const char *sxp_label(uint32_t sxp) {

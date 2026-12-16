@@ -3,7 +3,7 @@
 #include <sys/stat.h>
 #include "../indexrds.h"
 
-rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode file_type);
+rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type);
 void free_rdsi_input(rdsi_input_t *stream);
 
 /*
@@ -33,6 +33,17 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
                  index->header.data_start_voffset, file_size);
         return 1;
     }
+    uint64_t expected_hdr_len = index->header.data_start_voffset -
+                                (index->header.serial_type == rda ? 5u : 0u);
+    if (!index->header.raw_header ||
+        index->header.raw_header_nbytes != expected_hdr_len ||
+        index->header.raw_header_nbytes < 14 ||
+        index->header.raw_header[0] != (uint8_t)index->header.serial_mode ||
+        index->header.raw_header[1] != '\n') {
+        snprintf(err_msg, err_msg_size, "invalid raw_header (nbytes=%" PRIu32 ", expected=%" PRIu64 ")",
+                 index->header.raw_header_nbytes, expected_hdr_len);
+        return 1;
+    }
     if (index->header.target_size != file_size) {
         snprintf(err_msg, err_msg_size, "header.target_size %" PRIu64 " != file_size %" PRIu64,
                  index->header.target_size, file_size);
@@ -46,6 +57,11 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
     if (index->ref_table.n_refs > index->ref_table.max_n_refs) {
         snprintf(err_msg, err_msg_size, "invalid ref_table counts: n_refs=%" PRIu32 " max=%" PRIu32,
                  index->ref_table.n_refs, index->ref_table.max_n_refs);
+        return 1;
+    }
+    if (index->ref_event_table.n_events > index->ref_event_table.max_n_events) {
+        snprintf(err_msg, err_msg_size, "invalid ref_event_table counts: n_events=%" PRIu32 " max=%" PRIu32,
+                 index->ref_event_table.n_events, index->ref_event_table.max_n_events);
         return 1;
     }
     if (index->name_table.n_names > index->name_table.max_n_names) {
@@ -86,6 +102,11 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
                      i, rf->ref_voffset, index->header.data_start_voffset, file_size);
             return 1;
         }
+        if (rf->ref_end_voffset <= rf->ref_voffset || rf->ref_end_voffset > file_size) {
+            snprintf(err_msg, err_msg_size, "ref[%u].ref_end_voffset=%" PRIu64 " invalid for ref_voffset=%" PRIu64 " (file_size=%" PRIu64 ")",
+                     i, rf->ref_end_voffset, rf->ref_voffset, file_size);
+            return 1;
+        }
         if (rf->str_pool_offset != UINT64_MAX) {
             if (rf->str_nbytes < 0 ||
                 rf->str_pool_offset > pool_len ||
@@ -99,6 +120,55 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
             snprintf(err_msg, err_msg_size, "ref[%u] SYMSXP has negative str_nbytes %" PRId64, i, rf->str_nbytes);
             return 1;
         }
+    }
+
+    /* 1b. Validate ref_event_table */
+    uint32_t n_def_events = 0;
+    for (uint32_t i = 0; i < index->ref_event_table.n_events; i++) {
+        const rdsi_ref_event_t *ev = &index->ref_event_table.events[i];
+        if (ev->voffset < index->header.data_start_voffset || ev->voffset >= file_size) {
+            snprintf(err_msg, err_msg_size, "ref_event[%u].voffset=%" PRIu64 " out of file bounds",
+                     i, ev->voffset);
+            return 1;
+        }
+        if (i > 0 && ev->voffset <= index->ref_event_table.events[i - 1].voffset) {
+            snprintf(err_msg, err_msg_size, "ref_event[%u].voffset=%" PRIu64 " not strictly increasing (prev=%" PRIu64 ")",
+                     i, ev->voffset, index->ref_event_table.events[i - 1].voffset);
+            return 1;
+        }
+        if (ev->ref_idx == 0 || ev->ref_idx > index->ref_table.n_refs) {
+            snprintf(err_msg, err_msg_size, "ref_event[%u].ref_idx=%u out of range (n_refs=%u)",
+                     i, ev->ref_idx, index->ref_table.n_refs);
+            return 1;
+        }
+        const rdsi_ref_row_t *rf = &index->ref_table.ref_table[ev->ref_idx - 1];
+        if (ev->is_def == 1) {
+            if (ev->nbytes != 0 || ev->voffset != rf->ref_voffset) {
+                snprintf(err_msg, err_msg_size, "ref_event[%u] def mismatch (voff=%" PRIu64 ", ref_voff=%" PRIu64 ", nbytes=%u)",
+                         i, ev->voffset, rf->ref_voffset, ev->nbytes);
+                return 1;
+            }
+            n_def_events++;
+        } else if (ev->is_def == 0) {
+            if ((ev->nbytes != 4 && ev->nbytes != 8) || ev->voffset + ev->nbytes > file_size) {
+                snprintf(err_msg, err_msg_size, "ref_event[%u] invalid REFSXP nbytes=%u at voff=%" PRIu64,
+                         i, ev->nbytes, ev->voffset);
+                return 1;
+            }
+            if (ev->voffset <= rf->ref_voffset) {
+                snprintf(err_msg, err_msg_size, "ref_event[%u] REFSXP at %" PRIu64 " precedes def at %" PRIu64,
+                         i, ev->voffset, rf->ref_voffset);
+                return 1;
+            }
+        } else {
+            snprintf(err_msg, err_msg_size, "ref_event[%u] invalid is_def=%u", i, ev->is_def);
+            return 1;
+        }
+    }
+    if (n_def_events != index->ref_table.n_refs) {
+        snprintf(err_msg, err_msg_size, "ref_event_table has %u def events, expected n_refs=%u",
+                 n_def_events, index->ref_table.n_refs);
+        return 1;
     }
 
     /* 2. Validate name_table */

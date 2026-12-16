@@ -1,0 +1,6 @@
+RDSI for src/src_tests/data/grow_test.rds (5.5 KB)
+ROOT [VECSXP, len=100, kids=100, attrs=1] (2.7 KB)
+ $ element_name_001_pad [VECSXP, len=3, kids=3, attrs=36] (44 B)
+ .. <truncated>
+ <... 99 more children ...>
+ - @names [STRSXP, len=100] (2.7 KB)

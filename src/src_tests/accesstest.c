@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include "../indexrds.h"
 
-rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode file_type);
+rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type);
 void free_rdsi_input(rdsi_input_t *stream);
 
 static int check_query(rdsi_index_t *index, const char *label, const char *path_str,

@@ -86,6 +86,8 @@
 #define RDS_ISS4(f)    ((RDS_LEVELS(f) & 0x10u) != 0)
 // 24 bits, only if SXPTYPE == REFSXP
 #define RDS_REF_IDX(f) ((f) >> 8)
+// largest 1-based ref index that fits in a 4-byte inline REFSXP (24 bits)
+#define RDS_REF_4B_CUTOFF (UINT32_MAX >> 8)
 
 typedef struct {
     const char *name;
@@ -154,18 +156,18 @@ typedef enum {
     raw = 0,
     zran = 1, // zran-compatible
     bgzf = 2 // bgzf-compatible
-} seek_mode;
+} seek_mode_t;
 
 typedef enum {
     A = 'A',
     X = 'X',
     B = 'B'
-} ser_mode;
+} serial_mode_t;
 
 typedef enum {
     rda = 0,
     rds = 1
-} serial_file_type;
+} rdsi_file_type_t;
 
 typedef enum {
     RDSI_SUCCESS = 0,
@@ -173,7 +175,10 @@ typedef enum {
     RDSI_MEM_ERR = -2,
     RDSI_FORMAT_ERR = -3,
     RDSI_UNSUPPORTED_ERR = -4,
-    RDSI_UNKNOWN_ERR = -5
+    RDSI_UNKNOWN_ERR = -5,
+    RDSI_WRITE_ERR = -6,
+    RDSI_STALE_SIZE = -7,
+    RDSI_STALE_MTIME = -8
 } rdsi_return_t;
 
 typedef uint64_t offset;
@@ -194,18 +199,21 @@ typedef struct {
 typedef struct {
     uint8_t magic[5];
     uint32_t index_version;
-    seek_mode seek_mode;
+    seek_mode_t seek_mode;
     offset seek_table;
     uint64_t target_size; // to detect staleness
     int64_t target_mtime; // to detect staleness
-    ser_mode serial_mode; 
+    serial_mode_t serial_mode; 
     int32_t serial_format_vers;
     int32_t format_write_vers;
     int32_t min_read_vers;
     int32_t encod_str_bytes;
     uint8_t *encod_str; // encoding string length is encod_str_bytes
-    serial_file_type serial_type; // RDS/RData
+    uint32_t raw_header_nbytes; // exact RDS header bytes (excl. any RDA magic) for extraction
+    uint8_t *raw_header;
+    rdsi_file_type_t serial_type; // RDS/RData
     offset ref_table_offset;
+    offset ref_event_table_offset;
     offset string_pool_offset;
     offset elt_table_offset;
     offset data_start_voffset;
@@ -215,6 +223,7 @@ typedef struct {
 typedef struct {
     offset str_pool_offset; // UINT64_MAX for nonstring
     offset ref_voffset; //into RDS file, UINT64_MAX for strings
+    offset ref_end_voffset; // end voffset of ref item in RDS file
     int64_t str_nbytes; // -1 for nonstring
     uint32_t ref_index;
     uint8_t ref_kind;
@@ -225,6 +234,22 @@ typedef struct {
     uint32_t max_n_refs; //growable array size
     rdsi_ref_row_t *ref_table;
 } rdsi_ref_table_t;
+
+typedef struct {
+    offset voffset;   // offset in RDS file
+    uint32_t ref_idx; // 1-based index into the RDS file's ref table
+    uint8_t nbytes;   // 4 or 8 for REFSXP uses; 0 for definitions. all other values bad.
+    uint8_t is_def;   // 1 if it's an AddReadRef definition, 0 for REFSXP usage, no other cases possible
+} rdsi_ref_event_t;
+
+// this will always be strictly sorted by events[i].voffset
+// due to read/index construction order.
+// suitable for binary search on events[i].voffset whenever populated
+typedef struct {
+    uint32_t n_events;
+    uint32_t max_n_events; // growable array size
+    rdsi_ref_event_t *events;
+} rdsi_ref_event_table_t;
 
 typedef struct {
     offset payload_start_voffset; // start of root obj in RDS
@@ -270,7 +295,7 @@ typedef struct {
 } rdsi_string_pool_t;
 
 typedef struct {
-    seek_mode seek_mode;
+    seek_mode_t seek_mode;
     int64_t seek_row_bytes; 
     int64_t n_seek_rows;
     int64_t max_n_seek_rows; //growable array size
@@ -278,12 +303,14 @@ typedef struct {
 } rdsi_seek_table_t;
 
 typedef struct {
-    seek_mode mode;
-    serial_file_type file_type;
-    ser_mode serial_mode;
+    seek_mode_t mode;
+    rdsi_file_type_t file_type;
+    serial_mode_t serial_mode;
+    char *filename;
     void *stream; // abstraction over file types
     offset (*read)(void *stream, void *buf, uint64_t n); 
     int (*skip)(void *stream, uint64_t n); 
+    int (*seek)(void *stream, offset pos);
     offset (*position)(void *stream);
     int (*close)(void *stream);
 } rdsi_input_t;
@@ -292,20 +319,23 @@ typedef struct rdsi_index {
     rdsi_header_t header; 
     rdsi_seek_table_t seek_table;
     rdsi_ref_table_t ref_table;
+    rdsi_ref_event_table_t ref_event_table;
     rdsi_elt_table_t elt_table;
     rdsi_name_table_t name_table;
     rdsi_string_pool_t string_pool;
     rdsi_error_t first_error; // first_error.err_code == RDSI_SUCCESS (0) means no error
     uint32_t names_ref_idx; // index in ref table for "names" (RDSI_NO_IDX if not seen)
+    char *filename; // target RDS/RDA file path
 } rdsi_index_t;
 
-rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode file_type);
+rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type);
 void free_rdsi_input(rdsi_input_t *stream);
 
 int write_rdsi_file(rdsi_index_t *index, FILE *fp); 
 
 rdsi_index_t * build_rdsi_index(rdsi_input_t *stream);
 void free_rdsi_index(rdsi_index_t *rdsi);
+rdsi_return_t rdsi_check_freshness(const rdsi_index_t *index);
 
 int build_zran_index(const char *gzfile, rdsi_seek_table_t *seek_table);
 int build_bgzf_index(const char *bgzffile, rdsi_seek_table_t *seek_table);
@@ -314,6 +344,10 @@ int read_u32(rdsi_input_t *stream, uint32_t *out);
 int read_i32(rdsi_input_t *stream, int32_t *out);
 int read_u64(rdsi_input_t *stream, uint64_t *out);
 rdsi_return_t read_r_xlen_t(rdsi_input_t *stream, rdsi_index_t *rdsi, R_xlen_t *r_xlen_out);
+
+offset rdsi_pool_reserve(rdsi_string_pool_t *pool, int64_t nbytes);
+rdsi_return_t rdsi_pool_append(rdsi_string_pool_t *pool, const void *src, int64_t nbytes, offset *offset_out);
+void rdsi_pool_free(rdsi_string_pool_t *pool);
 
 typedef struct {
     FILE    *fp;
@@ -460,6 +494,43 @@ void rdsipath_free_stream(rdsipath_stream_t *stream);
 rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
                              rdsi_matchset_t *ms_out);
 
+typedef enum {
+  REDIR_FILE_BYTES = 1,
+  REDIR_LITERAL = 2,
+  BAD_REDIR = -1
+} rdsi_redirect_type_t;
+
+typedef struct {
+  rdsi_redirect_type_t redir_type;
+  offset offset; // true file offset or literal-pool offset, dep on redir_type
+  offset nbytes;
+} rdsi_redir_block_t;
+
+typedef struct {
+  rdsi_redir_block_t *redir_blocks;
+  uint32_t n_blocks;
+  uint32_t max_blocks;
+} rdsi_redirect_plan_t;
+
+typedef struct {
+  rdsi_redirect_plan_t *plan;
+  offset cur_offset_in_block;
+  size_t curblock_idx;
+  rdsi_string_pool_t lit_pool;
+  offset file_pos; // the **uncompressed** file position
+  rdsi_input_t *stream;
+} rdsi_extractor_t;
+
+rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
+                             uint32_t elt_idx, rdsi_extractor_t *extractor);
+rdsi_return_t rdsi_read_redir_stream(rdsi_extractor_t *extractor, uint8_t *out,
+                                     size_t nbytes, size_t *n_read_out);
+rdsi_return_t rdsi_write_subobj_file(rdsi_extractor_t *extractor,
+                                     const char *fname);
+void str_lite_index(rdsi_index_t *index, uint32_t elt_idx, uint32_t max_depth,
+                    uint32_t max_kids, FILE *out);
+void free_extractor(rdsi_extractor_t *extractor);
+
 
 typedef struct {
     const char *name;
@@ -493,18 +564,20 @@ static inline rdsi_pred_cmp_t str_to_pred_cmp(const char *str, size_t len){
 }
 
 // inflect is inflection point where it changes from doubling to x1.2
-static inline void *rdsi_grow_array(void *array, uint64_t curused, uint32_t *curmax,
-                                    uint64_t n_new, size_t eltsize, uint32_t inflect,
+static inline void *rdsi_grow_array(void *array, uint64_t curused, uint64_t curmax,
+                                    uint64_t n_new, size_t eltsize, uint64_t inflect,
+                                    uint64_t max_allowed, uint64_t *newmax_out,
                                     rdsi_return_t *err_out) {
     // if needed is bigger than the structs themselves can handle, error immediately
-    if (curused > (uint64_t) UINT32_MAX - 1 || n_new > (uint64_t) UINT32_MAX - 1 - curused) {
+    if (curused > max_allowed || n_new > max_allowed - curused) {
         *err_out = RDSI_UNSUPPORTED_ERR;
         return array;
     }
     uint64_t needed = curused + n_new;
-    uint64_t newmax = *curmax;
+    uint64_t newmax = curmax;
 
     if (needed <= newmax) {
+        *newmax_out = newmax;
         *err_out = RDSI_SUCCESS;
         return array;
     }
@@ -512,21 +585,34 @@ static inline void *rdsi_grow_array(void *array, uint64_t curused, uint32_t *cur
     if (newmax == 0) newmax = 4;
 
     while (newmax < needed) {
-        newmax += (newmax < inflect ? newmax : newmax / 5 + 1);
+        uint64_t add = (newmax < inflect ? newmax : newmax / 5 + 1);
+        if (add > max_allowed - newmax) {
+            newmax = max_allowed;
+            break;
+        }
+        newmax += add;
     }
-    // max we're allowed to allocate, UINT32_MAX is a sentinel
-    if (newmax > (uint64_t) UINT32_MAX - 1) {
-        newmax = (uint64_t) UINT32_MAX - 1;
+    if (newmax > max_allowed) {
+        newmax = max_allowed;
+    }
+    if (eltsize == 0 || newmax > (uint64_t) (SIZE_MAX / eltsize)) {
+        *err_out = RDSI_UNSUPPORTED_ERR;
+        return array;
     }
     void *new_array = realloc(array, (size_t) (newmax * eltsize));
     if (!new_array) {
         *err_out = RDSI_MEM_ERR;
         return array;
     }
-    *curmax = (uint32_t) newmax;
+    *newmax_out = newmax;
     *err_out = RDSI_SUCCESS;
     return new_array;
 }
+
+#define RDSI_MAX_FOR_TYPE(x) _Generic((x), \
+    uint32_t: (uint64_t) UINT32_MAX - 1, \
+    int64_t:  (uint64_t) INT64_MAX, \
+    uint64_t: UINT64_MAX - 1)
 
 // grow array if needed to fit req new entries. populates err (RDSI_SUCCESS or
 //  RDSI_MEM_ERR or RDSI_UNSUPPORTED_ERR,  if realloc fails or would be too large,
@@ -535,8 +621,14 @@ static inline void *rdsi_grow_array(void *array, uint64_t curused, uint32_t *cur
 // growth is doubling up to inflect, then adds 20%
 // array ptr, current used, current allocation, new count, inflection point, rdsi_return_t err var
 // **if reallocation succeeds** array ptr and curmax value are updated as side effects
-#define RDSI_MAYBE_GROW(array, curused, curmax, req, inflect, err) \
-    ((array) = rdsi_grow_array((array), (curused), &(curmax), (req), sizeof(*(array)), (inflect), &(err)))
+// supports uint32_t, int64_t, and uint64_t curmax types via C11 _Generic
+#define RDSI_MAYBE_GROW(array, curused, curmax, req, inflect, err) do { \
+    uint64_t _rdsi_newmax = (uint64_t) (curmax); \
+    (array) = rdsi_grow_array((array), (uint64_t) (curused), (uint64_t) (curmax), \
+                              (uint64_t) (req), sizeof(*(array)), (uint64_t) (inflect), \
+                              RDSI_MAX_FOR_TYPE(curmax), &_rdsi_newmax, &(err)); \
+    if ((err) == RDSI_SUCCESS) (curmax) = _rdsi_newmax; \
+} while (0)
 
 rdsi_return_t rdsi_ok_or_fail(offset voffset, rdsi_index_t *index, rdsi_return_t code, const char *msg);
 

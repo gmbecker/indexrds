@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 static rdsi_return_t traverse_step(rdsi_index_t *index, rdsi_matchset_t ms_in,
-                                   rdsipath_step_t step, rdsipath_stream_t path,
+  rdsipath_step_t step, rdsipath_stream_t path,
                                    rdsi_matchset_t *result);
 
 // apply step to a single elt_pos to get matches starting at that element
@@ -20,7 +20,7 @@ static bool rdsipath_name_match(rdsi_index_t *index, uint32_t elt_idx, uint32_t 
                                 rdsipath_name_t targ, rdsipath_stream_t path);
 
 static rdsi_return_t do_one_pred(rdsi_index_t *index, uint32_t elt_pos, uint32_t cand_idx,
-                                 rdsipath_predicate_t cur_pred, rdsipath_stream_t path, bool *pass_out);
+                                  rdsipath_predicate_t cur_pred, rdsipath_stream_t path, bool *pass_out);
 
 static rdsi_return_t one_elt_apply_preds(rdsi_index_t *index, uint32_t *elt_idxs,
                                          uint32_t cand_idx, rdsipath_step_t step,
