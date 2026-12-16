@@ -127,7 +127,7 @@ SEXP R_rdsi_extract_subobjs(SEXP indexsxp, SEXP rdsipathsxp) {
   if (matches.n_elts == 0) {
     free(matches.elt_idxs);
     free_rdsi_input(stream);
-    return R_NilValue;
+    return Rf_allocVector(VECSXP, 0);
   }
   ans = PROTECT(Rf_allocVector(VECSXP, matches.n_elts));
 

@@ -1,0 +1,14 @@
+^inst/bench/data$
+^inst/bench/data/
+^\.clangd$
+^src/src_tests$
+^src/src_tests/
+^AGENTS\.md$
+^TECH_DEBT\.md$
+^TODO\.md$
+^rda_indexing_plan\.md$
+^rds_index_format\.md$
+.*~$
+(^|/)#.*#$
+(^|/)\.#
+(^|/)\.Rhistory$

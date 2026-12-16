@@ -2,27 +2,23 @@
 #include <string.h>
 
 
-// 0 for success including noop, -1 for reaching EOB without nonspaces iff !end_ok
-// always returns 0 if end_ok
-static int eat_spaces(rdsipath_stream_t *stream, bool end_ok);
+// always returns RDSI_SUCCESS if end_ok
+static rdsi_return_t eat_spaces(rdsipath_stream_t *stream, bool end_ok);
 
-// 0 for found predicate end (] or chain op, discounting spaces)
-// -1 for no predicate end found before EOF or non-space non-predicate-ending char
-static int check_predicate_end(rdsipath_stream_t *stream, rdsipath_chain_type_t *next_chain_op);
+static rdsi_return_t check_predicate_end(rdsipath_stream_t *stream, rdsipath_chain_type_t *next_chain_op);
 
-static int consume_value(rdsipath_stream_t *stream, rdsipath_value_t *val, rdsipath_chain_type_t *next_chain_op);
-// 0 for successful add, -1 for failure
+static rdsi_return_t consume_value(rdsipath_stream_t *stream, rdsipath_value_t *val, rdsipath_chain_type_t *next_chain_op);
 // will grow stream->pred_table as needed
-static int add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpred, 
+static rdsi_return_t add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpred, 
                             offset pred_idx);
 
-static int grow_pred_table(rdsipath_stream_t *stream, offset new_pred_idx);
+static rdsi_return_t grow_pred_table(rdsipath_stream_t *stream, offset new_pred_idx);
 
-static int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
+static rdsi_return_t consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
                       rdsipath_chain_type_t chain_op,
                       rdsipath_chain_type_t *next_chain_op);
 
-static int parse_path_step(rdsipath_stream_t *stream, offset next_idx,
+static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset next_idx,
                     offset parent_idx);
 
 // names can have . or _ in them in R
@@ -35,13 +31,12 @@ static inline char next_stream_char(rdsipath_stream_t *stream) { return stream->
 
 // names can be surrouned by " or ' and then can have spaces in them
 static inline bool is_quote_char(char c) { return c == '\'' || c == '"'; }
-static int consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t *pred_buff);
+static rdsi_return_t consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t *pred_buff);
 
 void rdsipath_free_stream(rdsipath_stream_t *stream);
 rdsipath_stream_t *rdsipath_stream_init(const char* path_str) {
   size_t path_len = strlen(path_str);
   bool bad = false;
-  int failed;
   if (path_len == 0) return NULL;
   rdsipath_stream_t *stream = (rdsipath_stream_t*)calloc(1, sizeof(rdsipath_stream_t));
   if (!stream) return NULL;
@@ -63,19 +58,16 @@ rdsipath_stream_t *rdsipath_stream_init(const char* path_str) {
   return stream;
 }
 
-int rdsipath_parse(rdsipath_stream_t *stream) {
-  int failed = -1;
-  
+rdsi_return_t rdsipath_parse(rdsipath_stream_t *stream) {
   offset parent_idx = UINT64_MAX; // the index of the parent step, UINT64_MAX = no parent
   offset cur_idx = 0;
   while (stream->curpos < stream->max_pos) {
-    failed = parse_path_step(stream, cur_idx, parent_idx);
-    if (failed) return failed;
+    RDSI_RET_ON_ERR(parse_path_step(stream, cur_idx, parent_idx));
     parent_idx = cur_idx;
     cur_idx += 1;
   }
   (void) eat_spaces(stream, true);
-  return 0;
+  return RDSI_SUCCESS;
 }
 
 // safe even for corrupt partially initialized streams
@@ -128,22 +120,21 @@ static offset consume_name(rdsipath_stream_t *stream,
    return (offset)(out->len);
 }
 
-static int add_path_step(rdsipath_stream_t *stream, rdsipath_step_t new_step) {
+static rdsi_return_t add_path_step(rdsipath_stream_t *stream, rdsipath_step_t new_step) {
   rdsi_return_t failure;
   RDSI_MAYBE_GROW(stream->step_table, stream->nsteps, stream->max_steps, 1, 256, failure);
-  if (failure) return -1;
+  RDSI_RET_ON_ERR(failure);
   stream->step_table[stream->nsteps] = new_step;
   stream->nsteps += 1;
-  return 0;
+  return RDSI_SUCCESS;
 }
 
-static int parse_path_step(rdsipath_stream_t *stream, offset next_idx,
+static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset next_idx,
                     offset parent_idx) {
+  (void)next_idx;
   offset curpos = stream->curpos;
   const char *next2 = stream->stream + curpos;
-  int failed;
 
-  bool done = false;
   rdsipath_step_t new_step = {0};
 
   // consume axis
@@ -154,21 +145,19 @@ static int parse_path_step(rdsipath_stream_t *stream, offset next_idx,
     new_step.axis = CHILD;
     curpos += 1;
   } else {
-    return -1; // no axis
+    return RDSI_FORMAT_ERR; // no axis
   }
   new_step.parent_idx = parent_idx;
   stream->curpos = curpos;
   // eat spaces
-  if (eat_spaces(stream, false) != 0) {
-    return -1;
-  }
+  RDSI_RET_ON_ERR(eat_spaces(stream, false));
 
   // might be updated by eat_spaces
   curpos = stream->curpos;
 
   if (stream->curpos >= stream->max_pos) {
     // end of bytes without a full path step
-    return -1;
+    return RDSI_FORMAT_ERR;
   } else {
     next2 = stream->stream + curpos;
   }
@@ -197,7 +186,7 @@ static int parse_path_step(rdsipath_stream_t *stream, offset next_idx,
     // handles bare @, @", @@, @@", ending quote chars
     curpos = consume_name(stream, &new_step.name);
     // @@ names actually not allowed here
-    if (curpos == UINT64_MAX || new_step.name.num_ats == 2) return -1;
+    if (curpos == UINT64_MAX || new_step.name.num_ats == 2) return RDSI_FORMAT_ERR;
   }
 
   eat_spaces(stream, true); // always returns 0 when end_ok is true
@@ -210,38 +199,35 @@ static int parse_path_step(rdsipath_stream_t *stream, offset next_idx,
   while (stream->curpos < stream->max_pos && next_stream_char(stream) == '[') {
     // first predicate for this step
     // increments stream->curpos past close of predicate (]|or|and)
-    failed = consume_predicate(stream, &pred_pos, chain_op, &chain_op);
-    if (failed) return -1;
+    RDSI_RET_ON_ERR(consume_predicate(stream, &pred_pos, chain_op, &chain_op));
     eat_spaces(stream, false);
     // remaining predicates in this [] block
     while (chain_op != NO_CHAIN) {
-      failed = consume_predicate(stream, &pred_pos, chain_op, &chain_op);
-      if (failed) return -1;
+      RDSI_RET_ON_ERR(consume_predicate(stream, &pred_pos, chain_op, &chain_op));
     }
   }
   (void) eat_spaces(stream, true);
   new_step.first_pred_offset = start_idx;
   new_step.n_predicates = pred_pos - start_idx;
-  failed = add_path_step(stream, new_step);
-  if (failed) return -1;
-  return 0; //success
+  RDSI_RET_ON_ERR(add_path_step(stream, new_step));
+  return RDSI_SUCCESS; //success
 
 }
 
-static int eat_spaces(rdsipath_stream_t *stream, bool end_ok) {
+static rdsi_return_t eat_spaces(rdsipath_stream_t *stream, bool end_ok) {
 
   if (stream->curpos == stream->max_pos ||
       next_stream_char(stream) != ' ') {
-    return 0; // no spaces to eat;
+    return RDSI_SUCCESS; // no spaces to eat;
   }
 
   while (next_stream_char(stream) == ' ') {
     stream->curpos++;
     if (stream->curpos >= stream->max_pos) {
-      return end_ok ? 0 : -1; // got to EOB without finding a non-space
+      return end_ok ? RDSI_SUCCESS : RDSI_FORMAT_ERR; // got to EOB without finding a non-space
     }
   }
-  return 0;
+  return RDSI_SUCCESS;
 }
 
 // Currently we only support a subset of XPath's valid predicates,
@@ -264,31 +250,27 @@ static int eat_spaces(rdsipath_stream_t *stream, bool end_ok) {
 // practice.
 //
 // updates stream->curpos, stream->pred_table, and *next_pred_idx
-static int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
+static rdsi_return_t consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
                          rdsipath_chain_type_t chain_op,
                          rdsipath_chain_type_t *next_chain_op) {
   offset pos_start = stream->curpos;
   offset pos_end, tmplen;
-  char *end; // used in strtoll calls
   rdsipath_name_t lhs_name;
   rdsipath_predicate_t pred_buff = {0};
   pred_buff.cmp_field = PRED_NONE;
   rdsipath_value_t rhs_val = {.start=UINT64_MAX, .len=UINT64_MAX, .type= NO_VALUE };
-  int failed;
    if (chain_op == NO_CHAIN) {
     // consume starting [
     if (next_stream_char(stream) != '[')
-      return -1;
+      return RDSI_FORMAT_ERR;
     pos_end = pos_start + 1;
     stream->curpos = pos_end;
-    failed = eat_spaces(stream, false);
-    if (failed) return -1;
+    RDSI_RET_ON_ERR(eat_spaces(stream, false));
   }
-  int64_t ncharread;
   // check for positional predicate
   // at least one digit and then closing bracket
   if (stream->curpos + 2 > stream->max_pos)
-    return -1;
+    return RDSI_FORMAT_ERR;
   if (isdigit((unsigned char) next_stream_char(stream))) {
     lhs_name.type = RDSI_NO_NAME;
     lhs_name.start = UINT64_MAX;
@@ -297,31 +279,28 @@ static int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
     pred_buff.op = PATHPOS;
     // advances stream->curpos on success
     // calls eat_spaces and check_predicate_end internally
-    failed = consume_value(stream, &rhs_val, next_chain_op);
-    if (failed) return -1;
+    RDSI_RET_ON_ERR(consume_value(stream, &rhs_val, next_chain_op));
     pred_buff.rhs = rhs_val;
     pred_buff.chain_op = chain_op; //we want incoming chain op here not one we detect at end
-    failed = add_predicate_to_table(stream, pred_buff, *next_pred_idx);
-    if (failed) return -1;
+    RDSI_RET_ON_ERR(add_predicate_to_table(stream, pred_buff, *next_pred_idx));
     *next_pred_idx += 1;
-    return 0;
+    return RDSI_SUCCESS;
   } else { // existence and comparison predicate cases
     // name (possibly @-ed) <spaces> op <spaces> value (possibly quoted)
   
     tmplen = consume_name(stream, &lhs_name);
     if (tmplen == UINT64_MAX)
-      return -1;
+      return RDSI_FORMAT_ERR;
     pred_buff.lhs = lhs_name;
-    if (check_predicate_end(stream, next_chain_op) == 0) {
-      if (lhs_name.num_ats == 2) return -1; // [@@field] is not allowed 
+    if (check_predicate_end(stream, next_chain_op) == RDSI_SUCCESS) {
+      if (lhs_name.num_ats == 2) return RDSI_FORMAT_ERR; // [@@field] is not allowed 
       // we have a name by itself -> existence check;
       pred_buff.op = PATHEXIST;
       pred_buff.rhs = rhs_val; // NO_VALUE
       pred_buff.chain_op = chain_op; // old value
-      failed = add_predicate_to_table(stream, pred_buff, *next_pred_idx);
-      if (failed) return -1;
+      RDSI_RET_ON_ERR(add_predicate_to_table(stream, pred_buff, *next_pred_idx));
       *next_pred_idx += 1;
-      return 0;
+      return RDSI_SUCCESS;
     }
 
     // from here we are in a *comparison predicate*.
@@ -330,36 +309,33 @@ static int consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
     // this catches the non-@ comparison and the disallowed @ comparison error cases. 
     if (lhs_name.num_ats == 2) {
       pred_buff.cmp_field = str_to_pred_cmp(stream->stream + lhs_name.start, lhs_name.len);
-      if (pred_buff.cmp_field == PRED_NOT_COMPARABLE) return -1;
+      if (pred_buff.cmp_field == PRED_NOT_COMPARABLE) return RDSI_FORMAT_ERR;
     } else if (lhs_name.num_ats == 1) {
       // currently we don't intern any so none are allowed
       // but this is where the check will go when we do...    
-      return -1;
+      return RDSI_FORMAT_ERR;
     } else {
-      return -1;
+      return RDSI_FORMAT_ERR;
     }
-    failed = consume_predicate_op(stream, &pred_buff);
-    if (failed) return -1;
+    RDSI_RET_ON_ERR(consume_predicate_op(stream, &pred_buff));
 
-    failed = consume_value(stream, &rhs_val, next_chain_op);
-    if (failed) return -1;
+    RDSI_RET_ON_ERR(consume_value(stream, &rhs_val, next_chain_op));
     pred_buff.rhs = rhs_val;
     pred_buff.chain_op = chain_op;
-    failed = add_predicate_to_table(stream, pred_buff, *next_pred_idx);
-    if (failed) return -1;
+    RDSI_RET_ON_ERR(add_predicate_to_table(stream, pred_buff, *next_pred_idx));
     *next_pred_idx += 1;
     eat_spaces(stream, true);
   
-    return 0;
+    return RDSI_SUCCESS;
   }
 }
 
-static int consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t *pred_buff) {
+static rdsi_return_t consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t *pred_buff) {
   
     // spaces eaten by check_predicate_end between name and op
     // not an exitence check so we need op value close (] or chain op).
     // at least 1 for op, one for value, one for ]
-    if (stream->curpos + 3 > stream->max_pos) return -1;
+    if (stream->curpos + 3 > stream->max_pos) return RDSI_FORMAT_ERR;
 
     if (strncmp(stream->stream + stream->curpos, ">=", 2) == 0) {
       pred_buff->op = PATHGEQTHAN;
@@ -384,39 +360,36 @@ static int consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t 
       pred_buff->op = PATHEQUAL;
       stream->curpos += 1;
     } else {
-      return -1;
+      return RDSI_FORMAT_ERR;
     }
-    return 0;
+    return RDSI_SUCCESS;
 }
 
-static int add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpred, 
+static rdsi_return_t add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpred, 
                             offset pred_idx) {
-  int failed;
   if (pred_idx >= stream->max_npred) {
-    failed = grow_pred_table(stream, pred_idx);
-    if (failed) return -1;
+    RDSI_RET_ON_ERR(grow_pred_table(stream, pred_idx));
   }
   stream->pred_table[pred_idx] = newpred;
   stream->npreds += 1;
-  return 0;
+  return RDSI_SUCCESS;
 }
 
-static int grow_pred_table(rdsipath_stream_t *stream, offset new_pred_idx) {
+static rdsi_return_t grow_pred_table(rdsipath_stream_t *stream, offset new_pred_idx) {
   rdsi_return_t failure;
   RDSI_MAYBE_GROW(stream->pred_table, new_pred_idx, stream->max_npred, 1, 256, failure);
-  if (failure) return -1;
-  return 0;
+  RDSI_RET_ON_ERR(failure);
+  return RDSI_SUCCESS;
 }
 
-static int check_predicate_end(rdsipath_stream_t *stream, rdsipath_chain_type_t *next_chain_op) {
-  int ret = -1;
-  int fail = eat_spaces(stream, false);
-  if (fail) return -1;
+static rdsi_return_t check_predicate_end(rdsipath_stream_t *stream, rdsipath_chain_type_t *next_chain_op) {
+  rdsi_return_t ret = RDSI_FORMAT_ERR;
+  RDSI_RET_ON_ERR(eat_spaces(stream, false));
   if (stream->curpos < stream->max_pos && 
       next_stream_char(stream) == ']') {
     stream->curpos += 1;
     *next_chain_op = NO_CHAIN;
-    return 0;
+    return RDSI_SUCCESS;
   }
   // chain cases
   if (stream->curpos < stream->max_pos - 1 &&
@@ -433,9 +406,8 @@ static int check_predicate_end(rdsipath_stream_t *stream, rdsipath_chain_type_t 
   return ret;
 }
 
-static int consume_value(rdsipath_stream_t *stream, rdsipath_value_t *val, rdsipath_chain_type_t *next_chain_op) {
-  int failed = eat_spaces(stream, false);
-  if (failed) return -1;
+static rdsi_return_t consume_value(rdsipath_stream_t *stream, rdsipath_value_t *val, rdsipath_chain_type_t *next_chain_op) {
+  RDSI_RET_ON_ERR(eat_spaces(stream, false));
   offset pos_start = stream->curpos;
   char firstchar = next_stream_char(stream);
   bool found = false;
@@ -450,7 +422,7 @@ static int consume_value(rdsipath_stream_t *stream, rdsipath_value_t *val, rdsip
       }
     }
     if (!found)
-      return -1;            // quote never closed;
+      return RDSI_FORMAT_ERR;            // quote never closed;
 
     val->start = pos_start;
     val->len = stream->curpos - pos_start;
@@ -460,7 +432,7 @@ static int consume_value(rdsipath_stream_t *stream, rdsipath_value_t *val, rdsip
     char *end;
     int64_t numval = strtoll(stream->stream + pos_start, &end, 10);
     if (!end || end == stream->stream + pos_start)
-      return -1;
+      return RDSI_FORMAT_ERR;
     val->start = pos_start;
     val->len = end - (stream->stream + pos_start);
     val->type = NUMVAL;

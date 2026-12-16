@@ -29,9 +29,7 @@ rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
   if (!index || !stream || !extractor || elt_idx >= index->elt_table.n_elts)
     return RDSI_FORMAT_ERR;
 
-  rdsi_return_t failure = rdsi_check_freshness(index);
-  if (failure != RDSI_SUCCESS)
-    return failure;
+  RDSI_RET_ON_ERR(rdsi_check_freshness(index));
   if (!extractor->plan) {
     extractor->plan =
         (rdsi_redirect_plan_t *)calloc(1, sizeof(rdsi_redirect_plan_t));
@@ -49,17 +47,13 @@ rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
   extractor->lit_pool.pool_nbytes = 0;
 
   offset lit_offset;
-  failure = rdsi_pool_append(&extractor->lit_pool, index->header.raw_header,
-                             index->header.raw_header_nbytes, &lit_offset);
-  if (failure)
-    return failure;
-  failure = append_redir_to_plan(
+  RDSI_RET_ON_ERR(rdsi_pool_append(&extractor->lit_pool, index->header.raw_header,
+                                   index->header.raw_header_nbytes, &lit_offset));
+  RDSI_RET_ON_ERR(append_redir_to_plan(
       extractor,
       (rdsi_redir_block_t){.redir_type = REDIR_LITERAL,
                            .offset = lit_offset,
-                           .nbytes = index->header.raw_header_nbytes});
-  if (failure)
-    return failure;
+                           .nbytes = index->header.raw_header_nbytes}));
 
   rdsi_elt_row_t *row = &index->elt_table.elt_table[elt_idx];
   offset target_start = row->payload_start_voffset;
@@ -76,11 +70,10 @@ rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
     return RDSI_MEM_ERR;
 
   // this is recursive so we just need the one call
-  failure = plan_refs_in_range(index, extractor, target_start, target_end,
-                               idx_remapper, &next_remap_ref_idx);
+  rdsi_return_t failure = plan_refs_in_range(index, extractor, target_start, target_end,
+                                             idx_remapper, &next_remap_ref_idx);
   free(idx_remapper);
-  if (failure)
-    return failure;
+  RDSI_RET_ON_ERR(failure);
 
   extractor->cur_offset_in_block = 0;
   extractor->curblock_idx = 0;
@@ -97,8 +90,7 @@ static rdsi_return_t append_redir_to_plan(rdsi_extractor_t *extractor,
   rdsi_return_t failure;
   RDSI_MAYBE_GROW(extractor->plan->redir_blocks, extractor->plan->n_blocks,
                   extractor->plan->max_blocks, 1, 512, failure);
-  if (failure)
-    return failure;
+  RDSI_RET_ON_ERR(failure);
   extractor->plan->redir_blocks[extractor->plan->n_blocks] = block;
   extractor->plan->n_blocks++;
   return RDSI_SUCCESS;
@@ -148,9 +140,7 @@ ref_literal_to_block(rdsi_string_pool_t *lit_pool, serial_mode_t mode,
     encode_u32(idx_out, mode, buf + 4);
   }
   offset lit_off;
-  rdsi_return_t failure = rdsi_pool_append(lit_pool, buf, nbytes, &lit_off);
-  if (failure)
-    return failure;
+  RDSI_RET_ON_ERR(rdsi_pool_append(lit_pool, buf, nbytes, &lit_off));
   *block_out = (rdsi_redir_block_t){
       .redir_type = REDIR_LITERAL, .offset = lit_off, .nbytes = nbytes};
   return RDSI_SUCCESS;
@@ -162,7 +152,6 @@ static rdsi_return_t plan_refs_in_range(rdsi_index_t *index,
                                         uint32_t *idx_remapper,
                                         uint32_t *next_remap_ref_idx) {
   uint32_t ev_idx = find_ref_event_idx(index, range_start, range_end);
-  rdsi_return_t failure;
   offset curpos = range_start;
 
   // go through any events we have in the range.
@@ -180,45 +169,35 @@ static rdsi_return_t plan_refs_in_range(rdsi_index_t *index,
     }
     // consume file bytes up to the event if needed
     if (curpos < curevent.voffset) {
-      failure = append_redir_to_plan(
+      RDSI_RET_ON_ERR(append_redir_to_plan(
           extractor, (rdsi_redir_block_t){.redir_type = REDIR_FILE_BYTES,
                                           .offset = curpos,
-                                          .nbytes = curevent.voffset - curpos});
-      if (failure)
-        return failure;
+                                          .nbytes = curevent.voffset - curpos}));
     }
     if (idx_remapper[curevent.ref_idx] !=
         0) { // ref used already in this stream, emit remapped literal
       rdsi_redir_block_t block_out;
-      failure =
+      RDSI_RET_ON_ERR(
           ref_literal_to_block(&extractor->lit_pool, index->header.serial_mode,
-                               &block_out, idx_remapper[curevent.ref_idx]);
-      if (failure)
-        return failure;
-      failure = append_redir_to_plan(extractor, block_out);
-      if (failure)
-        return failure;
+                               &block_out, idx_remapper[curevent.ref_idx]));
+      RDSI_RET_ON_ERR(append_redir_to_plan(extractor, block_out));
     } else {
       rdsi_ref_row_t refrow = index->ref_table.ref_table[curevent.ref_idx - 1];
       // get all the refs in *that* range
-      failure = plan_refs_in_range(index, extractor, refrow.ref_voffset,
-                                   refrow.ref_end_voffset, idx_remapper,
-                                   next_remap_ref_idx);
       // first use of this ref in this stream, emit file bytes + remapped
       // literal
-      if (failure)
-        return failure;
+      RDSI_RET_ON_ERR(plan_refs_in_range(index, extractor, refrow.ref_voffset,
+                                         refrow.ref_end_voffset, idx_remapper,
+                                         next_remap_ref_idx));
     }
     curpos = curevent.voffset + curevent.nbytes;
   }
   // consume the rest of the range after the last ref event we found
   if (curpos < range_end) {
-    failure = append_redir_to_plan(
+    RDSI_RET_ON_ERR(append_redir_to_plan(
         extractor, (rdsi_redir_block_t){.redir_type = REDIR_FILE_BYTES,
                                         .offset = curpos,
-                                        .nbytes = range_end - curpos});
-    if (failure)
-      return failure;
+                                        .nbytes = range_end - curpos}));
   }
   return RDSI_SUCCESS;
 }
@@ -232,8 +211,6 @@ rdsi_return_t rdsi_read_redir_stream(rdsi_extractor_t *extractor, uint8_t *out,
   size_t to_copy = nbytes;
   size_t this_copy;
   offset want_file_pos;
-  int fail;
-  uint64_t nread;
 
   while (copied < nbytes) {
     if (extractor->curblock_idx >= extractor->plan->n_blocks) {
@@ -248,13 +225,11 @@ rdsi_return_t rdsi_read_redir_stream(rdsi_extractor_t *extractor, uint8_t *out,
     } else {
         want_file_pos = curblock.offset + extractor->cur_offset_in_block;
         if (extractor->file_pos != want_file_pos) {
-            fail = extractor->stream->seek(extractor->stream, want_file_pos);
-            if(fail) return RDSI_READ_ERR;
+            RDSI_RET_ON_ERR(extractor->stream->seek(extractor->stream, want_file_pos));
             extractor->file_pos = want_file_pos;
         }
-        nread = extractor->stream->read(extractor->stream, out + copied, this_copy);
-        if (nread == UINT64_MAX) return RDSI_READ_ERR;
-        extractor->file_pos += nread;
+        RDSI_RET_ON_ERR(extractor->stream->read(extractor->stream, out + copied, this_copy));
+        extractor->file_pos += this_copy;
     }
     copied += this_copy;
     to_copy -= this_copy;

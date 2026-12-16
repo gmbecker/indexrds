@@ -26,16 +26,16 @@ static rdsi_return_t one_elt_apply_preds(rdsi_index_t *index, uint32_t *elt_idxs
                                          uint32_t cand_idx, rdsipath_step_t step,
                                          rdsipath_stream_t *path);
 
-static int apply_comp_predicate(rdsi_index_t *index, uint32_t elt_idx,
-                                rdsipath_predicate_t pred, rdsipath_stream_t path, bool *out);
-static int pred_string_comp(rdsi_index_t *index, uint32_t elt_idx,
-                            rdsipath_predicate_t pred, rdsipath_stream_t path, bool *out);
+static rdsi_return_t apply_comp_predicate(rdsi_index_t *index, uint32_t elt_idx,
+                                          rdsipath_predicate_t pred, rdsipath_stream_t path, bool *out);
+static rdsi_return_t pred_string_comp(rdsi_index_t *index, uint32_t elt_idx,
+                                      rdsipath_predicate_t pred, rdsipath_stream_t path, bool *out);
 static inline int64_t elt_field_attrib_val(rdsi_index_t *index, uint32_t elt_idx,
                                            rdsi_pred_cmp_t field);
-static inline int pred_num_comp(rdsi_index_t *index, uint32_t elt_idx,
-                                rdsipath_predicate_t pred, bool *out);
-static int pred_bool_comp(rdsi_index_t *index, uint32_t elt_idx,
-                          rdsipath_predicate_t pred, bool *out);
+static inline rdsi_return_t pred_num_comp(rdsi_index_t *index, uint32_t elt_idx,
+                                          rdsipath_predicate_t pred, bool *out);
+static rdsi_return_t pred_bool_comp(rdsi_index_t *index, uint32_t elt_idx,
+                                    rdsipath_predicate_t pred, bool *out);
 
 rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
                              rdsi_matchset_t *ms_out) {
@@ -44,13 +44,13 @@ rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
 
   rdsipath_stream_t *path = rdsipath_stream_init(path_str);
   if (!path) return RDSI_MEM_ERR;
-  if (rdsipath_parse(path) != 0) {
+  rdsi_return_t failure = rdsipath_parse(path);
+  if (failure != RDSI_SUCCESS) {
     rdsipath_free_stream(path);
-    return RDSI_FORMAT_ERR;
+    return failure;
   }
 
   rdsi_matchset_t cur = {0};
-  rdsi_return_t failure;
   RDSI_MAYBE_GROW(cur.elt_idxs, cur.n_elts, cur.max_elts, 1, 16, failure);
   if (failure != RDSI_SUCCESS) {
     rdsipath_free_stream(path);
@@ -82,10 +82,10 @@ static rdsi_return_t traverse_step(rdsi_index_t *index, rdsi_matchset_t ms_in,
                             rdsi_matchset_t *result) {
   rdsi_matchset_t scratch = {0};
   for (uint32_t i = 0; i < ms_in.n_elts; i++) {
-    RDSI_ON_ERR_FREE_RET(scratch.elt_idxs,
+    RDSI_FREE_RET_ON_ERR(scratch.elt_idxs,
                          step_through_elt(index, ms_in.elt_idxs[i], step, path, &scratch));
     if (scratch.n_elts) {
-      RDSI_ON_ERR_FREE_RET(scratch.elt_idxs, append_matchset(scratch, result));
+      RDSI_FREE_RET_ON_ERR(scratch.elt_idxs, append_matchset(scratch, result));
     }
     scratch.n_elts = 0;
   }
@@ -96,19 +96,12 @@ static rdsi_return_t traverse_step(rdsi_index_t *index, rdsi_matchset_t ms_in,
 static rdsi_return_t append_matchset(rdsi_matchset_t src, rdsi_matchset_t *dst) {
     rdsi_return_t failure;
     RDSI_MAYBE_GROW(dst->elt_idxs, dst->n_elts, dst->max_elts, src.n_elts, 512, failure);
-    if (failure) return failure;
+    RDSI_RET_ON_ERR(failure);
     for (uint32_t i = 0; i < src.n_elts; i++) {
         dst->elt_idxs[dst->n_elts] = src.elt_idxs[i];
         dst->n_elts++;
     }
     return RDSI_SUCCESS;
-}
-
-static inline rdsi_ref_row_t *rdsi_attr_tag_ref(rdsi_index_t *index, uint32_t attr_elt_idx) {
-    uint32_t tag_ref = index->elt_table.elt_table[attr_elt_idx].attr_tag_ref_idx;
-    if (tag_ref == RDSI_NO_IDX)
-        return NULL;
-    return &index->ref_table.ref_table[tag_ref - 1];
 }
 
 static rdsi_return_t step_through_elt(rdsi_index_t *index, uint32_t elt_pos,
@@ -161,7 +154,7 @@ static rdsi_return_t step_through_elt(rdsi_index_t *index, uint32_t elt_pos,
         if (name_pass) {
           // all candidates pass here, will be trimmed by predicate(s)
           RDSI_MAYBE_GROW(scratch_elts, scratch_n, scratch_max, 1, 256, failure);
-          RDSI_ON_ERR_FREE_RET(scratch_elts, failure);
+          RDSI_FREE_RET_ON_ERR(scratch_elts, failure);
           scratch_elts[scratch_n] = base_idx + i;
           scratch_n++;
         }
@@ -174,14 +167,14 @@ static rdsi_return_t step_through_elt(rdsi_index_t *index, uint32_t elt_pos,
     // predicates
     if (step.n_predicates > 0) {
       for (uint32_t i = 0; i < scratch_n; i++) {
-        RDSI_ON_ERR_FREE_RET(scratch_elts,
+        RDSI_FREE_RET_ON_ERR(scratch_elts,
                              one_elt_apply_preds(index, scratch_elts, i, step, &path));
       }
     }
 
     RDSI_MAYBE_GROW(ms_out->elt_idxs, ms_out->n_elts, ms_out->max_elts,
                     scratch_n, 512, failure);
-    RDSI_ON_ERR_FREE_RET(scratch_elts, failure);
+    RDSI_FREE_RET_ON_ERR(scratch_elts, failure);
     for (uint32_t i = 0; i < scratch_n; i++) {
       if (scratch_elts[i] == RDSI_NO_IDX) continue;
       ms_out->elt_idxs[ms_out->n_elts] = scratch_elts[i];
@@ -268,11 +261,9 @@ static rdsi_return_t one_elt_apply_preds(rdsi_index_t *index, uint32_t *elt_idxs
     bool pass;
 
     uint32_t i = 0;
-    rdsi_return_t err;
     while (pred_grp_start + pred_grp_len < pred_idx + npreds) {
       pred_grp_start = pred_idx + i;
-      err = do_one_pred(index, cur_elt_pos, cand_idx, path->pred_table[pred_idx + i], *path, &pass);
-      if (err != RDSI_SUCCESS) return err;
+      RDSI_RET_ON_ERR(do_one_pred(index, cur_elt_pos, cand_idx, path->pred_table[pred_idx + i], *path, &pass));
 
       // find pred_grp_len for this block
       for (pred_grp_len = 1;
@@ -287,12 +278,10 @@ static rdsi_return_t one_elt_apply_preds(rdsi_index_t *index, uint32_t *elt_idxs
           if (pass) {
             break;
           }
-          err = do_one_pred(index, cur_elt_pos, cand_idx, cur_pred, *path, &pass);
-          if (err != RDSI_SUCCESS) return err;
+          RDSI_RET_ON_ERR(do_one_pred(index, cur_elt_pos, cand_idx, cur_pred, *path, &pass));
         } else if (cur_pred.chain_op == PATHAND) {
           if (pass) {
-            err = do_one_pred(index, cur_elt_pos, cand_idx, cur_pred, *path, &pass);
-            if (err != RDSI_SUCCESS) return err;
+            RDSI_RET_ON_ERR(do_one_pred(index, cur_elt_pos, cand_idx, cur_pred, *path, &pass));
           }
         } else {
           return RDSI_UNSUPPORTED_ERR;
@@ -320,8 +309,7 @@ static rdsi_return_t do_one_pred(rdsi_index_t *index, uint32_t elt_pos, uint32_t
     break;
   }
   default: {
-    if (apply_comp_predicate(index, elt_pos, cur_pred, path, &pass) != 0)
-      return RDSI_FORMAT_ERR;
+    RDSI_RET_ON_ERR(apply_comp_predicate(index, elt_pos, cur_pred, path, &pass));
     break;
   }
   }
@@ -340,7 +328,7 @@ static rdsi_return_t elt_full_subtree(rdsi_index_t *index, uint32_t elt_pos,
     rdsi_elt_row_t tmpelt = {0};
 
     RDSI_MAYBE_GROW(desc_idxs, 0, max_idxs, 1, 1024, failure);
-    RDSI_ON_ERR_FREE_RET(desc_idxs, failure);
+    RDSI_FREE_RET_ON_ERR(desc_idxs, failure);
     desc_idxs[0] = cur_idx;
     n_idxs++;
 
@@ -354,7 +342,7 @@ static rdsi_return_t elt_full_subtree(rdsi_index_t *index, uint32_t elt_pos,
         tmpelt = index->elt_table.elt_table[cur_idx];
         if (tmpelt.n_kids > 0 && tmpelt.first_elt_idx != RDSI_NO_IDX) {
             RDSI_MAYBE_GROW(desc_idxs, n_idxs, max_idxs, tmpelt.n_kids, 1024, failure);
-            RDSI_ON_ERR_FREE_RET(desc_idxs, failure);
+            RDSI_FREE_RET_ON_ERR(desc_idxs, failure);
             for (uint32_t j = 0; j < tmpelt.n_kids; j++) {
                 desc_idxs[n_idxs] = tmpelt.first_elt_idx + j;
                 n_idxs++;
@@ -362,7 +350,7 @@ static rdsi_return_t elt_full_subtree(rdsi_index_t *index, uint32_t elt_pos,
         }
         if (tmpelt.n_attrib > 0 && tmpelt.first_attr_elt_idx != RDSI_NO_IDX) {
             RDSI_MAYBE_GROW(desc_idxs, n_idxs, max_idxs, tmpelt.n_attrib, 1024, failure);
-            RDSI_ON_ERR_FREE_RET(desc_idxs, failure);
+            RDSI_FREE_RET_ON_ERR(desc_idxs, failure);
             for (uint32_t j = 0; j < tmpelt.n_attrib; j++) {
                 desc_idxs[n_idxs] = tmpelt.first_attr_elt_idx + j;
                 n_idxs++;
@@ -372,7 +360,7 @@ static rdsi_return_t elt_full_subtree(rdsi_index_t *index, uint32_t elt_pos,
 
     for (uint32_t i = 0; i < n_idxs; i++) {
         failure = step_through_elt(index, desc_idxs[i], next_step, path, ms_out);
-        RDSI_ON_ERR_FREE_RET(desc_idxs, failure);
+        RDSI_FREE_RET_ON_ERR(desc_idxs, failure);
     }
 
     free(desc_idxs);
@@ -383,18 +371,18 @@ static rdsi_return_t elt_full_subtree(rdsi_index_t *index, uint32_t elt_pos,
 // allowed @attr (currently none), bad ones are caught in
 // the rdsipath parsing step. 
 
-static int apply_comp_predicate(rdsi_index_t *index, uint32_t elt_idx,
+static rdsi_return_t apply_comp_predicate(rdsi_index_t *index, uint32_t elt_idx,
                          rdsipath_predicate_t pred, rdsipath_stream_t path, bool *out) {
 switch(pred_cmp_to_valtype(pred.cmp_field)) {
     case STRINGVAL: return pred_string_comp(index, elt_idx, pred, path, out);
     case BOOLVAL: return pred_bool_comp(index, elt_idx, pred, out);
     case NUMVAL: return pred_num_comp(index, elt_idx, pred, out);
-    default: return -1;    
+    default: return RDSI_FORMAT_ERR;
     }
-    return 0; // never reached
+    return RDSI_SUCCESS; // never reached
 }
 
-static int pred_string_comp(rdsi_index_t *index, uint32_t elt_idx,
+static rdsi_return_t pred_string_comp(rdsi_index_t *index, uint32_t elt_idx,
                      rdsipath_predicate_t pred, rdsipath_stream_t path, bool *out) {
     uint32_t val_len = pred.rhs.len;
     
@@ -402,11 +390,11 @@ static int pred_string_comp(rdsi_index_t *index, uint32_t elt_idx,
     // errors at this point
      if (pred.rhs.type != STRINGVAL ||
          !(pred.op == PATHEQUAL || pred.op == PATHNEQUAL)) 
-         return -1;
+         return RDSI_FORMAT_ERR;
     if (pred.cmp_field == PRED_TYPE) {
         // empty string value isn't valid for @@type comparisons
         if (val_len == 0) {
-            return -1;
+            return RDSI_FORMAT_ERR;
         }
         uint32_t sxptype = RDS_SXPTYPE(index->elt_table.elt_table[elt_idx].packed_flags);
         uint32_t sxpstrlen = rds_sxptype_strlen(sxptype);
@@ -414,7 +402,7 @@ static int pred_string_comp(rdsi_index_t *index, uint32_t elt_idx,
         // this catches the not real sexp type case.
         if (sxpstrlen != pred.rhs.len) {
             *out = pred.op == PATHNEQUAL;
-            return 0;
+            return RDSI_SUCCESS;
         }
         // rds_type_to_sxpstr won't return NULL here
         // above would have triggered already
@@ -426,9 +414,9 @@ static int pred_string_comp(rdsi_index_t *index, uint32_t elt_idx,
 
         *out = (pred.op == PATHEQUAL && cmpres == 0) ||
                (pred.op == PATHNEQUAL && cmpres != 0);
-        return 0;
+        return RDSI_SUCCESS;
     } // additional future supported string fields/attrs  add else if's here
-    return -1;
+    return RDSI_FORMAT_ERR;
 }
 
 static inline int64_t elt_field_attrib_val(rdsi_index_t *index, uint32_t elt_idx, rdsi_pred_cmp_t field) {
@@ -444,25 +432,25 @@ static inline int64_t elt_field_attrib_val(rdsi_index_t *index, uint32_t elt_idx
             return INT64_MIN;
     }
 }
-static inline int pred_num_comp(rdsi_index_t *index, uint32_t elt_idx, rdsipath_predicate_t pred, bool *out) {
-    if (pred.rhs.type != NUMVAL) return -1;
+static inline rdsi_return_t pred_num_comp(rdsi_index_t *index, uint32_t elt_idx, rdsipath_predicate_t pred, bool *out) {
+    if (pred.rhs.type != NUMVAL) return RDSI_FORMAT_ERR;
     int64_t elt_val = elt_field_attrib_val(index, elt_idx, pred.cmp_field);
-    if (elt_val == INT64_MIN) return -1;
+    if (elt_val == INT64_MIN) return RDSI_FORMAT_ERR;
     switch (pred.op) {
-        case PATHEQUAL:   {*out = elt_val == pred.rhs.num_val; return 0;}
-        case PATHNEQUAL:  {*out = elt_val != pred.rhs.num_val; return 0;}
-        case PATHLEQTHAN: {*out = elt_val <= pred.rhs.num_val; return 0;}
-        case PATHGEQTHAN: {*out = elt_val >= pred.rhs.num_val; return 0;}
-        case PATHLTHAN:   {*out = elt_val < pred.rhs.num_val; return 0;}
-        case PATHGRTHAN:  {*out = elt_val > pred.rhs.num_val; return 0;}
-        default:          return -1;
+        case PATHEQUAL:   {*out = elt_val == pred.rhs.num_val; return RDSI_SUCCESS;}
+        case PATHNEQUAL:  {*out = elt_val != pred.rhs.num_val; return RDSI_SUCCESS;}
+        case PATHLEQTHAN: {*out = elt_val <= pred.rhs.num_val; return RDSI_SUCCESS;}
+        case PATHGEQTHAN: {*out = elt_val >= pred.rhs.num_val; return RDSI_SUCCESS;}
+        case PATHLTHAN:   {*out = elt_val < pred.rhs.num_val; return RDSI_SUCCESS;}
+        case PATHGRTHAN:  {*out = elt_val > pred.rhs.num_val; return RDSI_SUCCESS;}
+        default:          return RDSI_FORMAT_ERR;
     }
-    return -1; // never reached
+    return RDSI_FORMAT_ERR; // never reached
 }
 
 
-static int pred_bool_comp(rdsi_index_t *index, uint32_t elt_idx, rdsipath_predicate_t pred, bool *out) {
-    if (!(pred.op == PATHEQUAL || pred.op == PATHNEQUAL)) return -1;
+static rdsi_return_t pred_bool_comp(rdsi_index_t *index, uint32_t elt_idx, rdsipath_predicate_t pred, bool *out) {
+    if (!(pred.op == PATHEQUAL || pred.op == PATHNEQUAL)) return RDSI_FORMAT_ERR;
     // Change this to add TRUE/FALSE alias support
     return pred_num_comp(index, elt_idx, pred, out);
 }

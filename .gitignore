@@ -7,9 +7,13 @@ src/*.o
 src/*.so
 src/*.dll
 
+# Benchmark generated RDS files
+inst/bench/data/
+
 # Editor / OS clutter
 .clangd
 *~
 \#*#
 .#*
 .DS_Store
+.Rhistory

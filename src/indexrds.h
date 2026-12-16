@@ -227,7 +227,9 @@ typedef struct {
     int64_t str_nbytes; // -1 for nonstring
     uint32_t ref_index;
     uint8_t ref_kind;
+    uint8_t _pad[3];
 } rdsi_ref_row_t;
+_Static_assert(sizeof(rdsi_ref_row_t) == 40, "rdsi_ref_row_t size mismatch");
 
 typedef struct {
     uint32_t n_refs;
@@ -240,7 +242,9 @@ typedef struct {
     uint32_t ref_idx; // 1-based index into the RDS file's ref table
     uint8_t nbytes;   // 4 or 8 for REFSXP uses; 0 for definitions. all other values bad.
     uint8_t is_def;   // 1 if it's an AddReadRef definition, 0 for REFSXP usage, no other cases possible
+    uint8_t _pad[2];
 } rdsi_ref_event_t;
+_Static_assert(sizeof(rdsi_ref_event_t) == 16, "rdsi_ref_event_t size mismatch");
 
 // this will always be strictly sorted by events[i].voffset
 // due to read/index construction order.
@@ -268,7 +272,9 @@ typedef struct {
     uint32_t first_elt_idx;
     uint32_t ref_row_idx;
     uint32_t parent_idx;
+    uint8_t _pad[4];
 } rdsi_elt_row_t;
+_Static_assert(sizeof(rdsi_elt_row_t) == 88, "rdsi_elt_row_t size mismatch");
 
 typedef struct {
     uint32_t n_elts; // total rows in elt table incl. 1 for root obj
@@ -281,6 +287,7 @@ typedef struct {
     offset str_offset; // of actual name content
     int64_t str_nbytes;
 } rdsi_name_row_t;
+_Static_assert(sizeof(rdsi_name_row_t) == 16, "rdsi_name_row_t size mismatch");
 
 typedef struct {
     uint32_t n_names;
@@ -308,11 +315,12 @@ typedef struct {
     serial_mode_t serial_mode;
     char *filename;
     void *stream; // abstraction over file types
-    offset (*read)(void *stream, void *buf, uint64_t n); 
-    int (*skip)(void *stream, uint64_t n); 
-    int (*seek)(void *stream, offset pos);
+    offset pos;
+    rdsi_return_t (*read)(void *stream, void *buf, uint64_t n); 
+    rdsi_return_t (*skip)(void *stream, uint64_t n); 
+    rdsi_return_t (*seek)(void *stream, offset pos);
     offset (*position)(void *stream);
-    int (*close)(void *stream);
+    rdsi_return_t (*close)(void *stream);
 } rdsi_input_t;
 
 typedef struct rdsi_index {
@@ -331,18 +339,18 @@ typedef struct rdsi_index {
 rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type);
 void free_rdsi_input(rdsi_input_t *stream);
 
-int write_rdsi_file(rdsi_index_t *index, FILE *fp); 
+rdsi_return_t write_rdsi_file(rdsi_index_t *index, FILE *fp); 
 
 rdsi_index_t * build_rdsi_index(rdsi_input_t *stream);
 void free_rdsi_index(rdsi_index_t *rdsi);
 rdsi_return_t rdsi_check_freshness(const rdsi_index_t *index);
 
-int build_zran_index(const char *gzfile, rdsi_seek_table_t *seek_table);
-int build_bgzf_index(const char *bgzffile, rdsi_seek_table_t *seek_table);
+rdsi_return_t build_zran_index(const char *gzfile, rdsi_seek_table_t *seek_table);
+rdsi_return_t build_bgzf_index(const char *bgzffile, rdsi_seek_table_t *seek_table);
 
-int read_u32(rdsi_input_t *stream, uint32_t *out);
-int read_i32(rdsi_input_t *stream, int32_t *out);
-int read_u64(rdsi_input_t *stream, uint64_t *out);
+rdsi_return_t read_u32(rdsi_input_t *stream, uint32_t *out);
+rdsi_return_t read_i32(rdsi_input_t *stream, int32_t *out);
+rdsi_return_t read_u64(rdsi_input_t *stream, uint64_t *out);
 rdsi_return_t read_r_xlen_t(rdsi_input_t *stream, rdsi_index_t *rdsi, R_xlen_t *r_xlen_out);
 
 offset rdsi_pool_reserve(rdsi_string_pool_t *pool, int64_t nbytes);
@@ -489,7 +497,7 @@ typedef struct {
 } rdsi_matchset_t;
 
 rdsipath_stream_t *rdsipath_stream_init(const char *path_str);
-int rdsipath_parse(rdsipath_stream_t *stream);
+rdsi_return_t rdsipath_parse(rdsipath_stream_t *stream);
 void rdsipath_free_stream(rdsipath_stream_t *stream);
 rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
                              rdsi_matchset_t *ms_out);
@@ -632,27 +640,52 @@ static inline void *rdsi_grow_array(void *array, uint64_t curused, uint64_t curm
 
 rdsi_return_t rdsi_ok_or_fail(offset voffset, rdsi_index_t *index, rdsi_return_t code, const char *msg);
 
+
+//////////////////////////////////////////////////////////////////
+// Early Return Convenience Macros                              //
+//                                                              //
+// Token meanings:                                              //
+// RET_ON_ERR - return (expr)'s value immediately on error      //
+// FREE - free and nullify ptr on error before returning        //
+// LOG - capture stream position in posvar before evaluating    //
+//        expr and on error, log error in index->first_error if //
+//        it's currently empty.                                 //
+//                                                              //
+// Macro names can be read as sentences of the above tokens     //
+// and the behaviors occur in token order (left to right).      //
+//////////////////////////////////////////////////////////////////
+
 // capture stream position in posvar, then attempt expr.
 // (that must return rdsi_return_t). On failure, capture
 // the error and its stream position in idx->first_error
 //  **if it is currently empty**.
-// On error ptr is freed.
-#define RDSI_OK_OR_RET_FREE(posvar, strm, idx, expr, msg, ptr) do { \
+// On error ptr is freed and set to NULL.
+#define RDSI_LOG_FREE_RET_ON_ERR(posvar, strm, idx, expr, msg, ptr) do { \
     (posvar) = (strm)->position(strm); \
     rdsi_return_t _rdsi_err = rdsi_ok_or_fail((posvar), (idx), (expr), (msg)); \
-    if (_rdsi_err != RDSI_SUCCESS) { free(ptr); return _rdsi_err; } \
+    if (_rdsi_err != RDSI_SUCCESS) { free(ptr); (ptr) = NULL; return _rdsi_err; } \
 } while (0)
 
 // as above without the free-on-error aspect.
-#define RDSI_OK_OR_RET(posvar, strm, idx, expr, msg) \
-    RDSI_OK_OR_RET_FREE((posvar), (strm), (idx), (expr), (msg), NULL)
+#define RDSI_LOG_RET_ON_ERR(posvar, strm, idx, expr, msg) do { \
+    (posvar) = (strm)->position(strm); \
+    rdsi_return_t _rdsi_err = rdsi_ok_or_fail((posvar), (idx), (expr), (msg)); \
+    if (_rdsi_err != RDSI_SUCCESS) { return _rdsi_err; } \
+} while (0)
 
 // given ptr and fail (rdsi_return_t var name or value),
 // if fail != RDSI_SUCCESS, free ptr and set it to NULL
 // then return fail from the calling function.
-#define RDSI_ON_ERR_FREE_RET(ptr, fail) do { \
+#define RDSI_FREE_RET_ON_ERR(ptr, fail) do { \
     rdsi_return_t _rdsi_f = (fail); \
     if (_rdsi_f != RDSI_SUCCESS) { free(ptr); (ptr) = NULL; return _rdsi_f; } \
+} while (0)
+
+// if expr != RDSI_SUCCESS, return its rdsi_return_t error code
+// without recording into an index.
+#define RDSI_RET_ON_ERR(expr) do { \
+    rdsi_return_t _rdsi_f = (expr); \
+    if (_rdsi_f != RDSI_SUCCESS) { return _rdsi_f; } \
 } while (0)
 
 #endif // INDEXRDS_H

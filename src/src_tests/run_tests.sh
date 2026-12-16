@@ -19,7 +19,7 @@ done
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-R_INC="$(Rscript -e 'cat(R.home("include"))')"
+R_INC="$(Rscript --vanilla -e 'cat(R.home("include"))')"
 PKG_FLAGS="${PKG_FLAGS:--g -O2 -fsanitize=undefined -Wall -Wextra -Wstrict-aliasing=2}"
 CFLAGS="${PKG_FLAGS} -I${R_INC}"
 SHLIB="src/src_tests/bin/libindexrds.so"
@@ -51,6 +51,12 @@ for rds in src/src_tests/data/test.rds src/src_tests/data/grow_test.rds; do
         exit 1
     fi
 done
+if ./src/src_tests/bin/indextest src/src_tests/data/lm_test.rds > /dev/null; then
+    echo "[PASS] src/src_tests/data/lm_test.rds (exact EOF, 0 errors, non-LISTSXP CDR)"
+else
+    echo "[FAIL] src/src_tests/data/lm_test.rds indexing failed"
+    exit 1
+fi
 
 echo ""
 echo "=== 2. Corrupted RDS tests ==="
@@ -84,7 +90,7 @@ check_corrupt src/src_tests/data/corrupt/02_bad_header_nl.rds      -3 0
 check_corrupt src/src_tests/data/corrupt/03_trunc_header.rds       -1 10
 check_corrupt src/src_tests/data/corrupt/04_unknown_sxp.rds        -4 31
 check_corrupt src/src_tests/data/corrupt/05_neg_vec_len.rds        -3 55
-check_corrupt src/src_tests/data/corrupt/06_trunc_mid_vec.rds      -1 67
+check_corrupt src/src_tests/data/corrupt/06_trunc_mid_vec.rds      -1 59
 check_corrupt src/src_tests/data/corrupt/07_bad_char_len.rds       -3 127
 check_corrupt src/src_tests/data/corrupt/08_bad_ref_zero.rds       -3 35
 check_corrupt src/src_tests/data/corrupt/09_trunc_attribs.rds      -1 847
@@ -127,12 +133,12 @@ check_extract() {
         extract_fail=$((extract_fail + 1))
         return
     fi
-    if Rscript -e "orig <- readRDS('$rds_file'); got <- readRDS('$out_tmp'); exp <- $r_expr; stopifnot(identical(got, exp))" >/dev/null 2>&1; then
+    if Rscript --vanilla -e "orig <- readRDS('$rds_file'); got <- readRDS('$out_tmp'); exp <- $r_expr; stopifnot(identical(got, exp))" >/dev/null 2>&1; then
         printf '[PASS] extract %-30s (chunk=%-4s) identical to R\n' "$rdsi_path" "$chunk_size"
         extract_pass=$((extract_pass + 1))
     else
         printf '[FAIL] extract %-30s (chunk=%-4s) R value mismatch\n' "$rdsi_path" "$chunk_size"
-        Rscript -e "orig <- readRDS('$rds_file'); got <- readRDS('$out_tmp'); exp <- $r_expr; str(got); str(exp)"
+        Rscript --vanilla -e "orig <- readRDS('$rds_file'); got <- readRDS('$out_tmp'); exp <- $r_expr; str(got); str(exp)"
         extract_fail=$((extract_fail + 1))
     fi
 }
@@ -169,12 +175,12 @@ for env_case in "env" "fn" "bc"; do
     else
         r_check='orig <- readRDS("src/src_tests/data/test.rds")[["'"$env_case"'"]]; got <- readRDS("'"$out_tmp"'"); stopifnot(is.function(got), identical(formals(got), formals(orig)), identical(got(10), orig(10)))'
     fi
-    if Rscript -e "$r_check" >/dev/null 2>&1; then
+    if Rscript --vanilla -e "$r_check" >/dev/null 2>&1; then
         printf '[PASS] extract %-30s (chunk=7   ) verified in R\n' "/${env_case}"
         extract_pass=$((extract_pass + 1))
     else
         printf '[FAIL] extract %-30s (chunk=7   ) R verification failed\n' "/${env_case}"
-        Rscript -e "$r_check" || true
+        Rscript --vanilla -e "$r_check" || true
         extract_fail=$((extract_fail + 1))
     fi
 done
@@ -185,6 +191,12 @@ check_extract src/src_tests/data/grow_test.rds "/element_name_001_pad"          
 check_extract src/src_tests/data/grow_test.rds "/*[first]/second"                 'orig$element_name_001_pad$second'                    1
 check_extract src/src_tests/data/grow_test.rds "/*[first]/@custom_attr_35"        'attr(orig$element_name_001_pad, "custom_attr_35")'   3
 check_extract src/src_tests/data/grow_test.rds "/element_name_100_pad"            'orig$element_name_100_pad'                           4096
+
+# lm_test.rds — real lm() object (exercises non-LISTSXP CDR in LISTSXP)
+check_extract src/src_tests/data/lm_test.rds   "/coefficients"                    'orig$coefficients'                                   7
+check_extract src/src_tests/data/lm_test.rds   "/call"                            'orig$call'                                           5
+check_extract src/src_tests/data/lm_test.rds   "/rank"                            'orig$rank'                                           4096
+check_extract src/src_tests/data/lm_test.rds   "/df.residual"                     'orig$df.residual'                                    4096
 
 rm -f "$out_tmp"
 echo "Extract summary: $extract_pass passed, $extract_fail failed"
