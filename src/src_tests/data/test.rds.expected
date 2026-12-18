@@ -11,7 +11,7 @@ stream end_pos:     1015 (EXACT EOF MATCH)
 first_error.code:   0
 
 === Summary ===
-sizeof(elt_row):    88 bytes
+sizeof(elt_row):    64 bytes
 n_elts:             24
 n_refs:             11
 n_names:            17
@@ -19,7 +19,7 @@ pool_nbytes:        94
 names_ref_idx:      11
 
 === Element Table (24 rows) ===
-[ 0] VECSXP           len=17   kids=17   voff=[23, 796) attr=[796, 1015) attrs=23(1) names_idx=0 first_kid=1
+[ 0] VECSXP           len=17   kids=17   voff=[23, 796) attr_end=1015 attrs=23(1) names_idx=0 first_kid=1
 [ 1] NILVALUE_SXP     len=0    kids=0    voff=[31, 35) parent=0
 [ 2] LGLSXP           len=2    kids=0    voff=[35, 51) parent=0
 [ 3] INTSXP           len=2    kids=0    voff=[51, 67) parent=0
@@ -27,12 +27,12 @@ names_ref_idx:      11
 [ 5] CPLXSXP          len=1    kids=0    voff=[91, 115) parent=0
 [ 6] STRSXP           len=3    kids=0    voff=[115, 150) parent=0
 [ 7] RAWSXP           len=1    kids=0    voff=[150, 159) parent=0
-[ 8] ALTREP_SXP       len=0    kids=0    voff=[159, 265) attr=[265, 269) parent=0
-[ 9] INTSXP           len=1    kids=0    voff=[269, 281) attr=[281, 323) attrs=18(1) parent=0
-[10] S4SXP            len=0    kids=0    voff=[323, 327) attr=[327, 438) attrs=20(2) parent=0
+[ 8] ALTREP_SXP       len=0    kids=0    voff=[159, 265) attr_end=269 parent=0
+[ 9] INTSXP           len=1    kids=0    voff=[269, 281) attr_end=323 attrs=18(1) parent=0
+[10] S4SXP            len=0    kids=0    voff=[323, 327) attr_end=438 attrs=20(2) parent=0
 [11] EXPRSXP          len=1    kids=1    voff=[438, 504) first_kid=22 parent=0
-[12] ENVSXP           len=0    kids=0    voff=[504, 565) attr=[565, 569) ref=8 parent=0
-[13] NAMESPACESXP     len=0    kids=0    voff=[569, 607) ref=10 parent=0
+[12] ENVSXP           len=0    kids=0    voff=[504, 565) attr_end=569 parent=0
+[13] NAMESPACESXP     len=0    kids=0    voff=[569, 607) parent=0
 [14] CLOSXP           len=0    kids=0    voff=[607, 635) parent=0
 [15] CLOSXP           len=0    kids=0    voff=[635, 775) parent=0
 [16] BUILTINSXP       len=3    kids=0    voff=[775, 786) parent=0
@@ -40,7 +40,7 @@ names_ref_idx:      11
 [18] STRSXP           len=1    kids=0    voff=[302, 319) @class parent=9
 [19] STRSXP           len=1    kids=0    voff=[404, 430) @package parent=21
 [20] INTSXP           len=1    kids=0    voff=[344, 356) @a parent=10
-[21] STRSXP           len=1    kids=0    voff=[364, 381) attr=[381, 434) attrs=19(1) @class parent=10
+[21] STRSXP           len=1    kids=0    voff=[364, 381) attr_end=434 attrs=19(1) @class parent=10
 [22] LANGSXP          len=0    kids=0    voff=[446, 504) parent=11
 [23] STRSXP           len=17   kids=0    voff=[817, 1011) @names parent=0
 

@@ -11,7 +11,7 @@ stream end_pos:     5626 (EXACT EOF MATCH)
 first_error.code:   0
 
 === Summary ===
-sizeof(elt_row):    88 bytes
+sizeof(elt_row):    64 bytes
 n_elts:             141
 n_refs:             36
 n_names:            103
@@ -19,8 +19,8 @@ pool_nbytes:        2511
 names_ref_idx:      36
 
 === Element Table (141 rows) ===
-[ 0] VECSXP           len=100  kids=100  voff=[23, 2806) attr=[2806, 5626) attrs=140(1) names_idx=3 first_kid=1
-[ 1] VECSXP           len=3    kids=3    voff=[31, 75) attr=[75, 1618) attrs=104(36) names_idx=0 first_kid=101 parent=0
+[ 0] VECSXP           len=100  kids=100  voff=[23, 2806) attr_end=5626 attrs=140(1) names_idx=3 first_kid=1
+[ 1] VECSXP           len=3    kids=3    voff=[31, 75) attr_end=1618 attrs=104(36) names_idx=0 first_kid=101 parent=0
 [ 2] INTSXP           len=1    kids=0    voff=[1618, 1630) parent=0
 [ 3] INTSXP           len=1    kids=0    voff=[1630, 1642) parent=0
 [ 4] INTSXP           len=1    kids=0    voff=[1642, 1654) parent=0

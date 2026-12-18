@@ -111,8 +111,8 @@ int main(int argc, char **argv) {
         printf("[%2" PRIu32 "] %-16s len=%-4" PRId64 " kids=%-4" PRIu32 " voff=[%" PRIu64 ", %" PRIu64 ")",
                i, sxp_label(sxp), r->length, r->n_kids,
                r->payload_start_voffset, r->payload_end_voffset);
-        if (r->attrib_start_voffset != UINT64_MAX) {
-            printf(" attr=[%" PRIu64 ", %" PRIu64 ")", r->attrib_start_voffset, r->attrib_end_voffset);
+        if (r->attrib_end_voffset != UINT64_MAX) {
+            printf(" attr_end=%" PRIu64, r->attrib_end_voffset);
         }
         if (r->first_attr_elt_idx != RDSI_NO_IDX) {
             printf(" attrs=%" PRIu32 "(%" PRIu32 ")", r->first_attr_elt_idx, r->n_attrib);
@@ -133,9 +133,6 @@ int main(int argc, char **argv) {
         if (r->first_elt_idx != RDSI_NO_IDX) {
             printf(" first_kid=%" PRIu32, r->first_elt_idx);
         }
-        if (r->ref_row_idx != RDSI_NO_IDX) {
-            printf(" ref=%" PRIu32, r->ref_row_idx);
-        }
         if (r->parent_idx != RDSI_NO_IDX) {
             printf(" parent=%" PRIu32, r->parent_idx);
         }
@@ -146,7 +143,7 @@ int main(int argc, char **argv) {
     for (uint32_t i = 0; i < index->ref_table.n_refs; i++) {
         rdsi_ref_row_t *rf = &index->ref_table.ref_table[i];
         printf("[%2" PRIu32 "] ref_idx=%" PRIu32 " kind=%u voff=%" PRIu64,
-               i, rf->ref_index, (unsigned)rf->ref_kind, rf->ref_voffset);
+               i, i + 1, (unsigned)rf->ref_kind, rf->ref_voffset);
         if (rf->str_pool_offset != UINT64_MAX && rf->str_nbytes >= 0) {
             printf(" str=\"%.*s\"", (int)rf->str_nbytes,
                    (const char *)(index->string_pool.pool + rf->str_pool_offset));
@@ -158,12 +155,12 @@ int main(int argc, char **argv) {
     for (uint32_t i = 0; i < index->name_table.n_names; i++) {
         rdsi_name_row_t *nm = &index->name_table.name_table[i];
         if (nm->str_offset != UINT64_MAX && nm->str_nbytes >= 0) {
-            printf("[%2" PRIu32 "] \"%.*s\" (off=%" PRIu64 ", len=%" PRId64 ")\n",
+            printf("[%2" PRIu32 "] \"%.*s\" (off=%" PRIu64 ", len=%" PRId32 ")\n",
                    i, (int)nm->str_nbytes,
                    (const char *)(index->string_pool.pool + nm->str_offset),
                    nm->str_offset, nm->str_nbytes);
         } else {
-            printf("[%2" PRIu32 "] <empty/NA> (len=%" PRId64 ")\n", i, nm->str_nbytes);
+            printf("[%2" PRIu32 "] <empty/NA> (len=%" PRId32 ")\n", i, nm->str_nbytes);
         }
     }
 

@@ -224,12 +224,11 @@ typedef struct {
     offset str_pool_offset; // UINT64_MAX for nonstring
     offset ref_voffset; //into RDS file, UINT64_MAX for strings
     offset ref_end_voffset; // end voffset of ref item in RDS file
-    int64_t str_nbytes; // -1 for nonstring
-    uint32_t ref_index;
+    int32_t str_nbytes; // -1 for nonstring
     uint8_t ref_kind;
     uint8_t _pad[3];
 } rdsi_ref_row_t;
-_Static_assert(sizeof(rdsi_ref_row_t) == 40, "rdsi_ref_row_t size mismatch");
+_Static_assert(sizeof(rdsi_ref_row_t) == 32, "rdsi_ref_row_t size mismatch");
 
 typedef struct {
     uint32_t n_refs;
@@ -258,9 +257,7 @@ typedef struct {
 typedef struct {
     offset payload_start_voffset; // start of root obj in RDS
     offset payload_end_voffset;
-    offset attrib_start_voffset; // for slicing into the serialized object
-    offset attrib_end_voffset;
-    offset first_elt_voffset; // UINT64_MAX for no elements.
+    offset attrib_end_voffset; // for slicing into the serialized object
     int64_t length; //XLENGTH - R_xlen_t is signed int64
     uint32_t packed_flags; // SEXPTYPE and flags for this object
     // all _idx fields use RDSI_NO_IDX as the none/not-applicable flag
@@ -270,11 +267,9 @@ typedef struct {
     uint32_t first_names_idx;
     uint32_t n_kids;
     uint32_t first_elt_idx;
-    uint32_t ref_row_idx;
     uint32_t parent_idx;
-    uint8_t _pad[4];
 } rdsi_elt_row_t;
-_Static_assert(sizeof(rdsi_elt_row_t) == 88, "rdsi_elt_row_t size mismatch");
+_Static_assert(sizeof(rdsi_elt_row_t) == 64, "rdsi_elt_row_t size mismatch");
 
 typedef struct {
     uint32_t n_elts; // total rows in elt table incl. 1 for root obj
@@ -285,7 +280,8 @@ typedef struct {
 
 typedef struct {
     offset str_offset; // of actual name content
-    int64_t str_nbytes;
+    int32_t str_nbytes;
+    uint8_t _pad[4];
 } rdsi_name_row_t;
 _Static_assert(sizeof(rdsi_name_row_t) == 16, "rdsi_name_row_t size mismatch");
 
@@ -323,6 +319,20 @@ typedef struct {
     rdsi_return_t (*close)(void *stream);
 } rdsi_input_t;
 
+
+typedef struct  {
+    uint32_t key;
+    uint32_t nbytes;
+    offset pool_offset;
+} string_hash_row_t;
+
+typedef struct {
+    string_hash_row_t *hash_array;
+    uint32_t cur_hashed;
+    uint32_t max_hashed;
+    
+} string_hash_table_t;
+
 typedef struct rdsi_index {
     rdsi_header_t header; 
     rdsi_seek_table_t seek_table;
@@ -334,12 +344,92 @@ typedef struct rdsi_index {
     rdsi_error_t first_error; // first_error.err_code == RDSI_SUCCESS (0) means no error
     uint32_t names_ref_idx; // index in ref table for "names" (RDSI_NO_IDX if not seen)
     char *filename; // target RDS/RDA file path
+    string_hash_table_t string_hash_table;
 } rdsi_index_t;
+
+#define RDSI_INSERT_HASH_ROW(slotvar, hash_tab, hash_row)  \
+    do { \
+        (slotvar) = (hash_row).key & ((hash_tab)->max_hashed - 1); \
+        while ((hash_tab)->hash_array[(slotvar)].pool_offset != UINT64_MAX) \
+            (slotvar) = ((slotvar) + 1) & ((hash_tab)->max_hashed - 1); \
+        (hash_tab)->hash_array[(slotvar)] = (hash_row); \
+        (hash_tab)->cur_hashed++; \
+    } while (0)
+
+#define STR_HASH_EMPTY_ROW ((string_hash_row_t) {.key = RDSI_NO_IDX, .pool_offset = UINT64_MAX, .nbytes = 0})
+
+static inline rdsi_return_t grow_str_hash_tab(rdsi_index_t *index) {
+    string_hash_table_t old_tab = index->string_hash_table;
+    uint32_t newsize = old_tab.max_hashed == 0 ? 64 : old_tab.max_hashed * 2;
+    string_hash_row_t *new_hash_arr = calloc(newsize, sizeof(string_hash_row_t));
+    if (!new_hash_arr) {
+        return RDSI_MEM_ERR;
+    }
+    for (uint32_t i = 0; i < newsize; i++) {
+        new_hash_arr[i] = STR_HASH_EMPTY_ROW;
+        
+    }
+    string_hash_table_t new_tab = { .hash_array = new_hash_arr, .cur_hashed = 0, .max_hashed = newsize };
+    uint32_t insert_slot;
+    for (uint32_t j = 0; j < old_tab.max_hashed; j++) {
+        if (old_tab.hash_array[j].pool_offset != UINT64_MAX)
+            RDSI_INSERT_HASH_ROW(insert_slot, &new_tab, old_tab.hash_array[j]);
+    }
+    free(index->string_hash_table.hash_array);
+    index->string_hash_table = new_tab;
+    return RDSI_SUCCESS;
+}
+
+static inline offset rdsi_hash_string(const char *str, uint32_t nbytes, offset next_pool_offset, rdsi_index_t *index) {
+    rdsi_return_t failure;
+    if (index->string_hash_table.max_hashed == 0) {
+        failure = grow_str_hash_tab(index);
+        if (failure) return UINT64_MAX;
+    }
+    uint32_t hkey = (uint32_t)crc32(0L, (const Bytef *)str, nbytes);
+    uint32_t h_slot = (uint32_t)(hkey & (index->string_hash_table.max_hashed - 1));
+    string_hash_table_t *hash_tab = &index->string_hash_table;
+    string_hash_row_t new_row = {.key = hkey, .nbytes = nbytes, .pool_offset = next_pool_offset};
+
+    // is the first place we look non-empty?
+    if (hash_tab->hash_array[h_slot].pool_offset != UINT64_MAX) {
+        // if so check it for our string, and if not,
+        // scan forward continuing to check until we find either
+        // a) our string or b) an empty slot to insert new_row at
+        while (hash_tab->hash_array[h_slot].pool_offset != UINT64_MAX &&
+             (hkey != hash_tab->hash_array[h_slot].key ||
+                nbytes != hash_tab->hash_array[h_slot].nbytes || 
+            memcmp(index->string_pool.pool + hash_tab->hash_array[h_slot].pool_offset, 
+            str, nbytes) != 0)) {
+            h_slot = (h_slot + 1) & (index->string_hash_table.max_hashed - 1);
+        }
+        // if the current h_slot is occupied its our string, return immediately
+        if(hash_tab->hash_array[h_slot].pool_offset != UINT64_MAX) {
+            return hash_tab->hash_array[h_slot].pool_offset;
+        }
+    }
+    // check if we need to grow our hash array.
+    // rule of thumb keep it < 70% filled, double size each time
+    // the doubling is to do least-significant digit masking to get the
+    // first slot we check easier (hkey & (size - 1))
+    if ((double)hash_tab->cur_hashed/(double) hash_tab->max_hashed > .7) {
+        failure = grow_str_hash_tab(index);
+        if (failure) return UINT64_MAX;
+    }
+ 
+    // insert macro does its own probing so the fact that
+    // above may have changed everything's address in the array
+    // is not a problem
+    RDSI_INSERT_HASH_ROW(h_slot, hash_tab, new_row);
+    return index->string_hash_table.hash_array[h_slot].pool_offset;
+}
+
 
 rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type);
 void free_rdsi_input(rdsi_input_t *stream);
 
-rdsi_return_t write_rdsi_file(rdsi_index_t *index, FILE *fp); 
+rdsi_return_t write_rdsi_file(rdsi_index_t *index, FILE *fp);
+rdsi_return_t read_rdsi_file(FILE *fp, const char *target_filename, rdsi_index_t **index_out);
 
 rdsi_index_t * build_rdsi_index(rdsi_input_t *stream);
 void free_rdsi_index(rdsi_index_t *rdsi);

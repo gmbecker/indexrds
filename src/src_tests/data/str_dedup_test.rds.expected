@@ -1,0 +1,169 @@
+=== Header ===
+file:               src/src_tests/data/str_dedup_test.rds
+serial_mode:        X
+serial_format_vers: 3
+encod_str:          UTF-8 (5 bytes)
+data_start_voffset: 23
+target_size:        1940
+stream end_pos:     1940 (EXACT EOF MATCH)
+
+=== Status ===
+first_error.code:   0
+
+=== Summary ===
+sizeof(elt_row):    64 bytes
+n_elts:             75
+n_refs:             5
+n_names:            64
+pool_nbytes:        251
+names_ref_idx:      4
+
+=== Element Table (75 rows) ===
+[ 0] VECSXP           len=5    kids=5    voff=[23, 1835) attr_end=1940 attrs=74(1) names_idx=59 first_kid=1
+[ 1] STRSXP           len=6    kids=0    voff=[31, 129) parent=0
+[ 2] VECSXP           len=3    kids=3    voff=[129, 302) attr_end=386 attrs=12(1) names_idx=0 first_kid=6 parent=0
+[ 3] VECSXP           len=3    kids=3    voff=[386, 488) attr_end=560 attrs=18(1) names_idx=3 first_kid=13 parent=0
+[ 4] VECSXP           len=50   kids=50   voff=[560, 1168) attr_end=1738 attrs=69(1) names_idx=6 first_kid=19 parent=0
+[ 5] VECSXP           len=3    kids=3    voff=[1738, 1782) attr_end=1835 attrs=73(1) names_idx=56 first_kid=70 parent=0
+[ 6] INTSXP           len=1    kids=0    voff=[137, 149) attr_end=278 attrs=9(3) parent=2
+[ 7] INTSXP           len=1    kids=0    voff=[278, 290) parent=2
+[ 8] INTSXP           len=1    kids=0    voff=[290, 302) parent=2
+[ 9] INTSXP           len=1    kids=0    voff=[177, 189) @overlap_attr parent=6
+[10] INTSXP           len=1    kids=0    voff=[211, 223) @only_a parent=6
+[11] STRSXP           len=1    kids=0    voff=[250, 274) @tag_collide parent=6
+[12] STRSXP           len=3    kids=0    voff=[323, 382) @names parent=2
+[13] INTSXP           len=1    kids=0    voff=[394, 406) parent=3
+[14] INTSXP           len=1    kids=0    voff=[406, 418) attr_end=476 attrs=16(2) parent=3
+[15] INTSXP           len=1    kids=0    voff=[476, 488) parent=3
+[16] INTSXP           len=1    kids=0    voff=[426, 438) @overlap_attr parent=14
+[17] INTSXP           len=1    kids=0    voff=[460, 472) @only_b parent=14
+[18] STRSXP           len=3    kids=0    voff=[496, 556) @names parent=3
+[19] INTSXP           len=1    kids=0    voff=[568, 580) parent=4
+[20] INTSXP           len=1    kids=0    voff=[580, 592) parent=4
+[21] INTSXP           len=1    kids=0    voff=[592, 604) parent=4
+[22] INTSXP           len=1    kids=0    voff=[604, 616) parent=4
+[23] INTSXP           len=1    kids=0    voff=[616, 628) parent=4
+[24] INTSXP           len=1    kids=0    voff=[628, 640) parent=4
+[25] INTSXP           len=1    kids=0    voff=[640, 652) parent=4
+[26] INTSXP           len=1    kids=0    voff=[652, 664) parent=4
+[27] INTSXP           len=1    kids=0    voff=[664, 676) parent=4
+[28] INTSXP           len=1    kids=0    voff=[676, 688) parent=4
+[29] INTSXP           len=1    kids=0    voff=[688, 700) parent=4
+[30] INTSXP           len=1    kids=0    voff=[700, 712) parent=4
+[31] INTSXP           len=1    kids=0    voff=[712, 724) parent=4
+[32] INTSXP           len=1    kids=0    voff=[724, 736) parent=4
+[33] INTSXP           len=1    kids=0    voff=[736, 748) parent=4
+[34] INTSXP           len=1    kids=0    voff=[748, 760) parent=4
+[35] INTSXP           len=1    kids=0    voff=[760, 772) parent=4
+[36] INTSXP           len=1    kids=0    voff=[772, 784) parent=4
+[37] INTSXP           len=1    kids=0    voff=[784, 796) parent=4
+[38] INTSXP           len=1    kids=0    voff=[796, 808) parent=4
+[39] INTSXP           len=1    kids=0    voff=[808, 820) parent=4
+[40] INTSXP           len=1    kids=0    voff=[820, 832) parent=4
+[41] INTSXP           len=1    kids=0    voff=[832, 844) parent=4
+[42] INTSXP           len=1    kids=0    voff=[844, 856) parent=4
+[43] INTSXP           len=1    kids=0    voff=[856, 868) parent=4
+[44] INTSXP           len=1    kids=0    voff=[868, 880) parent=4
+[45] INTSXP           len=1    kids=0    voff=[880, 892) parent=4
+[46] INTSXP           len=1    kids=0    voff=[892, 904) parent=4
+[47] INTSXP           len=1    kids=0    voff=[904, 916) parent=4
+[48] INTSXP           len=1    kids=0    voff=[916, 928) parent=4
+[49] INTSXP           len=1    kids=0    voff=[928, 940) parent=4
+[50] INTSXP           len=1    kids=0    voff=[940, 952) parent=4
+[51] INTSXP           len=1    kids=0    voff=[952, 964) parent=4
+[52] INTSXP           len=1    kids=0    voff=[964, 976) parent=4
+[53] INTSXP           len=1    kids=0    voff=[976, 988) parent=4
+[54] INTSXP           len=1    kids=0    voff=[988, 1000) parent=4
+[55] INTSXP           len=1    kids=0    voff=[1000, 1012) parent=4
+[56] INTSXP           len=1    kids=0    voff=[1012, 1024) parent=4
+[57] INTSXP           len=1    kids=0    voff=[1024, 1036) parent=4
+[58] INTSXP           len=1    kids=0    voff=[1036, 1048) parent=4
+[59] INTSXP           len=1    kids=0    voff=[1048, 1060) parent=4
+[60] INTSXP           len=1    kids=0    voff=[1060, 1072) parent=4
+[61] INTSXP           len=1    kids=0    voff=[1072, 1084) parent=4
+[62] INTSXP           len=1    kids=0    voff=[1084, 1096) parent=4
+[63] INTSXP           len=1    kids=0    voff=[1096, 1108) parent=4
+[64] INTSXP           len=1    kids=0    voff=[1108, 1120) parent=4
+[65] INTSXP           len=1    kids=0    voff=[1120, 1132) parent=4
+[66] INTSXP           len=1    kids=0    voff=[1132, 1144) parent=4
+[67] INTSXP           len=1    kids=0    voff=[1144, 1156) parent=4
+[68] INTSXP           len=1    kids=0    voff=[1156, 1168) parent=4
+[69] STRSXP           len=50   kids=0    voff=[1176, 1734) @names parent=4
+[70] INTSXP           len=1    kids=0    voff=[1746, 1758) parent=5
+[71] INTSXP           len=1    kids=0    voff=[1758, 1770) parent=5
+[72] INTSXP           len=1    kids=0    voff=[1770, 1782) parent=5
+[73] STRSXP           len=3    kids=0    voff=[1790, 1831) @names parent=5
+[74] STRSXP           len=5    kids=0    voff=[1843, 1936) @names parent=0
+
+=== Ref Table (5 rows) ===
+[ 0] ref_idx=1 kind=1 voff=153 str="overlap_attr"
+[ 1] ref_idx=2 kind=1 voff=193 str="only_a"
+[ 2] ref_idx=3 kind=1 voff=227 str="tag_collide"
+[ 3] ref_idx=4 kind=1 voff=306 str="names"
+[ 4] ref_idx=5 kind=1 voff=442 str="only_b"
+
+=== Name Table (64 rows) ===
+[ 0] "shared_a" (off=34, len=8)
+[ 1] "shared_b" (off=42, len=8)
+[ 2] "tag_collide" (off=18, len=11)
+[ 3] "shared_a" (off=34, len=8)
+[ 4] "shared_b" (off=42, len=8)
+[ 5] "overlap_attr" (off=0, len=12)
+[ 6] "k01" (off=56, len=3)
+[ 7] "k02" (off=59, len=3)
+[ 8] "k03" (off=62, len=3)
+[ 9] "k04" (off=65, len=3)
+[10] "k05" (off=68, len=3)
+[11] "k06" (off=71, len=3)
+[12] "k07" (off=74, len=3)
+[13] "k08" (off=77, len=3)
+[14] "k09" (off=80, len=3)
+[15] "k10" (off=83, len=3)
+[16] "k11" (off=86, len=3)
+[17] "k12" (off=89, len=3)
+[18] "k13" (off=92, len=3)
+[19] "k14" (off=95, len=3)
+[20] "k15" (off=98, len=3)
+[21] "k16" (off=101, len=3)
+[22] "k17" (off=104, len=3)
+[23] "k18" (off=107, len=3)
+[24] "k19" (off=110, len=3)
+[25] "k20" (off=113, len=3)
+[26] "k21" (off=116, len=3)
+[27] "k22" (off=119, len=3)
+[28] "k23" (off=122, len=3)
+[29] "k24" (off=125, len=3)
+[30] "k25" (off=128, len=3)
+[31] "k26" (off=131, len=3)
+[32] "k27" (off=134, len=3)
+[33] "k28" (off=137, len=3)
+[34] "k29" (off=140, len=3)
+[35] "k30" (off=143, len=3)
+[36] "k31" (off=146, len=3)
+[37] "k32" (off=149, len=3)
+[38] "k33" (off=152, len=3)
+[39] "k34" (off=155, len=3)
+[40] "k35" (off=158, len=3)
+[41] "k36" (off=161, len=3)
+[42] "k37" (off=164, len=3)
+[43] "k38" (off=167, len=3)
+[44] "k39" (off=170, len=3)
+[45] "k40" (off=173, len=3)
+[46] "k41" (off=176, len=3)
+[47] "k42" (off=179, len=3)
+[48] "k43" (off=182, len=3)
+[49] "k44" (off=185, len=3)
+[50] "k45" (off=188, len=3)
+[51] "k46" (off=191, len=3)
+[52] "k47" (off=194, len=3)
+[53] "k48" (off=197, len=3)
+[54] "k49" (off=200, len=3)
+[55] "k50" (off=203, len=3)
+[56] "k01" (off=56, len=3)
+[57] "k25" (off=128, len=3)
+[58] "k50" (off=203, len=3)
+[59] "rep_chr" (off=206, len=7)
+[60] "branch_a" (off=213, len=8)
+[61] "branch_b" (off=221, len=8)
+[62] "grow_keys" (off=229, len=9)
+[63] "grow_keys_dup" (off=238, len=13)

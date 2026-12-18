@@ -1,0 +1,343 @@
+#include "../indexrds.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int compare_indexes(const rdsi_index_t *a, const rdsi_index_t *b, char *err, size_t err_sz) {
+    if (a->header.index_version != b->header.index_version ||
+        a->header.seek_mode != b->header.seek_mode ||
+        a->header.serial_mode != b->header.serial_mode ||
+        a->header.serial_type != b->header.serial_type ||
+        memcmp(a->header.magic, b->header.magic, 5) != 0 ||
+        a->header.target_size != b->header.target_size ||
+        a->header.target_mtime != b->header.target_mtime ||
+        a->header.serial_format_vers != b->header.serial_format_vers ||
+        a->header.format_write_vers != b->header.format_write_vers ||
+        a->header.min_read_vers != b->header.min_read_vers ||
+        a->header.data_start_voffset != b->header.data_start_voffset ||
+        a->names_ref_idx != b->names_ref_idx) {
+        snprintf(err, err_sz, "header scalar mismatch");
+        return 1;
+    }
+    if (a->header.encod_str_bytes != b->header.encod_str_bytes ||
+        (a->header.encod_str_bytes > 0 &&
+         memcmp(a->header.encod_str, b->header.encod_str, (size_t)a->header.encod_str_bytes) != 0)) {
+        snprintf(err, err_sz, "encod_str mismatch");
+        return 1;
+    }
+    if (a->header.raw_header_nbytes != b->header.raw_header_nbytes ||
+        (a->header.raw_header_nbytes > 0 &&
+         memcmp(a->header.raw_header, b->header.raw_header, a->header.raw_header_nbytes) != 0)) {
+        snprintf(err, err_sz, "raw_header mismatch");
+        return 1;
+    }
+    if (a->ref_table.n_refs != b->ref_table.n_refs ||
+        (a->ref_table.n_refs > 0 &&
+         memcmp(a->ref_table.ref_table, b->ref_table.ref_table,
+                a->ref_table.n_refs * sizeof(rdsi_ref_row_t)) != 0)) {
+        snprintf(err, err_sz, "ref_table mismatch");
+        return 1;
+    }
+    if (a->ref_event_table.n_events != b->ref_event_table.n_events ||
+        (a->ref_event_table.n_events > 0 &&
+         memcmp(a->ref_event_table.events, b->ref_event_table.events,
+                a->ref_event_table.n_events * sizeof(rdsi_ref_event_t)) != 0)) {
+        snprintf(err, err_sz, "ref_event_table mismatch");
+        return 1;
+    }
+    if (a->elt_table.n_elts != b->elt_table.n_elts ||
+        (a->elt_table.n_elts > 0 &&
+         memcmp(a->elt_table.elt_table, b->elt_table.elt_table,
+                a->elt_table.n_elts * sizeof(rdsi_elt_row_t)) != 0)) {
+        snprintf(err, err_sz, "elt_table mismatch");
+        return 1;
+    }
+    if (a->name_table.n_names != b->name_table.n_names ||
+        (a->name_table.n_names > 0 &&
+         memcmp(a->name_table.name_table, b->name_table.name_table,
+                a->name_table.n_names * sizeof(rdsi_name_row_t)) != 0)) {
+        snprintf(err, err_sz, "name_table mismatch");
+        return 1;
+    }
+    if (a->string_pool.pool_nbytes != b->string_pool.pool_nbytes ||
+        (a->string_pool.pool_nbytes > 0 &&
+         memcmp(a->string_pool.pool, b->string_pool.pool, (size_t)a->string_pool.pool_nbytes) != 0)) {
+        snprintf(err, err_sz, "string_pool mismatch");
+        return 1;
+    }
+    if (a->seek_table.seek_mode != b->seek_table.seek_mode ||
+        a->seek_table.seek_row_bytes != b->seek_table.seek_row_bytes ||
+        a->seek_table.n_seek_rows != b->seek_table.n_seek_rows ||
+        (a->seek_table.n_seek_rows > 0 && a->seek_table.seek_row_bytes > 0 &&
+         memcmp(a->seek_table.seek_data, b->seek_table.seek_data,
+                (size_t)a->seek_table.n_seek_rows * (size_t)a->seek_table.seek_row_bytes) != 0)) {
+        snprintf(err, err_sz, "seek_table mismatch");
+        return 1;
+    }
+    if ((a->filename == NULL) != (b->filename == NULL) ||
+        (a->filename && strcmp(a->filename, b->filename) != 0)) {
+        snprintf(err, err_sz, "filename mismatch");
+        return 1;
+    }
+    return 0;
+}
+
+static int extract_to_buf(rdsi_index_t *index, const char *rds_path, const char *query,
+                          uint8_t **buf_out, size_t *len_out) {
+    rdsi_matchset_t ms = {0};
+    if (apply_rdsipath(index, query, &ms) != RDSI_SUCCESS || ms.n_elts != 1) {
+        free(ms.elt_idxs);
+        return 1;
+    }
+    uint32_t elt_idx = ms.elt_idxs[0];
+    free(ms.elt_idxs);
+
+    rdsi_input_t *strm = create_rdsi_stream(rds_path, raw);
+    if (!strm) return 1;
+    rdsi_extractor_t ext = {0};
+    if (init_extractor(index, strm, elt_idx, &ext) != RDSI_SUCCESS) {
+        free_extractor(&ext);
+        free_rdsi_input(strm);
+        return 1;
+    }
+
+    size_t total = 0;
+    for (uint32_t i = 0; i < ext.plan->n_blocks; i++) {
+        total += (size_t)ext.plan->redir_blocks[i].nbytes;
+    }
+    uint8_t *buf = malloc(total > 0 ? total : 1);
+    if (!buf) {
+        free_extractor(&ext);
+        free_rdsi_input(strm);
+        return 1;
+    }
+    size_t got = 0;
+    rdsi_return_t rc = rdsi_read_redir_stream(&ext, buf, total, &got);
+    free_extractor(&ext);
+    free_rdsi_input(strm);
+    if (rc != RDSI_SUCCESS || got != total) {
+        free(buf);
+        return 1;
+    }
+    *buf_out = buf;
+    *len_out = total;
+    return 0;
+}
+
+static int test_roundtrip_file(const char *rds_path) {
+    rdsi_input_t *strm = create_rdsi_stream(rds_path, raw);
+    if (!strm) {
+        printf("[FAIL] roundtrip %-40s (open failed)\n", rds_path);
+        return 1;
+    }
+    rdsi_index_t *orig = build_rdsi_index(strm);
+    free_rdsi_input(strm);
+    if (!orig || orig->first_error.err_code != RDSI_SUCCESS) {
+        printf("[FAIL] roundtrip %-40s (build_rdsi_index failed)\n", rds_path);
+        free_rdsi_index(orig);
+        return 1;
+    }
+
+    FILE *fp = tmpfile();
+    if (!fp) {
+        printf("[FAIL] roundtrip %-40s (tmpfile failed)\n", rds_path);
+        free_rdsi_index(orig);
+        return 1;
+    }
+    rdsi_return_t wrc = write_rdsi_file(orig, fp);
+    if (wrc != RDSI_SUCCESS) {
+        printf("[FAIL] roundtrip %-40s (write_rdsi_file rc=%d)\n", rds_path, (int)wrc);
+        fclose(fp);
+        free_rdsi_index(orig);
+        return 1;
+    }
+    rewind(fp);
+
+    rdsi_index_t *reloaded = NULL;
+    rdsi_return_t rrc = read_rdsi_file(fp, rds_path, &reloaded);
+    fclose(fp);
+    if (rrc != RDSI_SUCCESS || !reloaded) {
+        printf("[FAIL] roundtrip %-40s (read_rdsi_file rc=%d)\n", rds_path, (int)rrc);
+        free_rdsi_index(orig);
+        return 1;
+    }
+
+    char err[128] = {0};
+    int cmp = compare_indexes(orig, reloaded, err, sizeof(err));
+    rdsi_return_t fresh = rdsi_check_freshness(reloaded);
+    free_rdsi_index(orig);
+    free_rdsi_index(reloaded);
+
+    if (cmp != 0) {
+        printf("[FAIL] roundtrip %-40s (%s)\n", rds_path, err);
+        return 1;
+    }
+    if (fresh != RDSI_SUCCESS) {
+        printf("[FAIL] roundtrip %-40s (freshness rc=%d)\n", rds_path, (int)fresh);
+        return 1;
+    }
+    printf("[PASS] roundtrip %-40s (exact table & header match)\n", rds_path);
+    return 0;
+}
+
+static int test_reloaded_extract(const char *rds_path, const char *query) {
+    rdsi_input_t *strm = create_rdsi_stream(rds_path, raw);
+    rdsi_index_t *orig = build_rdsi_index(strm);
+    free_rdsi_input(strm);
+    if (!orig || orig->first_error.err_code != RDSI_SUCCESS) {
+        free_rdsi_index(orig);
+        printf("[FAIL] reloaded extract %-32s (index build failed)\n", query);
+        return 1;
+    }
+
+    FILE *fp = tmpfile();
+    if (!fp || write_rdsi_file(orig, fp) != RDSI_SUCCESS) {
+        if (fp) fclose(fp);
+        free_rdsi_index(orig);
+        printf("[FAIL] reloaded extract %-32s (write failed)\n", query);
+        return 1;
+    }
+    rewind(fp);
+    rdsi_index_t *reloaded = NULL;
+    if (read_rdsi_file(fp, rds_path, &reloaded) != RDSI_SUCCESS) {
+        fclose(fp);
+        free_rdsi_index(orig);
+        printf("[FAIL] reloaded extract %-32s (read failed)\n", query);
+        return 1;
+    }
+    fclose(fp);
+
+    uint8_t *buf_orig = NULL, *buf_rel = NULL;
+    size_t len_orig = 0, len_rel = 0;
+    int e1 = extract_to_buf(orig, rds_path, query, &buf_orig, &len_orig);
+    int e2 = extract_to_buf(reloaded, rds_path, query, &buf_rel, &len_rel);
+    free_rdsi_index(orig);
+    free_rdsi_index(reloaded);
+
+    int ok = (e1 == 0 && e2 == 0 && len_orig == len_rel &&
+              memcmp(buf_orig, buf_rel, len_orig) == 0);
+    free(buf_orig);
+    free(buf_rel);
+    if (!ok) {
+        printf("[FAIL] reloaded extract %-32s (stream mismatch)\n", query);
+        return 1;
+    }
+    printf("[PASS] reloaded extract %-32s (%zu bytes identical)\n", query, len_orig);
+    return 0;
+}
+
+static int test_corrupt_case(const char *label, const uint8_t *bytes, size_t nbytes,
+                             rdsi_return_t expect_rc) {
+    FILE *fp = tmpfile();
+    if (!fp) return 1;
+    if (nbytes > 0 && fwrite(bytes, 1, nbytes, fp) != nbytes) {
+        fclose(fp);
+        return 1;
+    }
+    rewind(fp);
+    rdsi_index_t *out = NULL;
+    rdsi_return_t rc = read_rdsi_file(fp, "src/src_tests/data/test.rds", &out);
+    fclose(fp);
+    if (out != NULL) {
+        free_rdsi_index(out);
+        printf("[FAIL] corrupt %-34s (non-NULL index returned on error)\n", label);
+        return 1;
+    }
+    if (rc != expect_rc) {
+        printf("[FAIL] corrupt %-34s (got rc=%d, expected %d)\n", label, (int)rc, (int)expect_rc);
+        return 1;
+    }
+    printf("[PASS] corrupt %-34s (rc=%d)\n", label, (int)rc);
+    return 0;
+}
+
+int main(void) {
+    int passed = 0, failed = 0;
+
+    /* 1. Exact round-trip on all 4 fixtures */
+    const char *fixtures[] = {
+        "src/src_tests/data/test.rds",
+        "src/src_tests/data/grow_test.rds",
+        "src/src_tests/data/str_dedup_test.rds",
+        "src/src_tests/data/lm_test.rds"
+    };
+    for (size_t i = 0; i < sizeof(fixtures) / sizeof(fixtures[0]); i++) {
+        if (test_roundtrip_file(fixtures[i]) == 0) passed++;
+        else failed++;
+    }
+
+    /* 2. End-to-end query + extract from reloaded .rdsi */
+    if (test_reloaded_extract("src/src_tests/data/test.rds", "/s4/@class/@package") == 0) passed++; else failed++;
+    if (test_reloaded_extract("src/src_tests/data/test.rds", "/fn") == 0) passed++; else failed++;
+    if (test_reloaded_extract("src/src_tests/data/str_dedup_test.rds", "/branch_b/shared_b/@overlap_attr") == 0) passed++; else failed++;
+    if (test_reloaded_extract("src/src_tests/data/str_dedup_test.rds", "/rep_chr") == 0) passed++; else failed++;
+
+    /* 3. Corrupt / negative .rdsi tests */
+    rdsi_input_t *strm = create_rdsi_stream("src/src_tests/data/test.rds", raw);
+    rdsi_index_t *base = build_rdsi_index(strm);
+    free_rdsi_input(strm);
+    FILE *base_fp = tmpfile();
+    if (!base || !base_fp || write_rdsi_file(base, base_fp) != RDSI_SUCCESS) {
+        printf("[FAIL] could not serialize base index for corrupt tests\n");
+        if (base_fp) fclose(base_fp);
+        free_rdsi_index(base);
+        return 1;
+    }
+    long base_len = ftell(base_fp);
+    rewind(base_fp);
+    uint8_t *good_bytes = malloc((size_t)base_len);
+    if (!good_bytes || fread(good_bytes, 1, (size_t)base_len, base_fp) != (size_t)base_len) {
+        fclose(base_fp);
+        free(good_bytes);
+        free_rdsi_index(base);
+        return 1;
+    }
+    fclose(base_fp);
+
+    /* 3a. Bad magic */
+    uint8_t *mut = malloc((size_t)base_len);
+    memcpy(mut, good_bytes, (size_t)base_len);
+    mut[0] = 'X';
+    if (test_corrupt_case("bad magic", mut, (size_t)base_len, RDSI_FORMAT_ERR) == 0) passed++; else failed++;
+
+    /* 3b. Wrong endian byte (byte 4) */
+    memcpy(mut, good_bytes, (size_t)base_len);
+    mut[4] = (uint8_t)(mut[4] ? 0 : 1);
+    if (test_corrupt_case("wrong endian byte", mut, (size_t)base_len, RDSI_UNSUPPORTED_ERR) == 0) passed++; else failed++;
+
+    /* 3c. Truncated mid-header */
+    if (test_corrupt_case("truncated mid-header (12 B)", good_bytes, 12, RDSI_READ_ERR) == 0) passed++; else failed++;
+
+    /* 3d. Truncated mid-body / elt_table */
+    if (test_corrupt_case("truncated mid-body", good_bytes, (size_t)base_len / 2, RDSI_READ_ERR) == 0) passed++; else failed++;
+
+    /* 3e. Negative encod_str_bytes (int32_t right after data_start_voffset)
+       Header layout before encod_str_bytes:
+       magic(4) + endian(1) + index_version(4) + seek_mode(4) + serial_mode(1) + serial_type(4)
+       + target_magic(5) + target_size(8) + target_mtime(8) + serial_format_vers(4)
+       + format_write_vers(4) + min_read_vers(4) + data_start_voffset(8) = 59 bytes */
+    memcpy(mut, good_bytes, (size_t)base_len);
+    int32_t neg_len = -5;
+    memcpy(mut + 59, &neg_len, sizeof(neg_len));
+    if (test_corrupt_case("negative encod_str_bytes", mut, (size_t)base_len, RDSI_FORMAT_ERR) == 0) passed++; else failed++;
+
+    /* 3f. write_rdsi_file rejects an errored index */
+    base->first_error.err_code = RDSI_FORMAT_ERR;
+    FILE *rej_fp = tmpfile();
+    rdsi_return_t rej_rc = write_rdsi_file(base, rej_fp);
+    fclose(rej_fp);
+    if (rej_rc == RDSI_FORMAT_ERR) {
+        printf("[PASS] write_rdsi_file rejects errored index (rc=%d)\n", (int)rej_rc);
+        passed++;
+    } else {
+        printf("[FAIL] write_rdsi_file accepted errored index (rc=%d)\n", (int)rej_rc);
+        failed++;
+    }
+
+    free(mut);
+    free(good_bytes);
+    free_rdsi_index(base);
+
+    printf("RDSI file summary: %d passed, %d failed\n", passed, failed);
+    return failed == 0 ? 0 : 1;
+}

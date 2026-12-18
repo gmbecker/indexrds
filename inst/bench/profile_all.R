@@ -20,7 +20,9 @@ cases <- list(
         lab_01 = tapply(df$lab_01, df$arm, mean),
         lab_15 = tapply(df$lab_15, df$arm, sd)
       )
-    },
+  },
+  # interrogate the object for available columns
+  # then retrieve only the 3 columns required for a particular
     rdsi_extract = function(idx) {
       nms <- rdsi_extract_objs(idx, "/@names")[[1L]]
       stopifnot(all(c("arm", "lab_01", "lab_15") %in% nms))

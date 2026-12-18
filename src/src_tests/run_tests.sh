@@ -28,9 +28,9 @@ LINK_FLAGS="-Lsrc/src_tests/bin -lindexrds -Wl,-rpath,${ROOT_DIR}/src/src_tests/
 mkdir -p src/src_tests/bin
 
 echo "=== Building core shared library via R CMD SHLIB ==="
-rm -f src/indexrds.o src/rdsipath.o src/accessrds.o src/extractrds.o "$SHLIB"
+rm -f src/indexrds.o src/rdsipath.o src/accessrds.o src/extractrds.o src/rdsi_files.o "$SHLIB"
 PKG_CFLAGS="$PKG_FLAGS" PKG_LIBS="-lz -fsanitize=undefined" \
-    R CMD SHLIB -o "$SHLIB" src/indexrds.c src/rdsipath.c src/accessrds.c src/extractrds.c
+    R CMD SHLIB -o "$SHLIB" src/indexrds.c src/rdsipath.c src/accessrds.c src/extractrds.c src/rdsi_files.c
 
 echo "=== Building test binaries ==="
 cc $CFLAGS src/src_tests/indextest.c    $LINK_FLAGS -o src/src_tests/bin/indextest
@@ -38,10 +38,11 @@ cc $CFLAGS src/src_tests/validatetest.c $LINK_FLAGS -o src/src_tests/bin/validat
 cc $CFLAGS src/src_tests/pathtest.c     $LINK_FLAGS -o src/src_tests/bin/pathtest
 cc $CFLAGS src/src_tests/accesstest.c   $LINK_FLAGS -o src/src_tests/bin/accesstest
 cc $CFLAGS src/src_tests/extracttest.c  $LINK_FLAGS -o src/src_tests/bin/extracttest
+cc $CFLAGS src/src_tests/rdsifiletest.c $LINK_FLAGS -o src/src_tests/bin/rdsifiletest
 
 echo ""
 echo "=== 1. Valid RDS indexing tests (EOF, 0 errors, exact table contents) ==="
-for rds in src/src_tests/data/test.rds src/src_tests/data/grow_test.rds; do
+for rds in src/src_tests/data/test.rds src/src_tests/data/grow_test.rds src/src_tests/data/str_dedup_test.rds; do
     base="$(basename "$rds")"
     ./src/src_tests/bin/indextest "$rds" > "src/src_tests/bin/${base}.out"
     if diff -u "${rds}.expected" "src/src_tests/bin/${base}.out"; then
@@ -198,6 +199,18 @@ check_extract src/src_tests/data/lm_test.rds   "/call"                          
 check_extract src/src_tests/data/lm_test.rds   "/rank"                            'orig$rank'                                           4096
 check_extract src/src_tests/data/lm_test.rds   "/df.residual"                     'orig$df.residual'                                    4096
 
+# str_dedup_test.rds — repeated STRSXP values, shared names, overlapping attrs, attr/name/value collision, hash grow
+check_extract src/src_tests/data/str_dedup_test.rds "/rep_chr"                        'orig$rep_chr'                                        5
+check_extract src/src_tests/data/str_dedup_test.rds "/branch_a/shared_a"              'orig$branch_a$shared_a'                              7
+check_extract src/src_tests/data/str_dedup_test.rds "/branch_a/shared_a/@overlap_attr" 'attr(orig$branch_a$shared_a, "overlap_attr")'       4096
+check_extract src/src_tests/data/str_dedup_test.rds "/branch_a/shared_a/@tag_collide" 'attr(orig$branch_a$shared_a, "tag_collide")'         4096
+check_extract src/src_tests/data/str_dedup_test.rds "/branch_a/tag_collide"           'orig$branch_a$tag_collide'                           4096
+check_extract src/src_tests/data/str_dedup_test.rds "/branch_b/shared_a"              'orig$branch_b$shared_a'                              4096
+check_extract src/src_tests/data/str_dedup_test.rds "/branch_b/shared_b/@overlap_attr" 'attr(orig$branch_b$shared_b, "overlap_attr")'       7
+check_extract src/src_tests/data/str_dedup_test.rds "/branch_b/overlap_attr"          'orig$branch_b$overlap_attr'                          4096
+check_extract src/src_tests/data/str_dedup_test.rds "/grow_keys_dup/k25"              'orig$grow_keys_dup$k25'                              4096
+check_extract src/src_tests/data/str_dedup_test.rds "/grow_keys_dup/k50"              'orig$grow_keys_dup$k50'                              4096
+
 rm -f "$out_tmp"
 echo "Extract summary: $extract_pass passed, $extract_fail failed"
 
@@ -230,11 +243,15 @@ check_str_golden src/src_tests/data/grow_test.rds  1 0 src/src_tests/data/str_gr
 
 ./src/src_tests/bin/extracttest --str-tests src/src_tests/data/grow_test.rds
 
+echo ""
+echo "=== 8. .rdsi file persistence round-trip & corruption tests ==="
+./src/src_tests/bin/rdsifiletest
+
 if [ "$corrupt_fail" -ne 0 ] || [ "$extract_fail" -ne 0 ]; then
     exit 1
 fi
 
 if [ "$keep_outputs" -eq 0 ]; then
-    rm -f src/indexrds.o src/rdsipath.o src/accessrds.o src/extractrds.o
+    rm -f src/indexrds.o src/rdsipath.o src/accessrds.o src/extractrds.o src/rdsi_files.o
     rm -rf src/src_tests/bin
 fi
