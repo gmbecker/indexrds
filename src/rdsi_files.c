@@ -1,6 +1,5 @@
 #include "indexrds.h"
 
-
 #define RDSI_WRITE_FIELD(strct, field, fp) do {\
     if (fwrite(&((strct)->field), sizeof((strct)->field), 1, (fp)) != 1) return RDSI_WRITE_ERR; \
 } while(0)
@@ -142,7 +141,6 @@ static rdsi_return_t read_seek_table(rdsi_seek_table_t *st, FILE *fp) {
     st->seek_mode = (seek_mode_t)seek_mode_u32;
     RDSI_READ_FIELD(st, seek_row_bytes, fp);
     RDSI_READ_FIELD(st, n_seek_rows, fp);
-    if (st->seek_row_bytes < 0 || st->n_seek_rows < 0) return RDSI_FORMAT_ERR;
     if (st->n_seek_rows > 0 && st->seek_row_bytes > 0) {
         if ((uint64_t)st->n_seek_rows > SIZE_MAX / (uint64_t)st->seek_row_bytes)
             return RDSI_MEM_ERR;

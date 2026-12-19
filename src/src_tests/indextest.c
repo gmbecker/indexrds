@@ -13,7 +13,7 @@ static void crash_handler(int sig) {
     _exit(128 + sig);
 }
 
-rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type);
+rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type, offset zran_span);
 void free_rdsi_input(rdsi_input_t *stream);
 
 static const char *sxp_label(uint32_t sxp) {
@@ -62,7 +62,7 @@ int main(int argc, char **argv) {
     signal(SIGBUS, crash_handler);
     const char *path = (argc > 1) ? argv[1] : "src/src_tests/data/test.rds";
 
-    rdsi_input_t *stream = create_rdsi_stream(path, raw);
+    rdsi_input_t *stream = create_rdsi_stream(path, raw, 0);
     if (!stream) {
         fprintf(stderr, "Failed to open stream for %s\n", path);
         return 1;

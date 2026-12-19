@@ -3,7 +3,7 @@
 #include <sys/stat.h>
 #include "../indexrds.h"
 
-rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type);
+rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type, offset zran_span);
 void free_rdsi_input(rdsi_input_t *stream);
 
 /*
@@ -376,7 +376,7 @@ static uint64_t get_file_size(const char *path) {
 
 static int check_valid_file(const char *path) {
     uint64_t fsize = get_file_size(path);
-    rdsi_input_t *stream = create_rdsi_stream(path, raw);
+    rdsi_input_t *stream = create_rdsi_stream(path, raw, 0);
     if (!stream) {
         printf("[FAIL] could not open %s\n", path);
         return 1;
@@ -426,7 +426,7 @@ int main(void) {
     /* 2. Inject synthetic corruptions into a valid in-memory index (simulating bad .rdsi load) */
     const char *base_path = "src/src_tests/data/test.rds";
     uint64_t fsize = get_file_size(base_path);
-    rdsi_input_t *stream = create_rdsi_stream(base_path, raw);
+    rdsi_input_t *stream = create_rdsi_stream(base_path, raw, 0);
     rdsi_index_t *idx = build_rdsi_index(stream);
     if (!idx) {
         printf("[FAIL] failed to build base index for mutation tests\n");

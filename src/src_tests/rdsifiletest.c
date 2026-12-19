@@ -1,4 +1,5 @@
 #include "../indexrds.h"
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -92,7 +93,7 @@ static int extract_to_buf(rdsi_index_t *index, const char *rds_path, const char 
     uint32_t elt_idx = ms.elt_idxs[0];
     free(ms.elt_idxs);
 
-    rdsi_input_t *strm = create_rdsi_stream(rds_path, raw);
+    rdsi_input_t *strm = create_rdsi_stream(rds_path, raw, 0);
     if (!strm) return 1;
     rdsi_extractor_t ext = {0};
     if (init_extractor(index, strm, elt_idx, &ext) != RDSI_SUCCESS) {
@@ -125,7 +126,7 @@ static int extract_to_buf(rdsi_index_t *index, const char *rds_path, const char 
 }
 
 static int test_roundtrip_file(const char *rds_path) {
-    rdsi_input_t *strm = create_rdsi_stream(rds_path, raw);
+    rdsi_input_t *strm = create_rdsi_stream(rds_path, raw, 0);
     if (!strm) {
         printf("[FAIL] roundtrip %-40s (open failed)\n", rds_path);
         return 1;
@@ -181,7 +182,7 @@ static int test_roundtrip_file(const char *rds_path) {
 }
 
 static int test_reloaded_extract(const char *rds_path, const char *query) {
-    rdsi_input_t *strm = create_rdsi_stream(rds_path, raw);
+    rdsi_input_t *strm = create_rdsi_stream(rds_path, raw, 0);
     rdsi_index_t *orig = build_rdsi_index(strm);
     free_rdsi_input(strm);
     if (!orig || orig->first_error.err_code != RDSI_SUCCESS) {
@@ -254,26 +255,65 @@ static int test_corrupt_case(const char *label, const uint8_t *bytes, size_t nby
 int main(void) {
     int passed = 0, failed = 0;
 
-    /* 1. Exact round-trip on all 4 fixtures */
+    /* 1. Exact round-trip on all 6 fixtures (4 raw + 2 gzip/zran) */
     const char *fixtures[] = {
         "src/src_tests/data/test.rds",
         "src/src_tests/data/grow_test.rds",
         "src/src_tests/data/str_dedup_test.rds",
-        "src/src_tests/data/lm_test.rds"
+        "src/src_tests/data/lm_test.rds",
+        "src/src_tests/data/test_gz.rds",
+        "src/src_tests/data/zran_multi_gz.rds"
     };
     for (size_t i = 0; i < sizeof(fixtures) / sizeof(fixtures[0]); i++) {
         if (test_roundtrip_file(fixtures[i]) == 0) passed++;
         else failed++;
     }
 
-    /* 2. End-to-end query + extract from reloaded .rdsi */
+    /* 1b. Verify zran_multi_gz.rds actually built multiple seek checkpoints and respects custom zran_span */
+    {
+        rdsi_input_t *zs = create_rdsi_stream("src/src_tests/data/zran_multi_gz.rds", raw, 0);
+        rdsi_index_t *zi = build_rdsi_index(zs);
+        free_rdsi_input(zs);
+        rdsi_input_t *zs_small = create_rdsi_stream("src/src_tests/data/zran_multi_gz.rds", raw, 512 * 1024);
+        rdsi_index_t *zi_small = build_rdsi_index(zs_small);
+        free_rdsi_input(zs_small);
+        if (zi && zi->first_error.err_code == RDSI_SUCCESS &&
+            zi->header.seek_mode == zran && zi->seek_table.n_seek_rows >= 2) {
+            printf("[PASS] zran checkpoints on zran_multi_gz.rds (%" PRIu64 " checkpoints)\n",
+                   zi->seek_table.n_seek_rows);
+            passed++;
+        } else {
+            printf("[FAIL] zran checkpoints on zran_multi_gz.rds (n_seek_rows=%" PRIu64 ")\n",
+                   zi ? zi->seek_table.n_seek_rows : 0);
+            failed++;
+        }
+        if (zi && zi_small && zi_small->first_error.err_code == RDSI_SUCCESS &&
+            zi_small->seek_table.n_seek_rows > zi->seek_table.n_seek_rows) {
+            printf("[PASS] custom zran_span (512 KiB -> %" PRIu64 " checkpoints vs %" PRIu64 " default)\n",
+                   zi_small->seek_table.n_seek_rows, zi->seek_table.n_seek_rows);
+            passed++;
+        } else {
+            printf("[FAIL] custom zran_span (512 KiB -> %" PRIu64 " vs %" PRIu64 " default)\n",
+                   zi_small ? zi_small->seek_table.n_seek_rows : 0,
+                   zi ? zi->seek_table.n_seek_rows : 0);
+            failed++;
+        }
+        free_rdsi_index(zi_small);
+        free_rdsi_index(zi);
+    }
+
+    /* 2. End-to-end query + extract from reloaded .rdsi (raw + zran) */
     if (test_reloaded_extract("src/src_tests/data/test.rds", "/s4/@class/@package") == 0) passed++; else failed++;
     if (test_reloaded_extract("src/src_tests/data/test.rds", "/fn") == 0) passed++; else failed++;
     if (test_reloaded_extract("src/src_tests/data/str_dedup_test.rds", "/branch_b/shared_b/@overlap_attr") == 0) passed++; else failed++;
     if (test_reloaded_extract("src/src_tests/data/str_dedup_test.rds", "/rep_chr") == 0) passed++; else failed++;
+    if (test_reloaded_extract("src/src_tests/data/test_gz.rds", "/s4/@class/@package") == 0) passed++; else failed++;
+    if (test_reloaded_extract("src/src_tests/data/zran_multi_gz.rds", "/tail_val") == 0) passed++; else failed++;
+    if (test_reloaded_extract("src/src_tests/data/zran_multi_gz.rds", "/tail_val/@note") == 0) passed++; else failed++;
+    if (test_reloaded_extract("src/src_tests/data/zran_multi_gz.rds", "/mid_chr") == 0) passed++; else failed++;
 
     /* 3. Corrupt / negative .rdsi tests */
-    rdsi_input_t *strm = create_rdsi_stream("src/src_tests/data/test.rds", raw);
+    rdsi_input_t *strm = create_rdsi_stream("src/src_tests/data/test.rds", raw, 0);
     rdsi_index_t *base = build_rdsi_index(strm);
     free_rdsi_input(strm);
     FILE *base_fp = tmpfile();

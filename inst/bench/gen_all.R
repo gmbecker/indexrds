@@ -24,4 +24,41 @@ for (s in scripts) {
   status <- system2("Rscript", c(s, out_dir))
   if (status != 0L) stop("Script failed: ", s, " (exit ", status, ")")
 }
+
+# Create gzip-compressed counterparts (*_gz.rds) alongside each raw .rds file
+raw_files <- file.path(out_dir, c(
+  "01_wide_df.rds",
+  "02_s4_genomics.rds",
+  "03_lm_model.rds",
+  "04_sim_archive.rds",
+  "05_string_heavy.rds"
+))
+
+compress_rds <- function(src, dst, chunk_bytes = 4L * 1024L * 1024L) {
+  in_con <- file(src, open = "rb")
+  on.exit(close(in_con), add = TRUE)
+  out_con <- gzfile(dst, open = "wb")
+  on.exit(close(out_con), add = TRUE)
+  repeat {
+    buf <- readBin(in_con, what = "raw", n = chunk_bytes)
+    if (length(buf) == 0L) break
+    writeBin(buf, out_con)
+  }
+}
+
+cat("\n=== Creating gzip-compressed counterparts ===\n")
+for (rf in raw_files) {
+  gzf <- sub("\\.rds$", "_gz.rds", rf)
+  t0 <- proc.time()[["elapsed"]]
+  compress_rds(rf, gzf)
+  dt <- proc.time()[["elapsed"]] - t0
+  cat(sprintf(
+    "Wrote %s (%.1f MB -> %.1f MB, %.2fs)\n",
+    basename(gzf),
+    file.info(rf)$size / (1024^2),
+    file.info(gzf)$size / (1024^2),
+    dt
+  ))
+}
+
 cat("\nAll benchmark datasets generated in:", out_dir, "\n")

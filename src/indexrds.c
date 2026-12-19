@@ -49,7 +49,7 @@ static offset position_raw(void *rdsi_in);
 static rdsi_return_t read_i32_raw(rdsi_input_t *stream, int32_t *out, uint8_t raw_out[4]);
 static rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index);
 
-rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode_t file_type) {
+rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode_t file_type, offset zran_span) {
     if (!filename) return NULL;
     size_t fname_len = strlen(filename);
     if (fname_len < 4) return NULL; // fix this somehow later
@@ -60,6 +60,14 @@ rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode_t file_type) {
     if (!fp) {
         free(stream);
         return NULL;
+    }
+    // auto-detect gzip magic (0x1f 0x8b) when caller requests raw/default
+    if (file_type == raw) {
+        uint8_t magic2[2] = {0, 0};
+        if (fread(magic2, 1, 2, fp) == 2 && magic2[0] == 0x1f && magic2[1] == 0x8b) {
+            file_type = zran;
+        }
+        rewind(fp);
     }
     stream->filename = malloc(fname_len + 1);
     if (!stream->filename) {
@@ -94,6 +102,8 @@ rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode_t file_type) {
                 return NULL;
             }
             zstream->fp = fp;
+            zstream->indexing = false;
+            zstream->span_size = (zran_span > 0) ? zran_span : ZRAN_SPAN_SIZE;
             if (inflateInit2(&(zstream->strm), 47) != Z_OK) {
                 fclose(fp);
                 free(zstream);
@@ -102,6 +112,10 @@ rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode_t file_type) {
                 return NULL;
             }
             stream->stream = (void*)zstream;
+            stream->read = &read_zran;
+            stream->skip = &skip_zran;
+            stream->seek = &seek_zran;
+            stream->position = &position_raw;
             stream->close = &close_zran;
             break;
         }
@@ -210,8 +224,10 @@ rdsi_index_t *build_rdsi_index(rdsi_input_t *stream) {
     index->ref_event_table.max_n_events = 16;
     index->ref_event_table.n_events = 0;
 
+    index->seek_table.seek_mode = stream->mode;
+    index->seek_table.seek_row_bytes = (offset)seek_size;
     if (seek_size) {
-      index->seek_table.seek_data = calloc(1, seek_size);
+      index->seek_table.seek_data = calloc(1, (size_t)seek_size);
       if (!index->seek_table.seek_data) {
         free_rdsi_index(index);
         return NULL;
@@ -219,24 +235,38 @@ rdsi_index_t *build_rdsi_index(rdsi_input_t *stream) {
       index->seek_table.max_n_seek_rows = 1;
       index->seek_table.n_seek_rows = 0;
     }
+    if (stream->mode == zran) {
+      zran_stream_t *zstream = (zran_stream_t *)stream->stream;
+      zstream->seek_table = &index->seek_table;
+      zstream->indexing = true;
+      zstream->last_checkpoint_pos = 0;
+    }
     index->string_pool.pool = calloc(1024, sizeof(char));
     if (!index->string_pool.pool) {
+        if (stream->mode == zran) {
+            ((zran_stream_t *)stream->stream)->indexing = false;
+            ((zran_stream_t *)stream->stream)->seek_table = NULL;
+        }
         free_rdsi_index(index);
         return NULL;
     }
     index->string_pool.max_pool_nbytes = 1024;
     index->string_pool.pool_nbytes = 0;
     rdsi_return_t ret_code = read_header_rdsi(stream, index);
-    if (ret_code != RDSI_SUCCESS) return index;
-    // 
-    uint32_t elt_index = RDSI_NO_IDX;
-    if (elt_reserve_rows(index, 1, RDSI_NO_IDX, &elt_index) != RDSI_SUCCESS) {
-        rdsi_ok_or_fail(stream->position(stream), index, RDSI_MEM_ERR, "Indexing Failure - failed to reserve first element row");
-        return index;
+    if (ret_code == RDSI_SUCCESS) {
+        uint32_t elt_index = RDSI_NO_IDX;
+        if (elt_reserve_rows(index, 1, RDSI_NO_IDX, &elt_index) != RDSI_SUCCESS) {
+            rdsi_ok_or_fail(stream->position(stream), index, RDSI_MEM_ERR, "Indexing Failure - failed to reserve first element row");
+        } else {
+            // begin parsing contents. records first error on index so
+            // we unconditionally return index after this
+            read_item(stream, index, elt_index, RDSI_NO_IDX, false);
+        }
     }
-    // begin parsing contents. records first error on index so 
-    // we unconditionally return index after this
-    read_item(stream, index, elt_index, RDSI_NO_IDX, false);
+    if (stream->mode == zran) {
+        ((zran_stream_t *)stream->stream)->indexing = false;
+        ((zran_stream_t *)stream->stream)->seek_table = NULL;
+    }
     free(index->string_hash_table.hash_array);
     index->string_hash_table.hash_array = NULL;
     index->string_hash_table.cur_hashed = 0;

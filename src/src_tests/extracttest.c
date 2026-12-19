@@ -13,7 +13,7 @@ static uint64_t plan_total_bytes(const rdsi_redirect_plan_t *plan) {
 }
 
 static int verify_indexed_rds(const char *path) {
-    rdsi_input_t *out_stream = create_rdsi_stream(path, raw);
+    rdsi_input_t *out_stream = create_rdsi_stream(path, raw, 0);
     if (!out_stream) {
         fprintf(stderr, "Failed to reopen extracted file %s\n", path);
         return 1;
@@ -139,7 +139,7 @@ static size_t count_substr(const char *haystack, const char *needle) {
 }
 
 static int run_str_lite_tests(const char *grow_rds_path) {
-    rdsi_input_t *stream = create_rdsi_stream(grow_rds_path, raw);
+    rdsi_input_t *stream = create_rdsi_stream(grow_rds_path, raw, 0);
     if (!stream) {
         fprintf(stderr, "Failed to open %s\n", grow_rds_path);
         return 1;
@@ -291,7 +291,7 @@ static int run_str_lite_tests(const char *grow_rds_path) {
 }
 
 static int run_str_dump(const char *rds_path, uint32_t max_depth, uint32_t max_kids) {
-    rdsi_input_t *stream = create_rdsi_stream(rds_path, raw);
+    rdsi_input_t *stream = create_rdsi_stream(rds_path, raw, 0);
     if (!stream) {
         fprintf(stderr, "Failed to open %s\n", rds_path);
         return 1;
@@ -328,7 +328,7 @@ int main(int argc, char **argv) {
     size_t chunk_size = (argc >= 5) ? (size_t)strtoull(argv[4], NULL, 10) : 4096;
     if (chunk_size == 0) chunk_size = 1;
 
-    rdsi_input_t *stream = create_rdsi_stream(rds_path, raw);
+    rdsi_input_t *stream = create_rdsi_stream(rds_path, raw, 0);
     if (!stream) {
         fprintf(stderr, "Failed to open %s\n", rds_path);
         return 1;

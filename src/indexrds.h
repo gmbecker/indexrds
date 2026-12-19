@@ -178,7 +178,8 @@ typedef enum {
     RDSI_UNKNOWN_ERR = -5,
     RDSI_WRITE_ERR = -6,
     RDSI_STALE_SIZE = -7,
-    RDSI_STALE_MTIME = -8
+    RDSI_STALE_MTIME = -8,
+    RDSI_INTERNAL_ERR = -9
 } rdsi_return_t;
 
 typedef uint64_t offset;
@@ -299,9 +300,9 @@ typedef struct {
 
 typedef struct {
     seek_mode_t seek_mode;
-    int64_t seek_row_bytes; 
-    int64_t n_seek_rows;
-    int64_t max_n_seek_rows; //growable array size
+    offset seek_row_bytes;
+    offset n_seek_rows;
+    offset max_n_seek_rows; //growable array size
     uint8_t *seek_data;
 } rdsi_seek_table_t;
 
@@ -425,7 +426,7 @@ static inline offset rdsi_hash_string(const char *str, uint32_t nbytes, offset n
 }
 
 
-rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type);
+rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type, offset zran_span);
 void free_rdsi_input(rdsi_input_t *stream);
 
 rdsi_return_t write_rdsi_file(rdsi_index_t *index, FILE *fp);
@@ -437,6 +438,9 @@ rdsi_return_t rdsi_check_freshness(const rdsi_index_t *index);
 
 rdsi_return_t build_zran_index(const char *gzfile, rdsi_seek_table_t *seek_table);
 rdsi_return_t build_bgzf_index(const char *bgzffile, rdsi_seek_table_t *seek_table);
+rdsi_return_t read_zran(void *rdsi_in, void *out, offset n);
+rdsi_return_t skip_zran(void *rdsi_in, offset n);
+rdsi_return_t seek_zran(void *rdsi_in, offset target);
 
 rdsi_return_t read_u32(rdsi_input_t *stream, uint32_t *out);
 rdsi_return_t read_i32(rdsi_input_t *stream, int32_t *out);
@@ -447,14 +451,41 @@ offset rdsi_pool_reserve(rdsi_string_pool_t *pool, int64_t nbytes);
 rdsi_return_t rdsi_pool_append(rdsi_string_pool_t *pool, const void *src, int64_t nbytes, offset *offset_out);
 void rdsi_pool_free(rdsi_string_pool_t *pool);
 
+#define ZRAN_WINDOW_SIZE (1024 * 32) // 32 KB
+#define ZRAN_SPAN_SIZE (1024 * 1024 * 2) // 2 MB
+
+
 typedef struct {
     FILE    *fp;
     z_stream strm;
     uint8_t  inbuf[16384]; //tunable
-    uint8_t  window[32768]; //from RFC 1951
-    uint64_t totin;
-    uint64_t totout;
+    uint8_t  window[ZRAN_WINDOW_SIZE]; //from RFC 1951
+    offset totin;
+    offset totout;
+    rdsi_seek_table_t *seek_table;
+    bool indexing;
+    offset last_checkpoint_pos;
+    offset span_size;
 } zran_stream_t;
+
+typedef struct {
+    offset raw_offset;
+    offset comp_offset;
+} rdsi_seek_header_t;
+
+
+typedef struct {
+    rdsi_seek_header_t hdr;
+    uint8_t bits;           // 0..7 leftover bits in previous compressed byte
+    uint8_t _pad[7];        // force byte alignment
+    uint8_t window[ZRAN_WINDOW_SIZE];  // 32 KiB LZ77 dictionary snapshot
+} rdsi_zran_point_t;        // 32,792 B per checkpoint
+_Static_assert(sizeof(rdsi_zran_point_t) == 32792, "rdsi_zran_point_t size mismatch");
+
+typedef struct {
+    rdsi_seek_header_t hdr;
+} rdsi_bgzf_point_t;
+
 
 // rdsipath maybe move to anothr header?
 

@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include "../indexrds.h"
 
-rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type);
+rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type, offset zran_span);
 void free_rdsi_input(rdsi_input_t *stream);
 
 static int check_query(rdsi_index_t *index, const char *label, const char *path_str,
@@ -68,7 +68,7 @@ int main(void) {
     int passed = 0, failed = 0;
 
     /* --- 1. Queries on src/src_tests/data/test.rds --- */
-    rdsi_input_t *s1 = create_rdsi_stream("src/src_tests/data/test.rds", raw);
+    rdsi_input_t *s1 = create_rdsi_stream("src/src_tests/data/test.rds", raw, 0);
     rdsi_index_t *idx1 = build_rdsi_index(s1);
     if (!idx1 || idx1->first_error.err_code != RDSI_SUCCESS) {
         fprintf(stderr, "Failed to index src/src_tests/data/test.rds\n");
@@ -206,7 +206,7 @@ int main(void) {
     free_rdsi_input(s1);
 
     /* --- 2. Queries on src/src_tests/data/grow_test.rds --- */
-    rdsi_input_t *s2 = create_rdsi_stream("src/src_tests/data/grow_test.rds", raw);
+    rdsi_input_t *s2 = create_rdsi_stream("src/src_tests/data/grow_test.rds", raw, 0);
     rdsi_index_t *idx2 = build_rdsi_index(s2);
     if (!idx2 || idx2->first_error.err_code != RDSI_SUCCESS) {
         fprintf(stderr, "Failed to index src/src_tests/data/grow_test.rds\n");

@@ -30,6 +30,11 @@ rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
     return RDSI_FORMAT_ERR;
 
   RDSI_RET_ON_ERR(rdsi_check_freshness(index));
+  if (stream->mode == zran) {
+    zran_stream_t *zstream = (zran_stream_t *)stream->stream;
+    zstream->seek_table = &index->seek_table;
+    zstream->indexing = false;
+  }
   if (!extractor->plan) {
     extractor->plan =
         (rdsi_redirect_plan_t *)calloc(1, sizeof(rdsi_redirect_plan_t));

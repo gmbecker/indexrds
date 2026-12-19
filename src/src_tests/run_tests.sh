@@ -28,9 +28,9 @@ LINK_FLAGS="-Lsrc/src_tests/bin -lindexrds -Wl,-rpath,${ROOT_DIR}/src/src_tests/
 mkdir -p src/src_tests/bin
 
 echo "=== Building core shared library via R CMD SHLIB ==="
-rm -f src/indexrds.o src/rdsipath.o src/accessrds.o src/extractrds.o src/rdsi_files.o "$SHLIB"
+rm -f src/indexrds.o src/rdsipath.o src/accessrds.o src/extractrds.o src/rdsi_files.o src/index_compressed.o "$SHLIB"
 PKG_CFLAGS="$PKG_FLAGS" PKG_LIBS="-lz -fsanitize=undefined" \
-    R CMD SHLIB -o "$SHLIB" src/indexrds.c src/rdsipath.c src/accessrds.c src/extractrds.c src/rdsi_files.c
+    R CMD SHLIB -o "$SHLIB" src/indexrds.c src/rdsipath.c src/accessrds.c src/extractrds.c src/rdsi_files.c src/index_compressed.c
 
 echo "=== Building test binaries ==="
 cc $CFLAGS src/src_tests/indextest.c    $LINK_FLAGS -o src/src_tests/bin/indextest
@@ -211,6 +211,15 @@ check_extract src/src_tests/data/str_dedup_test.rds "/branch_b/overlap_attr"    
 check_extract src/src_tests/data/str_dedup_test.rds "/grow_keys_dup/k25"              'orig$grow_keys_dup$k25'                              4096
 check_extract src/src_tests/data/str_dedup_test.rds "/grow_keys_dup/k50"              'orig$grow_keys_dup$k50'                              4096
 
+# gzip / zran compressed RDS extraction tests (auto-detected via 0x1f 0x8b magic)
+check_extract src/src_tests/data/test_gz.rds       "/int"                             'orig$int'                                            7
+check_extract src/src_tests/data/test_gz.rds       "/s4/@class/@package"              'attr(attr(orig$s4, "class"), "package")'             4096
+check_extract src/src_tests/data/test_gz.rds       "/chr"                             'orig$chr'                                            5
+check_extract src/src_tests/data/zran_multi_gz.rds "/head_val"                        'orig$head_val'                                       4096
+check_extract src/src_tests/data/zran_multi_gz.rds "/mid_chr"                         'orig$mid_chr'                                        7
+check_extract src/src_tests/data/zran_multi_gz.rds "/tail_val"                        'orig$tail_val'                                       4096
+check_extract src/src_tests/data/zran_multi_gz.rds "/tail_val/@note"                  'attr(orig$tail_val, "note")'                         5
+
 rm -f "$out_tmp"
 echo "Extract summary: $extract_pass passed, $extract_fail failed"
 
@@ -252,6 +261,6 @@ if [ "$corrupt_fail" -ne 0 ] || [ "$extract_fail" -ne 0 ]; then
 fi
 
 if [ "$keep_outputs" -eq 0 ]; then
-    rm -f src/indexrds.o src/rdsipath.o src/accessrds.o src/extractrds.o src/rdsi_files.o
+    rm -f src/indexrds.o src/rdsipath.o src/accessrds.o src/extractrds.o src/rdsi_files.o src/index_compressed.o
     rm -rf src/src_tests/bin
 fi
