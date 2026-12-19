@@ -91,6 +91,7 @@ int main(int argc, char **argv) {
 
     printf("\n=== Status ===\n");
     printf("first_error.code:   %d\n", (int)index->first_error.err_code);
+    printf("first_error.code type: %s\n", rdsi_strerror(index->first_error.err_code));
     if (index->first_error.err_code != RDSI_SUCCESS) {
         printf("first_error.offset: %" PRIu64 "\n", index->first_error.fail_voffset);
         printf("first_error.msg:    %s\n", index->first_error.msg);
@@ -166,6 +167,7 @@ int main(int argc, char **argv) {
 
     int exit_code = (index->first_error.err_code == RDSI_SUCCESS &&
                      end_pos == index->header.target_size) ? 0 : 1;
+
 
     free_rdsi_index(index);
     free_rdsi_input(stream);

@@ -9,6 +9,7 @@ stream end_pos:     5626 (EXACT EOF MATCH)
 
 === Status ===
 first_error.code:   0
+first_error.code type: RDSI_SUCCESS
 
 === Summary ===
 sizeof(elt_row):    64 bytes

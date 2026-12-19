@@ -182,6 +182,34 @@ typedef enum {
     RDSI_INTERNAL_ERR = -9
 } rdsi_return_t;
 
+// assumes continuity 0, -1, -2, ..., -k
+#define RDSI_N_ERRCODES 10 // needs updating whenever we add error codes!!!
+
+
+
+#define RDSI_STRERR_ENTRY(code) [-(code)] = #code
+
+// pos in table is -code
+static const char *const RDSI_STRERR_TABLE[RDSI_N_ERRCODES] = {
+    RDSI_STRERR_ENTRY(RDSI_SUCCESS),
+    RDSI_STRERR_ENTRY(RDSI_READ_ERR),
+    RDSI_STRERR_ENTRY(RDSI_MEM_ERR),
+    RDSI_STRERR_ENTRY(RDSI_FORMAT_ERR),
+    RDSI_STRERR_ENTRY(RDSI_UNSUPPORTED_ERR),
+    RDSI_STRERR_ENTRY(RDSI_UNKNOWN_ERR),
+    RDSI_STRERR_ENTRY(RDSI_WRITE_ERR),
+    RDSI_STRERR_ENTRY(RDSI_STALE_SIZE),
+    RDSI_STRERR_ENTRY(RDSI_STALE_MTIME),
+    RDSI_STRERR_ENTRY(RDSI_INTERNAL_ERR)
+};
+
+static inline const char *rdsi_strerror(rdsi_return_t errcode) {
+    if (errcode <= -1 * RDSI_N_ERRCODES || errcode > 0) {
+        return "unknown error";
+    }
+    return RDSI_STRERR_TABLE[(uint32_t)(-errcode)];
+}
+
 typedef uint64_t offset;
 #define RDSI_NO_IDX UINT32_MAX
 
