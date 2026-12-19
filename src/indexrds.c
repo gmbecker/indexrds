@@ -21,6 +21,7 @@ static const rdsi_ref_row_t RDSI_EMPTY_REF_ROW = {
 };
 
 static rdsi_return_t close_zran(void *rdsi_in);
+static rdsi_return_t close_bgzf(void *rdsi_in);
 static rdsi_return_t close_raw(void *rdsi_in);
 static rdsi_return_t capture_file_fingerprint(rdsi_input_t *stream, rdsi_index_t *index);
 static rdsi_return_t ref_event_add(rdsi_index_t *index, offset voffset, uint32_t ref_idx, uint8_t nbytes, uint8_t is_def);
@@ -49,6 +50,50 @@ static offset position_raw(void *rdsi_in);
 static rdsi_return_t read_i32_raw(rdsi_input_t *stream, int32_t *out, uint8_t raw_out[4]);
 static rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index);
 
+// look at first 12 bytes to determine file type
+// if we don't get all 12, error
+// if it's not gzipped, assume raw [0] != 0x1f || [1] != 0x8b
+// if it's gzipped but not bgzf, assume zran [2] != 0x08 || !([3] & 0x04)
+// otherwise, assume bgzf
+
+
+static rdsi_return_t detect_seek_mode(FILE *fp, seek_mode_t *mode_out) {
+    uint8_t hdr12[12] = {0};
+    if (fread(hdr12, 1, sizeof(hdr12), fp) != sizeof(hdr12)) return RDSI_READ_ERR;
+    if (hdr12[0] != 0x1f || hdr12[1] != 0x8b) {
+        *mode_out = raw;
+        return RDSI_SUCCESS;
+    }
+    if (hdr12[2] != 0x08 || !(hdr12[3] & 0x04)) {
+        *mode_out = zran;
+        return RDSI_SUCCESS;
+    }
+
+    uint16_t xlen = (uint16_t)hdr12[10] | ((uint16_t)hdr12[11] << 8);
+    if (xlen < 6 || xlen > 1024) {
+        *mode_out = zran;
+        return RDSI_SUCCESS;
+    }
+
+    uint8_t extra[1024];
+    if (fread(extra, 1, xlen, fp) != xlen) return RDSI_READ_ERR;
+
+    for (uint32_t off = 0; off + 4u <= (uint32_t)xlen; ) {
+        uint16_t slen = (uint16_t)extra[off + 2] | ((uint16_t)extra[off + 3] << 8);
+        if (off + 4u + slen > (uint32_t)xlen) {
+            *mode_out = zran;
+            return RDSI_SUCCESS;
+        }
+        if (extra[off] == 'B' && extra[off + 1] == 'C' && slen == 2) {
+            *mode_out = bgzf;
+            return RDSI_SUCCESS;
+        }
+        off += 4u + slen;
+    }
+    *mode_out = zran;
+    return RDSI_SUCCESS;
+}
+
 rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode_t file_type, offset zran_span) {
     if (!filename) return NULL;
     size_t fname_len = strlen(filename);
@@ -61,11 +106,12 @@ rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode_t file_type, o
         free(stream);
         return NULL;
     }
-    // auto-detect gzip magic (0x1f 0x8b) when caller requests raw/default
+    // auto-detect gzip / BGZF magic when caller requests raw/default
     if (file_type == raw) {
-        uint8_t magic2[2] = {0, 0};
-        if (fread(magic2, 1, 2, fp) == 2 && magic2[0] == 0x1f && magic2[1] == 0x8b) {
-            file_type = zran;
+        if (detect_seek_mode(fp, &file_type) != RDSI_SUCCESS) {
+            fclose(fp);
+            free(stream);
+            return NULL;
         }
         rewind(fp);
     }
@@ -119,11 +165,29 @@ rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode_t file_type, o
             stream->close = &close_zran;
             break;
         }
-        case bgzf: { //not implemented yet
-            fclose(fp);
-            free(stream->filename);
-            free(stream);
-            return NULL;
+        case bgzf: {
+            bgzf_stream_t *bstream = calloc(1, sizeof(bgzf_stream_t));
+            if (!bstream) {
+                free(stream->filename);
+                free(stream);
+                fclose(fp);
+                return NULL;
+            }
+            bstream->fp = fp;
+            bstream->indexing = false;
+            if (inflateInit2(&(bstream->strm), 31) != Z_OK) {
+                fclose(fp);
+                free(bstream);
+                free(stream->filename);
+                free(stream);
+                return NULL;
+            }
+            stream->stream = (void*)bstream;
+            stream->read = &read_bgzf;
+            stream->skip = &skip_bgzf;
+            stream->seek = &seek_bgzf;
+            stream->position = &position_raw;
+            stream->close = &close_bgzf;
             break;
         }
         default: {
@@ -151,6 +215,14 @@ static rdsi_return_t close_zran(void *rdsi_in) {
     inflateEnd(&(zstream->strm));
     fclose(zstream->fp);
     free(zstream);
+    return RDSI_SUCCESS;
+}
+
+static rdsi_return_t close_bgzf(void *rdsi_in) {
+    bgzf_stream_t *bstream = (bgzf_stream_t*)((rdsi_input_t*)rdsi_in)->stream;
+    inflateEnd(&(bstream->strm));
+    fclose(bstream->fp);
+    free(bstream);
     return RDSI_SUCCESS;
 }
 
@@ -240,12 +312,19 @@ rdsi_index_t *build_rdsi_index(rdsi_input_t *stream) {
       zstream->seek_table = &index->seek_table;
       zstream->indexing = true;
       zstream->last_checkpoint_pos = 0;
+    } else if (stream->mode == bgzf) {
+      bgzf_stream_t *bstream = (bgzf_stream_t *)stream->stream;
+      bstream->seek_table = &index->seek_table;
+      bstream->indexing = true;
     }
     index->string_pool.pool = calloc(1024, sizeof(char));
     if (!index->string_pool.pool) {
         if (stream->mode == zran) {
             ((zran_stream_t *)stream->stream)->indexing = false;
             ((zran_stream_t *)stream->stream)->seek_table = NULL;
+        } else if (stream->mode == bgzf) {
+            ((bgzf_stream_t *)stream->stream)->indexing = false;
+            ((bgzf_stream_t *)stream->stream)->seek_table = NULL;
         }
         free_rdsi_index(index);
         return NULL;
@@ -266,6 +345,9 @@ rdsi_index_t *build_rdsi_index(rdsi_input_t *stream) {
     if (stream->mode == zran) {
         ((zran_stream_t *)stream->stream)->indexing = false;
         ((zran_stream_t *)stream->stream)->seek_table = NULL;
+    } else if (stream->mode == bgzf) {
+        ((bgzf_stream_t *)stream->stream)->indexing = false;
+        ((bgzf_stream_t *)stream->stream)->seek_table = NULL;
     }
     free(index->string_hash_table.hash_array);
     index->string_hash_table.hash_array = NULL;
@@ -356,7 +438,7 @@ static rdsi_return_t capture_file_fingerprint(rdsi_input_t *stream, rdsi_index_t
             fp = ((zran_stream_t*)((rdsi_input_t*)stream)->stream)->fp;
             break;
         case bgzf:
-            fp = (FILE*)((rdsi_input_t*)stream)->stream;
+            fp = ((bgzf_stream_t*)((rdsi_input_t*)stream)->stream)->fp;
             break;
         default:
             return RDSI_UNSUPPORTED_ERR;

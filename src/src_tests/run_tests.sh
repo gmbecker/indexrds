@@ -86,9 +86,25 @@ check_corrupt() {
     fi
 }
 
+check_stream_reject() {
+    local file="$1"
+    local out
+    set +e
+    out="$(./src/src_tests/bin/indextest "$file" 2>&1)"
+    local rc=$?
+    set -e
+    if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q 'Failed to open stream'; then
+        printf '[PASS] %-38s rejected by create_rdsi_stream/detect_seek_mode\n' "$file"
+        corrupt_pass=$((corrupt_pass + 1))
+    else
+        printf '[FAIL] %-38s rc=%d (expected stream open rejection)\n' "$file" "$rc"
+        corrupt_fail=$((corrupt_fail + 1))
+    fi
+}
+
 check_corrupt src/src_tests/data/corrupt/01_bad_header_mode.rds    -4 0
 check_corrupt src/src_tests/data/corrupt/02_bad_header_nl.rds      -3 0
-check_corrupt src/src_tests/data/corrupt/03_trunc_header.rds       -1 10
+check_stream_reject src/src_tests/data/corrupt/03_trunc_header.rds
 check_corrupt src/src_tests/data/corrupt/04_unknown_sxp.rds        -4 31
 check_corrupt src/src_tests/data/corrupt/05_neg_vec_len.rds        -3 55
 check_corrupt src/src_tests/data/corrupt/06_trunc_mid_vec.rds      -1 59
@@ -97,6 +113,7 @@ check_corrupt src/src_tests/data/corrupt/08_bad_ref_zero.rds       -3 35
 check_corrupt src/src_tests/data/corrupt/09_trunc_attribs.rds      -1 847
 check_corrupt src/src_tests/data/corrupt/10_bad_bc_nreps.rds       -3 663
 check_corrupt src/src_tests/data/corrupt/11_bad_names_char_len.rds -3 829
+check_corrupt src/src_tests/data/corrupt/12_trunc_header_14b.rds   -1 14
 
 echo "Corrupt RDS summary: $corrupt_pass passed, $corrupt_fail failed"
 
@@ -219,6 +236,15 @@ check_extract src/src_tests/data/zran_multi_gz.rds "/head_val"                  
 check_extract src/src_tests/data/zran_multi_gz.rds "/mid_chr"                         'orig$mid_chr'                                        7
 check_extract src/src_tests/data/zran_multi_gz.rds "/tail_val"                        'orig$tail_val'                                       4096
 check_extract src/src_tests/data/zran_multi_gz.rds "/tail_val/@note"                  'attr(orig$tail_val, "note")'                         5
+
+# BGZF compressed RDS extraction tests (auto-detected via BC subfield)
+check_extract src/src_tests/data/test_bgzf.rds     "/int"                             'orig$int'                                            7
+check_extract src/src_tests/data/test_bgzf.rds     "/s4/@class/@package"              'attr(attr(orig$s4, "class"), "package")'             4096
+check_extract src/src_tests/data/test_bgzf.rds     "/chr"                             'orig$chr'                                            5
+check_extract src/src_tests/data/multi_bgzf.rds    "/head_val"                        'orig$head_val'                                       4096
+check_extract src/src_tests/data/multi_bgzf.rds    "/mid_chr"                         'orig$mid_chr'                                        7
+check_extract src/src_tests/data/multi_bgzf.rds    "/tail_val"                        'orig$tail_val'                                       4096
+check_extract src/src_tests/data/multi_bgzf.rds    "/tail_val/@note"                  'attr(orig$tail_val, "note")'                         5
 
 rm -f "$out_tmp"
 echo "Extract summary: $extract_pass passed, $extract_fail failed"

@@ -14,12 +14,10 @@ static void finalize_rdsi_index(SEXP ptr) {
 
 SEXP R_build_rdsi_index(SEXP file, SEXP ser_mode, SEXP zran_span) {
   SEXP ptr;
-  double span_d = Rf_asReal(zran_span);
-  if (!R_FINITE(span_d) || span_d < 0) Rf_error("zran_span must be a non-negative finite number");
   rdsi_input_t *stream = create_rdsi_stream(
       Rf_translateCharUTF8(STRING_ELT(file, 0)),
       (seek_mode_t) INTEGER_ELT(ser_mode, 0),
-      (offset) span_d);
+      (offset) Rf_asReal(zran_span));
   ptr = PROTECT(R_MakeExternalPtr(build_rdsi_index(stream), R_NilValue, R_NilValue));
   R_RegisterCFinalizerEx(ptr, finalize_rdsi_index, TRUE);
   if (stream) free_rdsi_input(stream);

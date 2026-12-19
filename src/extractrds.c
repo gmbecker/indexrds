@@ -34,6 +34,10 @@ rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
     zran_stream_t *zstream = (zran_stream_t *)stream->stream;
     zstream->seek_table = &index->seek_table;
     zstream->indexing = false;
+  } else if (stream->mode == bgzf) {
+    bgzf_stream_t *bstream = (bgzf_stream_t *)stream->stream;
+    bstream->seek_table = &index->seek_table;
+    bstream->indexing = false;
   }
   if (!extractor->plan) {
     extractor->plan =

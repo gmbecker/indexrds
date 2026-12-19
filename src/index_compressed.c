@@ -1,6 +1,6 @@
 #include "indexrds.h"
 
-static const rdsi_zran_point_t *scan_seek_table(rdsi_seek_table_t *seek, offset target);
+static const rdsi_seek_header_t *scan_seek_table(rdsi_seek_table_t *seek, offset target);
 
 #define RDSI_RESET_ZLIB_INBUFF(stream) do { \
     if ((stream)->strm.avail_in != 0) return RDSI_READ_ERR; \
@@ -169,23 +169,233 @@ rdsi_return_t seek_zran(void *rdsi_in, offset target) {
     return RDSI_SUCCESS;
 }
 
+
+// [0] == 0x1f & [1] = 0x8b => gzip magic number
+// [2] == 0x08 => DEFLATE compression
+// [3] & 0x04 => XLEN extra subfields set (required for BGZF)
+
+#define VALID_BGZF_BLOCK_HEADER(inbuf) ((inbuf)[0] == 0x1f && (inbuf)[1] == 0x8b && (inbuf)[2] == 0x08 && ((inbuf)[3] & 0x04))
+
+static rdsi_return_t bgzf_read_block_header(bgzf_stream_t *stream,
+                                            uint32_t *hdr_len_out,
+                                            uint32_t *comp_len_out) {
+    // Read 12-byte gzip header prefix + XLEN extra subfields to find BSIZE
+    if (fread(stream->inbuf, 1, 12, stream->fp) != 12) return RDSI_READ_ERR;
+    if (!VALID_BGZF_BLOCK_HEADER(stream->inbuf)) return RDSI_FORMAT_ERR;
+    uint16_t xlen = (uint16_t)stream->inbuf[10] | ((uint16_t)stream->inbuf[11] << 8);
+    uint32_t hdr_len = 12u + (uint32_t)xlen;
+    // 8u for the 8bit CRC32 + ISIZE block footer
+    // so this would mean no room for any compressed bytes
+    if (hdr_len + 8u > BGZF_BLOCK_SIZE) return RDSI_FORMAT_ERR;
+    // read the FEXTRA fields (xlen bytes) into buffer right
+    // after the fixed width 12 byte header
+    if (xlen > 0 && fread(stream->inbuf + 12, 1, xlen, stream->fp) != xlen) {
+        return RDSI_READ_ERR;
+    }
+
+    bool found_bc = false;
+    uint16_t bsize = 0;
+    for (uint32_t off = 12; off + 4u <= hdr_len; ) {
+        uint16_t slen = (uint16_t)stream->inbuf[off + 2] | ((uint16_t)stream->inbuf[off + 3] << 8);
+        if (off + 4u + slen > hdr_len) return RDSI_FORMAT_ERR;
+        if (stream->inbuf[off] == 'B' && stream->inbuf[off + 1] == 'C' && slen == 2) {
+            bsize = (uint16_t)stream->inbuf[off + 4] | ((uint16_t)stream->inbuf[off + 5] << 8);
+            found_bc = true;
+            break;
+        }
+        off += 4u + slen;
+    }
+    if (!found_bc) return RDSI_FORMAT_ERR;
+
+    uint32_t comp_len = (uint32_t)bsize + 1u;
+    if (comp_len < hdr_len + 8u || comp_len > BGZF_BLOCK_SIZE) return RDSI_FORMAT_ERR;
+
+    *hdr_len_out = hdr_len;
+    *comp_len_out = comp_len;
+    return RDSI_SUCCESS;
+}
+
+static rdsi_return_t bgzf_inflate_block(bgzf_stream_t *stream,
+                                        uint32_t comp_len,
+                                        offset *nbytes_out) {
+    if (inflateReset2(&stream->strm, 31) != Z_OK) return RDSI_READ_ERR;
+    stream->strm.next_in   = stream->inbuf;
+    stream->strm.avail_in  = (uInt)comp_len;
+    stream->strm.next_out  = stream->outbuf;
+    stream->strm.avail_out = BGZF_BLOCK_SIZE;
+    int zret = inflate(&stream->strm, Z_FINISH);
+    if (zret != Z_STREAM_END) return RDSI_READ_ERR;
+
+    offset nbytes = (offset)(BGZF_BLOCK_SIZE - stream->strm.avail_out);
+    if (nbytes == 0) return RDSI_READ_ERR; // BGZF empty EOF block
+    *nbytes_out = nbytes;
+    return RDSI_SUCCESS;
+}
+
+static rdsi_return_t bgzf_record_block_state(bgzf_stream_t *stream,
+                                             uint32_t comp_len,
+                                             offset nbytes,
+                                             bool loaded) {
+    stream->block_comp_start = stream->next_comp_block;
+    stream->block_raw_start  = stream->next_raw_block;
+    stream->next_comp_block  = stream->block_comp_start + (offset)comp_len;
+    stream->next_raw_block   = stream->block_raw_start + nbytes;
+    stream->block_nbytes     = loaded ? nbytes : 0;
+    stream->out_pos          = 0;
+
+    if (stream->indexing && stream->seek_table != NULL) {
+        rdsi_bgzf_point_t pt = {
+            .hdr = {
+                .raw_offset  = stream->block_raw_start,
+                .comp_offset = stream->block_comp_start
+            }
+        };
+        RDSI_RET_ON_ERR(append_seek_row(stream->seek_table, &pt, sizeof(pt)));
+    }
+    return RDSI_SUCCESS;
+}
+
+static rdsi_return_t load_next_bgzf_block(bgzf_stream_t *stream) {
+    uint32_t hdr_len = 0, comp_len = 0;
+    RDSI_RET_ON_ERR(bgzf_read_block_header(stream, &hdr_len, &comp_len));
+
+    uint32_t body_len = comp_len - hdr_len;
+    if (fread(stream->inbuf + hdr_len, 1, body_len, stream->fp) != body_len) {
+        return RDSI_READ_ERR;
+    }
+
+    offset nbytes = 0;
+    RDSI_RET_ON_ERR(bgzf_inflate_block(stream, comp_len, &nbytes));
+    return bgzf_record_block_state(stream, comp_len, nbytes, true);
+}
+
+static rdsi_return_t bgzf_skip_block(bgzf_stream_t *stream) {
+    uint32_t hdr_len = 0, comp_len = 0;
+    RDSI_RET_ON_ERR(bgzf_read_block_header(stream, &hdr_len, &comp_len));
+
+    // Seek to 4-byte little-endian ISIZE at the end of the block
+    if (RDSI_FSEEK(stream->fp, (int64_t)(comp_len - hdr_len - 4u), SEEK_CUR) != 0) {
+        return RDSI_READ_ERR;
+    }
+    uint8_t isize_buf[4];
+    if (fread(isize_buf, 1, 4, stream->fp) != 4) return RDSI_READ_ERR;
+    uint32_t isize = (uint32_t)isize_buf[0] |
+                     ((uint32_t)isize_buf[1] << 8) |
+                     ((uint32_t)isize_buf[2] << 16) |
+                     ((uint32_t)isize_buf[3] << 24);
+    if (isize == 0) return RDSI_READ_ERR; // BGZF empty EOF block
+
+    // fp is now parked at the start of the next block
+    return bgzf_record_block_state(stream, comp_len, (offset)isize, false);
+}
+
+#define BGZF_LOAD_NEXT_BLOCK(stream) RDSI_RET_ON_ERR(load_next_bgzf_block(stream))
+#define BGZF_IDX_IN_BLOCK(stream, n) (((stream)->block_nbytes > 0) && ((n) >= (stream)->block_raw_start) && ((n) < ((stream)->block_raw_start + (stream)->block_nbytes)))
+#define BGZF_SET_POS_IN_BLOCK(in, target) do { \
+    rdsi_input_t *_rdsi_in = (rdsi_input_t *)(in); \
+    bgzf_stream_t *_bgzf_strm = (bgzf_stream_t *)_rdsi_in->stream; \
+    _bgzf_strm->out_pos = (target) - _bgzf_strm->block_raw_start; \
+    _rdsi_in->pos = (target); \
+} while (0)
+
+
+rdsi_return_t read_bgzf(void *rdsi_in, void *dest, offset nbytes) {
+    rdsi_input_t *in = (rdsi_input_t *)rdsi_in;
+    bgzf_stream_t *stream = (bgzf_stream_t *)in->stream;
+    uint32_t cur_avail;
+    offset orignbytes = nbytes;
+    offset towrite = 0;
+    while (nbytes > 0) {
+      if (!BGZF_IDX_IN_BLOCK(stream, in->pos)) {
+        BGZF_LOAD_NEXT_BLOCK(stream);
+      }
+      cur_avail =  stream->block_nbytes - stream->out_pos;
+      if (cur_avail > 0) {
+        towrite = (cur_avail < nbytes)? cur_avail : nbytes;
+        memcpy((uint8_t *)dest + (orignbytes - nbytes), stream->outbuf + stream->out_pos, towrite);
+        stream->out_pos += towrite;
+        in->pos += towrite;
+        nbytes -= towrite;
+      }
+    }
+    return RDSI_SUCCESS;
+}
+
+rdsi_return_t seek_bgzf(void *rdsi_in, offset n) {
+    bgzf_stream_t *stream =(bgzf_stream_t *)( ((rdsi_input_t *)rdsi_in)->stream);
+ 
+    if (BGZF_IDX_IN_BLOCK(stream,n)) {
+      BGZF_SET_POS_IN_BLOCK(rdsi_in, n);
+      return RDSI_SUCCESS;
+    }
+    // find the block we need
+    const rdsi_seek_header_t *hdr = scan_seek_table(stream->seek_table, n);
+    if (!hdr) return RDSI_READ_ERR;
+ 
+
+    offset foffset = hdr->comp_offset;
+    int fseekret = RDSI_FSEEK(stream->fp, foffset, SEEK_SET);
+    if (fseekret != 0) return RDSI_READ_ERR;
+    stream->next_comp_block = foffset;
+    stream->next_raw_block = hdr->raw_offset;
+    BGZF_LOAD_NEXT_BLOCK(stream);
+    if (!BGZF_IDX_IN_BLOCK(stream, n)) return RDSI_READ_ERR;
+    BGZF_SET_POS_IN_BLOCK(rdsi_in, n);
+    return RDSI_SUCCESS;
+}
+
+rdsi_return_t skip_bgzf(void *rdsi_in, offset n) {
+    if (n == 0) return RDSI_SUCCESS;
+    offset pos = ((rdsi_input_t *)rdsi_in)->pos;
+    if (n > UINT64_MAX - pos) return RDSI_READ_ERR;
+    bgzf_stream_t *stream =(bgzf_stream_t *)( ((rdsi_input_t *)rdsi_in)->stream);
+    if (!stream->indexing) return seek_bgzf(rdsi_in, pos + n);
+    offset target = pos + n;
+    // the -1 turns target <  to target <=
+    if (BGZF_IDX_IN_BLOCK(stream, target - 1)) {
+      BGZF_SET_POS_IN_BLOCK(rdsi_in, target);
+      return RDSI_SUCCESS;
+    }
+    // step through blocks with no inflating
+    // until we arrive at the one with target (or EOF)
+    while (target > stream->next_raw_block) {
+        RDSI_RET_ON_ERR(bgzf_skip_block(stream));
+    }
+
+    if (target == stream->next_raw_block) {
+        ((rdsi_input_t *)rdsi_in)->pos = target;
+        return RDSI_SUCCESS;
+    }
+    // Target landed mid-block; block is already recorded in seek_table
+    stream->indexing = false;
+    rdsi_return_t rc = seek_bgzf(rdsi_in, target);
+    stream->indexing = true;
+    return rc;
+}
+
+
+#define SEEK_PT_HEADER(seek_tab, idx, hdrvar) do {\
+    hdrvar = (rdsi_seek_header_t *)((seek_tab)->seek_data + (idx) * (seek_tab)->seek_row_bytes); \
+} while(0)
+
+
 // binary search by raw offset for highest checkpoint before target
-static const rdsi_zran_point_t *scan_seek_table(rdsi_seek_table_t *seek, offset target) {
+static const rdsi_seek_header_t *scan_seek_table(rdsi_seek_table_t *seek, offset target) {
     if (!seek || !seek->seek_data) return NULL;
     offset low, high;
     low = 0;
     high = seek->n_seek_rows;
     if (high == 0) return NULL;
-    rdsi_zran_point_t *pt;
+    rdsi_seek_header_t *hdr;
     // binary search through available checkpoints for
     // latest one before target
     while (low + 1 < high) {
-        pt = (rdsi_zran_point_t *)(seek->seek_data + ((low + high)/2) * seek->seek_row_bytes);
-        if (pt->hdr.raw_offset <= target) low =  (low + high)/2;
+        SEEK_PT_HEADER(seek, (low + high)/2, hdr);
+        if (hdr->raw_offset <= target) low =  (low + high)/2;
         else high = (low + high)/2;
     }
-    pt = (rdsi_zran_point_t *)(seek->seek_data + low * seek->seek_row_bytes);
+    SEEK_PT_HEADER(seek, (low + high)/2, hdr);
     // we didn't find one
-    if (pt->hdr.raw_offset > target) return NULL;
-    return (const rdsi_zran_point_t *)pt;
+    if (hdr->raw_offset > target) return NULL;
+    return (const rdsi_seek_header_t *)hdr;
 }

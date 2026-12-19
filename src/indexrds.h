@@ -441,6 +441,9 @@ rdsi_return_t build_bgzf_index(const char *bgzffile, rdsi_seek_table_t *seek_tab
 rdsi_return_t read_zran(void *rdsi_in, void *out, offset n);
 rdsi_return_t skip_zran(void *rdsi_in, offset n);
 rdsi_return_t seek_zran(void *rdsi_in, offset target);
+rdsi_return_t read_bgzf(void *rdsi_in, void *dest, offset nbytes);
+rdsi_return_t skip_bgzf(void *rdsi_in, offset n);
+rdsi_return_t seek_bgzf(void *rdsi_in, offset n);
 
 rdsi_return_t read_u32(rdsi_input_t *stream, uint32_t *out);
 rdsi_return_t read_i32(rdsi_input_t *stream, int32_t *out);
@@ -486,8 +489,24 @@ typedef struct {
     rdsi_seek_header_t hdr;
 } rdsi_bgzf_point_t;
 
+#define BGZF_BLOCK_SIZE 65536
 
-// rdsipath maybe move to anothr header?
+typedef struct {
+    FILE    *fp;
+    z_stream strm;
+    uint8_t  inbuf[BGZF_BLOCK_SIZE];
+    uint8_t  outbuf[BGZF_BLOCK_SIZE];
+    offset block_comp_start; // start of current rds file block
+    offset block_raw_start; // start of current voffset block
+    offset next_raw_block; // start of next voffset block
+    offset next_comp_block; // start of next rds file block
+    offset out_pos;
+    offset block_nbytes;
+    rdsi_seek_table_t *seek_table;
+    bool indexing;
+} bgzf_stream_t;
+
+// rdsipath maybe move to another header?
 
 typedef enum {
   CHILD = 1,      // '/',
