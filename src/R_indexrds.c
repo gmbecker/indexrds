@@ -1,159 +1,222 @@
 #include "indexrds.h"
 #include <R.h>
-#include <Rinternals.h>
 #include <R_ext/Rdynload.h>
 #include <R_ext/Visibility.h>
+#include <Rinternals.h>
+#include <math.h>
 
 static void finalize_rdsi_index(SEXP ptr) {
-  rdsi_index_t *index = (rdsi_index_t *) R_ExternalPtrAddr(ptr);
+  rdsi_index_t *index = (rdsi_index_t *)R_ExternalPtrAddr(ptr);
   if (index) {
     free_rdsi_index(index);
     R_ClearExternalPtr(ptr);
   }
 }
 
-SEXP R_build_rdsi_index(SEXP file, SEXP ser_mode, SEXP zran_span) {
+SEXP R_build_rdsi_index(SEXP file, SEXP zran_span) {
   SEXP ptr;
   rdsi_input_t *stream = create_rdsi_stream(
-      Rf_translateCharUTF8(STRING_ELT(file, 0)),
-      (seek_mode_t) INTEGER_ELT(ser_mode, 0),
-      (offset) Rf_asReal(zran_span));
-  ptr = PROTECT(R_MakeExternalPtr(build_rdsi_index(stream), R_NilValue, R_NilValue));
+      Rf_translateCharUTF8(STRING_ELT(file, 0)), raw,
+      (offset)Rf_asReal(zran_span));
+  ptr = PROTECT(
+      R_MakeExternalPtr(build_rdsi_index(stream), R_NilValue, R_NilValue));
   R_RegisterCFinalizerEx(ptr, finalize_rdsi_index, TRUE);
-  if (stream) free_rdsi_input(stream);
-  rdsi_index_t *index = (rdsi_index_t *) R_ExternalPtrAddr(ptr);
-  if (!index) Rf_error("Undetermined error attempting to build RDSI index");
+  if (stream)
+    free_rdsi_input(stream);
+  rdsi_index_t *index = (rdsi_index_t *)R_ExternalPtrAddr(ptr);
+  if (!index)
+    Rf_error("Undetermined error attempting to build RDSI index");
   if (index->first_error.err_code != RDSI_SUCCESS) {
     Rf_error("Error building RDSI index (code %d): %s",
-             (int) index->first_error.err_code,
-             index->first_error.msg[0] ? index->first_error.msg : "unknown error");
+             (int)index->first_error.err_code,
+             index->first_error.msg[0] ? index->first_error.msg
+                                       : "unknown error");
   }
   UNPROTECT(1);
   return ptr;
 }
 
-SEXP R_print_rdsi_index(SEXP ptr, SEXP max_depth, SEXP max_kids) {
-  rdsi_index_t *index = (rdsi_index_t *) R_ExternalPtrAddr(ptr);
-  if (!index) Rf_error("Got NULL RDSI index from external ptr");
+SEXP R_read_rdsi_file(SEXP rdsi_filesxp, SEXP target_filesxp) {
+  const char *rdsi_path = Rf_translateCharUTF8(STRING_ELT(rdsi_filesxp, 0));
+  const char *target_path =
+      (target_filesxp != R_NilValue)
+          ? Rf_translateCharUTF8(STRING_ELT(target_filesxp, 0))
+          : NULL;
+  FILE *fp = fopen(rdsi_path, "rb");
+  if (!fp)
+    Rf_error("Error opening RDSI index file: %s", rdsi_path);
+
+  rdsi_index_t *index = NULL;
+  rdsi_return_t rc = read_rdsi_file(fp, target_path, &index);
+  fclose(fp);
+  if (rc != RDSI_SUCCESS || !index) {
+    free_rdsi_index(index);
+    Rf_error("Error reading RDSI index file '%s' (%s)", rdsi_path,
+             rdsi_strerror(rc));
+  }
+
+  SEXP ptr = PROTECT(R_MakeExternalPtr(index, R_NilValue, R_NilValue));
+  R_RegisterCFinalizerEx(ptr, finalize_rdsi_index, TRUE);
+  UNPROTECT(1);
+  return ptr;
+}
+
+SEXP R_write_rdsi_file(SEXP ptr, SEXP rdsi_filesxp) {
+  rdsi_index_t *index = (rdsi_index_t *)R_ExternalPtrAddr(ptr);
+  if (!index)
+    Rf_error("Got NULL RDSI index from external ptr");
+  const char *rdsi_path = Rf_translateCharUTF8(STRING_ELT(rdsi_filesxp, 0));
+  FILE *fp = fopen(rdsi_path, "wb");
+  if (!fp)
+    Rf_error("Error opening RDSI index file for writing: %s", rdsi_path);
+  rdsi_return_t rc = write_rdsi_file(index, fp);
+  fclose(fp);
+  if (rc != RDSI_SUCCESS)
+    Rf_error("Error writing RDSI index file '%s' (%s)", rdsi_path,
+             rdsi_strerror(rc));
+  return R_NilValue;
+}
+
+SEXP R_check_rdsi_freshness(SEXP ptr, SEXP filesxp, SEXP errorsxp) {
+  rdsi_index_t *index = (rdsi_index_t *)R_ExternalPtrAddr(ptr);
+  if (!index)
+    Rf_error("Got NULL RDSI index from external ptr");
+  rdsi_return_t rc =
+      (filesxp != R_NilValue)
+          ? rdsi_check_freshness(
+                index, Rf_translateCharUTF8(STRING_ELT(filesxp, 0)))
+          : rdsi_index_freshness(index);
+  if (rc != RDSI_SUCCESS && Rf_asLogical(errorsxp) == TRUE) {
+    Rf_error("RDSI index is stale or invalid (%s)", rdsi_strerror(rc));
+  }
+  return Rf_ScalarLogical(rc == RDSI_SUCCESS);
+}
+
+SEXP R_print_rdsi_index(SEXP ptr, SEXP max_depth, SEXP max_kids,
+                        SEXP rdsipathsxp) {
+  rdsi_index_t *index = (rdsi_index_t *)R_ExternalPtrAddr(ptr);
+  if (!index)
+    Rf_error("Got NULL RDSI index from external ptr");
 
   int md = Rf_asInteger(max_depth);
   int mk = Rf_asInteger(max_kids);
-  if (md == NA_INTEGER || md < 0) Rf_error("max_depth must be a non-negative integer");
-  if (mk == NA_INTEGER || mk < 0) Rf_error("max_kids must be a non-negative integer");
+  if (md == NA_INTEGER || md < 0)
+    Rf_error("max_depth must be a non-negative integer");
+  if (mk == NA_INTEGER || mk < 0)
+    Rf_error("max_kids must be a non-negative integer");
 
-  char *buf = NULL;
-  size_t len = 0;
+  const char *rdsipath =
+      (rdsipathsxp != R_NilValue)
+          ? Rf_translateCharUTF8(STRING_ELT(rdsipathsxp, 0))
+          : NULL;
 
-#ifdef _WIN32
-  FILE *out = tmpfile();
-  if (!out) Rf_error("Failed to create temporary buffer for str_lite_index");
-  str_lite_index(index, 0, (uint32_t) md, (uint32_t) mk, out);
-  if (fseek(out, 0, SEEK_END) != 0) {
-    fclose(out);
-    Rf_error("Failed to seek temporary buffer");
+  rdsi_string_pool_t out_buf = {0};
+  rdsi_return_t rc =
+      str_lite_rdsipath(index, rdsipath, (uint32_t)md, (uint32_t)mk, &out_buf);
+  if (rc != RDSI_SUCCESS) {
+    rdsi_pool_free(&out_buf);
+    if (rdsipath) {
+      Rf_error("Error applying RDSI-Path expression: %s (%s)", rdsipath,
+               rdsi_strerror(rc));
+    }
+    Rf_error("str_lite_index failed (%s)", rdsi_strerror(rc));
   }
-  long flen = ftell(out);
-  if (flen < 0) {
-    fclose(out);
-    Rf_error("Failed to get temporary buffer size");
-  }
-  len = (size_t) flen;
-  rewind(out);
-  buf = (char *) malloc(len + 1);
-  if (!buf) {
-    fclose(out);
-    Rf_error("Out of memory allocating str_lite_index buffer");
-  }
-  if (len > 0 && fread(buf, 1, len, out) != len) {
-    free(buf);
-    fclose(out);
-    Rf_error("Failed to read temporary buffer");
-  }
-  buf[len] = '\0';
-  fclose(out);
-#else
-  FILE *out = open_memstream(&buf, &len);
-  if (!out) Rf_error("Failed to open memory stream for str_lite_index");
-  str_lite_index(index, 0, (uint32_t) md, (uint32_t) mk, out);
-  if (fclose(out) != 0 || !buf) {
-    free(buf);
-    Rf_error("Failed to finalize memory stream for str_lite_index");
-  }
-#endif
 
-  if (len > (size_t) INT_MAX) {
-    free(buf);
+  if (out_buf.pool_nbytes > (int64_t)INT_MAX) {
+    rdsi_pool_free(&out_buf);
     Rf_error("str_lite_index output exceeds maximum R string length");
   }
 
   SEXP res = PROTECT(Rf_allocVector(STRSXP, 1));
-  SET_STRING_ELT(res, 0, Rf_mkCharLenCE(buf, (int) len, CE_UTF8));
-  free(buf);
+  SET_STRING_ELT(
+      res, 0,
+      Rf_mkCharLenCE(out_buf.pool ? (const char *)out_buf.pool : "",
+                     (int)out_buf.pool_nbytes, CE_UTF8));
+  rdsi_pool_free(&out_buf);
   UNPROTECT(1);
   return res;
 }
+
 static void rdsi_inbytes(R_inpstream_t ips, void *buf, int n) {
-    if (n <= 0) return;
-    rdsi_extractor_t *ext = (rdsi_extractor_t *) ips->data;
-    size_t got = 0;
-    rdsi_return_t rc = rdsi_read_redir_stream(ext, (uint8_t *) buf, (size_t) n, &got);
-    if (rc != RDSI_SUCCESS || got != (size_t) n) {
-        Rf_error("Error reading extracted RDS stream (rc=%d, got=%zu/%d)", (int) rc, got, n);
-    }
+  if (n <= 0)
+    return;
+  rdsi_extractor_t *ext = (rdsi_extractor_t *)ips->data;
+  size_t got = 0;
+  rdsi_return_t rc =
+      rdsi_read_redir_stream(ext, (uint8_t *)buf, (size_t)n, &got);
+  if (rc != RDSI_SUCCESS || got != (size_t)n) {
+    Rf_error("Error reading extracted RDS stream (rc=%d, got=%zu/%d)", (int)rc,
+             got, n);
+  }
 }
 
 static int rdsi_inchar(R_inpstream_t ips) {
-    uint8_t c = 0;
-    rdsi_inbytes(ips, &c, 1);
-    return (int) c;
+  uint8_t c = 0;
+  rdsi_inbytes(ips, &c, 1);
+  return (int)c;
 }
 
-SEXP R_rdsi_extract_subobjs(SEXP indexsxp, SEXP rdsipathsxp) {
-  rdsi_index_t *index = (rdsi_index_t *) R_ExternalPtrAddr(indexsxp);
-  SEXP ans;
-  rdsi_extractor_t extractor = {0};
-  if (!index) Rf_error("Got NULL RDSI index from external ptr");
-  const char *fname = index->filename;
-  rdsi_input_t *stream = create_rdsi_stream(fname, index->header.seek_mode, 0); 
-
-  if (!stream) Rf_error("Error opening file for indexing");
+static rdsi_index_t *rdsi_apply_sexp_rpath(SEXP indexsxp, SEXP rdsipathsxp,
+                                           rdsi_matchset_t *matches_out) {
+  rdsi_index_t *index = (rdsi_index_t *)R_ExternalPtrAddr(indexsxp);
+  if (!index)
+    Rf_error("Got NULL RDSI index from external ptr");
   const char *rdsipath = Rf_translateCharUTF8(STRING_ELT(rdsipathsxp, 0));
 
   rdsi_matchset_t matches = {0};
   rdsi_return_t failure = apply_rdsipath(index, rdsipath, &matches);
   if (failure) {
     free(matches.elt_idxs);
-    free_rdsi_input(stream);
     Rf_error("Error applying RDSI-Path expression: %s", rdsipath);
-    return R_NilValue; //never reached
   }
+  *matches_out = matches;
+  return index;
+}
+
+#define RDSIPATH_FREE_VARS                                                     \
+  do {                                                                         \
+    free(matches.elt_idxs);                                                    \
+    matches.elt_idxs = NULL;                                                   \
+    if (stream) {                                                              \
+      free_rdsi_input(stream);                                                 \
+      stream = NULL;                                                           \
+    }                                                                          \
+  } while (0)
+
+SEXP R_rdsi_extract_subobjs(SEXP indexsxp, SEXP rdsipathsxp) {
+  rdsi_matchset_t matches = {0};
+  rdsi_return_t failure = RDSI_SUCCESS;
+  rdsi_index_t *index = rdsi_apply_sexp_rpath(indexsxp, rdsipathsxp, &matches);
   if (matches.n_elts == 0) {
     free(matches.elt_idxs);
-    free_rdsi_input(stream);
     return Rf_allocVector(VECSXP, 0);
   }
+  rdsi_input_t *stream =
+      create_rdsi_stream(index->filename, index->header.seek_mode, 0);
+  if (!stream) {
+    free(matches.elt_idxs);
+    Rf_error("Error opening file for extraction");
+  }
+  SEXP ans;
+  rdsi_extractor_t extractor = {0};
+
   ans = PROTECT(Rf_allocVector(VECSXP, matches.n_elts));
 
   struct R_inpstream_st rinpstream = {0};
-  
-
   for (uint32_t i = 0; i < matches.n_elts; i++) {
-    failure = init_extractor(index, stream, (uint32_t) matches.elt_idxs[i], &extractor);
+    failure = init_extractor(index, stream, (uint32_t)matches.elt_idxs[i],
+                             &extractor);
     if (failure) {
       free_extractor(&extractor);
       free(matches.elt_idxs);
       free_rdsi_input(stream);
       UNPROTECT(1);
-      Rf_error("init_extractor failed for match %u (rc=%d)", i, (int) failure);
+      Rf_error("init_extractor failed for match %u (rc=%d)", i, (int)failure);
     }
-     R_InitInPStream(&rinpstream,
-                    (R_pstream_data_t) &extractor,
-                    R_pstream_any_format,
-                    rdsi_inchar,
-                    rdsi_inbytes,
-                    NULL,
+    R_InitInPStream(&rinpstream, (R_pstream_data_t)&extractor,
+                    R_pstream_any_format, rdsi_inchar, rdsi_inbytes, NULL,
                     R_NilValue);
-    SET_VECTOR_ELT(ans, (R_xlen_t) i, R_Unserialize(&rinpstream));
+    SET_VECTOR_ELT(ans, (R_xlen_t)i, R_Unserialize(&rinpstream));
   }
   free_extractor(&extractor);
   free(matches.elt_idxs);
@@ -162,12 +225,113 @@ SEXP R_rdsi_extract_subobjs(SEXP indexsxp, SEXP rdsipathsxp) {
   return ans;
 }
 
+static inline void *rdsi_atomic_dataptr(SEXP vec) {
+  if (!RDSI_ATOMIC_EXTRACTABLE(TYPEOF(vec)))
+    return NULL;
+  void *ret;
+  switch (TYPEOF(vec)) {
+  case INTSXP:
+  case LGLSXP:
+    ret = (void *)INTEGER(vec);
+    break;
+  case REALSXP:
+    ret = (void *)REAL(vec);
+    break;
+  default:
+    return NULL;
+  }
+  return ret;
+}
+
+SEXP R_rdsi_extract_atomic_data(SEXP indexsxp, SEXP rdsipathsxp, SEXP startsxp,
+                                SEXP n_vec_eltsxp) {
+  rdsi_matchset_t matches = {0};
+  rdsi_return_t failure = RDSI_SUCCESS;
+  rdsi_index_t *index = rdsi_apply_sexp_rpath(indexsxp, rdsipathsxp, &matches);
+  rdsi_input_t *stream = NULL;
+  double start_d = Rf_asReal(startsxp);
+  double n_vec_elts_d = Rf_asReal(n_vec_eltsxp);
+
+  // recreate the bound checking here to get nice R errors on failure.
+  if (!R_FINITE(start_d) || !R_FINITE(n_vec_elts_d) || start_d < 1 ||
+      n_vec_elts_d <= 0 || floor(start_d) != start_d ||
+      floor(n_vec_elts_d) != n_vec_elts_d) {
+    RDSIPATH_FREE_VARS;
+    Rf_error("Bad start and n_vec_elts args to rdsi_extract_atomic_data");
+    return R_NilValue; // not reached
+  }
+  offset start = (offset)start_d;
+  offset n_vec_elts = (offset)n_vec_elts_d;
+
+  if (matches.n_elts == 0) {
+    RDSIPATH_FREE_VARS;
+    return Rf_allocVector(VECSXP, 0);
+  }
+
+  for (uint32_t i = 0; i < matches.n_elts; i++) {
+    offset elt_row_idx = matches.elt_idxs[i];
+    rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_row_idx];
+    int type = RDS_SXPTYPE(elt_row.packed_flags);
+    uint32_t eltsize = rdsi_atomic_elt_size(type);
+    if (eltsize == UINT32_MAX || !RDSI_ATOMIC_EXTRACTABLE(type)) {
+      RDSIPATH_FREE_VARS;
+      Rf_error("rdsi_extract_atomic_data: match %u (SEXP type '%s') is not a "
+               "supported atomic type.",
+               i, Rf_type2char(type));
+    }
+    if (elt_row.length <= 0 || start > (offset)elt_row.length ||
+        n_vec_elts > (offset)elt_row.length - (start - 1) ||
+        n_vec_elts > UINT64_MAX / eltsize) {
+      RDSIPATH_FREE_VARS;
+      Rf_error("Requested slice [start=%llu, n=%llu] out of bounds for match "
+               "%u (length %lld)",
+               (unsigned long long)start, (unsigned long long)n_vec_elts, i,
+               (long long)elt_row.length);
+    }
+  }
+
+  stream = create_rdsi_stream(index->filename, index->header.seek_mode, 0);
+  if (!stream) {
+    free(matches.elt_idxs);
+    Rf_error("Error opening file for extraction");
+  }
+
+  SEXP ans = PROTECT(Rf_allocVector(VECSXP, matches.n_elts));
+  for (uint32_t i = 0; i < matches.n_elts; i++) {
+    offset elt_row_idx = matches.elt_idxs[i];
+    rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_row_idx];
+    int type = RDS_SXPTYPE(elt_row.packed_flags);
+    uint32_t eltsize = rdsi_atomic_elt_size(type);
+    offset nbytes = (offset)eltsize * n_vec_elts;
+
+    SEXP elt = PROTECT(Rf_allocVector(type, (R_xlen_t)n_vec_elts));
+    failure = rdsi_extract_atomic_data(index, stream, elt_row_idx,
+                                       (offset)(start - 1), n_vec_elts,
+                                       rdsi_atomic_dataptr(elt), &nbytes);
+    if (failure) {
+      RDSIPATH_FREE_VARS;
+      UNPROTECT(2);
+      Rf_error("rdsi_extract_atomic_data failed for match %u (element index "
+               "%llu, rc=%s)",
+               i, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
+    }
+    SET_VECTOR_ELT(ans, (R_xlen_t)i, elt);
+    UNPROTECT(1);
+  }
+  RDSIPATH_FREE_VARS;
+  UNPROTECT(1);
+  return ans;
+}
+
 static const R_CallMethodDef CallEntries[] = {
-  {"R_build_rdsi_index",     (DL_FUNC) &R_build_rdsi_index,     3},
-  {"R_print_rdsi_index",     (DL_FUNC) &R_print_rdsi_index,     3},
-  {"R_rdsi_extract_subobjs", (DL_FUNC) &R_rdsi_extract_subobjs, 2},
-  {NULL, NULL, 0}
-};
+    {"R_build_rdsi_index", (DL_FUNC)&R_build_rdsi_index, 2},
+    {"R_read_rdsi_file", (DL_FUNC)&R_read_rdsi_file, 2},
+    {"R_write_rdsi_file", (DL_FUNC)&R_write_rdsi_file, 2},
+    {"R_check_rdsi_freshness", (DL_FUNC)&R_check_rdsi_freshness, 3},
+    {"R_print_rdsi_index", (DL_FUNC)&R_print_rdsi_index, 4},
+    {"R_rdsi_extract_subobjs", (DL_FUNC)&R_rdsi_extract_subobjs, 2},
+    {"R_rdsi_extract_atomic_data", (DL_FUNC)&R_rdsi_extract_atomic_data, 4},
+    {NULL, NULL, 0}};
 
 attribute_visible void R_init_indexrds(DllInfo *dll) {
   R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);

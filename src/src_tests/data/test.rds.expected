@@ -16,7 +16,7 @@ sizeof(elt_row):    64 bytes
 n_elts:             24
 n_refs:             11
 n_names:            17
-pool_nbytes:        94
+pool_nbytes:        96
 names_ref_idx:      11
 
 === Element Table (24 rows) ===
@@ -38,10 +38,10 @@ names_ref_idx:      11
 [15] CLOSXP           len=0    kids=0    voff=[635, 775) parent=0
 [16] BUILTINSXP       len=3    kids=0    voff=[775, 786) parent=0
 [17] SPECIALSXP       len=2    kids=0    voff=[786, 796) parent=0
-[18] STRSXP           len=1    kids=0    voff=[302, 319) @class parent=9
+[18] STRSXP           len=1    kids=0    voff=[302, 319) @class class_idx=0 parent=9
 [19] STRSXP           len=1    kids=0    voff=[404, 430) @package parent=21
 [20] INTSXP           len=1    kids=0    voff=[344, 356) @a parent=10
-[21] STRSXP           len=1    kids=0    voff=[364, 381) attr_end=434 attrs=19(1) @class parent=10
+[21] STRSXP           len=1    kids=0    voff=[364, 381) attr_end=434 attrs=19(1) @class class_idx=1 parent=10
 [22] LANGSXP          len=0    kids=0    voff=[446, 504) parent=11
 [23] STRSXP           len=17   kids=0    voff=[817, 1011) @names parent=0
 
@@ -59,20 +59,20 @@ names_ref_idx:      11
 [10] ref_idx=11 kind=1 voff=800 str="names"
 
 === Name Table (17 rows) ===
-[ 0] "nil" (off=44, len=3)
-[ 1] "lgl" (off=47, len=3)
-[ 2] "int" (off=50, len=3)
-[ 3] "dbl" (off=53, len=3)
-[ 4] "cplx" (off=56, len=4)
-[ 5] "chr" (off=60, len=3)
-[ 6] "raw" (off=63, len=3)
-[ 7] "alt" (off=66, len=3)
-[ 8] "s3" (off=69, len=2)
-[ 9] "s4" (off=71, len=2)
-[10] "expr" (off=73, len=4)
-[11] "env" (off=77, len=3)
-[12] "ns" (off=80, len=2)
-[13] "fn" (off=82, len=2)
-[14] "bc" (off=84, len=2)
-[15] "prim" (off=86, len=4)
-[16] "spec" (off=90, len=4)
+[ 0] "nil" (off=46, len=3)
+[ 1] "lgl" (off=49, len=3)
+[ 2] "int" (off=52, len=3)
+[ 3] "dbl" (off=55, len=3)
+[ 4] "cplx" (off=58, len=4)
+[ 5] "chr" (off=62, len=3)
+[ 6] "raw" (off=65, len=3)
+[ 7] "alt" (off=68, len=3)
+[ 8] "s3" (off=71, len=2)
+[ 9] "s4" (off=73, len=2)
+[10] "expr" (off=75, len=4)
+[11] "env" (off=79, len=3)
+[12] "ns" (off=82, len=2)
+[13] "fn" (off=84, len=2)
+[14] "bc" (off=86, len=2)
+[15] "prim" (off=88, len=4)
+[16] "spec" (off=92, len=4)

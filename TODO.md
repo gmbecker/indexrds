@@ -6,6 +6,7 @@
 
 ## Parser (`src/rdsipath.c`)
 - [ ] Support `TRUE`/`FALSE` (and optionally `true`/`false`) RHS literal aliases in `consume_value` for boolean index fields (`@@is_obj`, `@@is_s4`), mapping to `1`/`0` (unambiguous on the RHS of comparison operators since bare child names are not valid RHS values).
+- [ ] Decide on root path round-tripping: currently `"/."` addresses root while bare `"/"` fails with `RDSI_FORMAT_ERR` in `parse_path_step`, yet `print_resolved_rdsipath` and `rdsi_all_elt_paths` emit `"/"` for root—either accept bare `"/"` in `rdsipath_parse` or emit `"/."` for root.
 
 ## Traversal (`src/accessrds.c`)
 - [ ] Deduplicate cursors in `traverse_cursors` when a step can produce duplicate `elt_pos` matches — specifically:
@@ -27,6 +28,9 @@
   - **Disk-only option** (simplest): compress `seek_table.seek_data` as a single `compress2(..., Z_BEST_SPEED)` blob in `write_rdsi_file` / `uncompress()` in `read_rdsi_file` (leaving all metadata tables uncompressed and human-inspectable).
   - **In-memory option** (also cuts RAM on compressible files with small spans): secondary post-index compaction pass splitting `seek_table` into fixed-stride metadata rows + packed compressed-window pool, with on-the-fly `uncompress()` of the single 32 KiB window in `seek_zran` (~80 µs/seek).
 - [ ] **Convert `src/src_tests/gen_bgzf_fixtures.py` to R or bash** (or a built-in C `saveRDS_bgzf` / BGZF writer helper in `indexrds`) so generating BGZF test/benchmark fixtures has no Python dependency.
+
+## Display (`str_lite_index`)
+- [ ] Decide whether and how to truncate large attribute lists (`n_attrs > max_kids`) in `str_lite_index`: either plain head/tail `max_kids` truncation, or preserving a small flat whitelist of discoverable attributes (e.g., `class`, `dim`, `names`, `dimnames`, `row.names`, `levels`, `.Environment`, `package`) without introducing class/type-specific display logic.
 
 ## Testing & Fixtures
 - [ ] Create reproducible generator script(s) (e.g., `src/src_tests/gen_test_fixtures.R`) to recreate existing C test fixtures (`test.rds`, `grow_test.rds`, `lm_test.rds`, `str_dedup_test.rds`, `test_gz.rds`, `zran_multi_gz.rds`, `test_bgzf.rds`, `multi_bgzf.rds`, and `corrupt/*.rds`) or generate clean replacements from checked-in source.

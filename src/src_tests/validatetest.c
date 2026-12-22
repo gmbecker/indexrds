@@ -90,6 +90,19 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
         }
     }
 
+    if (index->class_ref_idx != RDSI_NO_IDX) {
+        if (index->class_ref_idx == 0 || index->class_ref_idx > index->ref_table.n_refs) {
+            snprintf(err_msg, err_msg_size, "class_ref_idx %" PRIu32 " out of range (n_refs=%" PRIu32 ")",
+                     index->class_ref_idx, index->ref_table.n_refs);
+            return 1;
+        }
+        if (index->ref_table.ref_table[index->class_ref_idx - 1].ref_kind != SYMSXP) {
+            snprintf(err_msg, err_msg_size, "class_ref_idx %" PRIu32 " does not point to SYMSXP",
+                     index->class_ref_idx);
+            return 1;
+        }
+    }
+
     /* 1. Validate ref_table */
     for (uint32_t i = 0; i < index->ref_table.n_refs; i++) {
         const rdsi_ref_row_t *rf = &index->ref_table.ref_table[i];
@@ -206,12 +219,12 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
         const rdsi_elt_row_t *r = &index->elt_table.elt_table[i];
 
         /* payload voffsets */
-        if (r->payload_start_voffset < index->header.data_start_voffset ||
-            r->payload_start_voffset > r->payload_end_voffset ||
-            r->payload_end_voffset > file_size) {
+        if (r->start_voffset < index->header.data_start_voffset ||
+            r->start_voffset > r->body_end_voffset ||
+            r->body_end_voffset > file_size) {
             snprintf(err_msg, err_msg_size,
                      "elt[%u] invalid payload voff [%" PRIu64 ", %" PRIu64 ") for file [%" PRIu64 ", %" PRIu64 "]",
-                     i, r->payload_start_voffset, r->payload_end_voffset,
+                     i, r->start_voffset, r->body_end_voffset,
                      index->header.data_start_voffset, file_size);
             ret = 1; goto done;
         }
@@ -234,7 +247,7 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
                 ret = 1; goto done;
             }
         } else {
-            if (r->parent_idx == RDSI_NO_IDX || r->parent_idx >= n_elts || r->parent_idx == i) {
+            if (!rdsi_valid_idx_0base(r->parent_idx, n_elts) || r->parent_idx == i) {
                 snprintf(err_msg, err_msg_size, "elt[%u] invalid parent_idx=%u (n_elts=%u)",
                          i, r->parent_idx, n_elts);
                 ret = 1; goto done;
@@ -249,7 +262,7 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
                          i, r->first_elt_idx, r->n_kids, n_elts);
                 ret = 1; goto done;
             }
-            offset prev_end = r->payload_start_voffset;
+            offset prev_end = r->start_voffset;
             for (uint32_t k = 0; k < r->n_kids; k++) {
                 uint32_t kid_idx = r->first_elt_idx + k;
                 const rdsi_elt_row_t *kid = &index->elt_table.elt_table[kid_idx];
@@ -269,17 +282,17 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
                     ret = 1; goto done;
                 }
                 elt_seen[kid_idx] = 1;
-                if (kid->payload_start_voffset < prev_end ||
-                    kid->payload_end_voffset > r->payload_end_voffset) {
+                if (kid->start_voffset < prev_end ||
+                    kid->body_end_voffset > r->body_end_voffset) {
                     snprintf(err_msg, err_msg_size,
                              "elt[%u] kid[%u]=elt[%u] voff [%" PRIu64 ", %" PRIu64 ") not monotonic within [%" PRIu64 ", %" PRIu64 ")",
-                             i, k, kid_idx, kid->payload_start_voffset, kid->payload_end_voffset,
-                             prev_end, r->payload_end_voffset);
+                             i, k, kid_idx, kid->start_voffset, kid->body_end_voffset,
+                             prev_end, r->body_end_voffset);
                     ret = 1; goto done;
                 }
-                prev_end = (kid->attrib_end_voffset != UINT64_MAX && kid->attrib_end_voffset > kid->payload_end_voffset)
+                prev_end = (kid->attrib_end_voffset != UINT64_MAX && kid->attrib_end_voffset > kid->body_end_voffset)
                            ? kid->attrib_end_voffset
-                           : kid->payload_end_voffset;
+                           : kid->body_end_voffset;
             }
         } else if (r->first_elt_idx != RDSI_NO_IDX) {
             snprintf(err_msg, err_msg_size, "elt[%u] n_kids=0 but first_elt_idx=%u", i, r->first_elt_idx);
@@ -314,8 +327,22 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
             ret = 1; goto done;
         }
 
-        /* interned names range & disjointness */
-        if (r->first_names_idx != RDSI_NO_IDX) {
+        /* interned names / class range & disjointness */
+        bool is_class_attr = (index->class_ref_idx != RDSI_NO_IDX &&
+                              r->attr_tag_ref_idx == index->class_ref_idx &&
+                              RDS_SXPTYPE(r->packed_flags) == STRSXP);
+        if (is_class_attr) {
+            if (r->first_class_idx != RDSI_NO_IDX) {
+                uint32_t n_classes = index->class_table.n_names;
+                if (r->length < 0 ||
+                    (uint64_t)r->first_class_idx + (uint64_t)r->length > n_classes) {
+                    snprintf(err_msg, err_msg_size,
+                             "elt[%u] class [%u, +%" PRId64 ") exceed n_classes=%u",
+                             i, r->first_class_idx, r->length, n_classes);
+                    ret = 1; goto done;
+                }
+            }
+        } else if (r->first_names_idx != RDSI_NO_IDX) {
             if (r->n_kids == 0 ||
                 (uint64_t)r->first_names_idx + r->n_kids > n_names) {
                 snprintf(err_msg, err_msg_size, "elt[%u] names [%u, +%u) exceed n_names=%u",
@@ -472,10 +499,10 @@ int main(void) {
           idx->elt_table.elt_table[0].first_names_idx = idx->name_table.n_names; },
         { idx->elt_table.elt_table[0].first_names_idx = saved_u32; });
 
-    TEST_MUTATION("payload_end_voffset > file_size",
-        { saved_off = idx->elt_table.elt_table[0].payload_end_voffset;
-          idx->elt_table.elt_table[0].payload_end_voffset = fsize + 1; },
-        { idx->elt_table.elt_table[0].payload_end_voffset = saved_off; });
+    TEST_MUTATION("body_end_voffset > file_size",
+        { saved_off = idx->elt_table.elt_table[0].body_end_voffset;
+          idx->elt_table.elt_table[0].body_end_voffset = fsize + 1; },
+        { idx->elt_table.elt_table[0].body_end_voffset = saved_off; });
 
     TEST_MUTATION("name string_pool out of bounds",
         { saved_off = idx->name_table.name_table[0].str_offset;
@@ -493,9 +520,9 @@ int main(void) {
         { idx->elt_table.elt_table[10].n_attrib = saved_u32; });
 
     TEST_MUTATION("non-monotonic child voffset",
-        { saved_off = idx->elt_table.elt_table[2].payload_start_voffset;
-          idx->elt_table.elt_table[2].payload_start_voffset = idx->elt_table.elt_table[1].payload_start_voffset; },
-        { idx->elt_table.elt_table[2].payload_start_voffset = saved_off; });
+        { saved_off = idx->elt_table.elt_table[2].start_voffset;
+          idx->elt_table.elt_table[2].start_voffset = idx->elt_table.elt_table[1].start_voffset; },
+        { idx->elt_table.elt_table[2].start_voffset = saved_off; });
 
     TEST_MUTATION("orphan name_table row",
         { saved_u32 = idx->elt_table.elt_table[0].first_names_idx;

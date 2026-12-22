@@ -284,8 +284,8 @@ typedef struct {
 } rdsi_ref_event_table_t;
 
 typedef struct {
-    offset payload_start_voffset; // start of root obj in RDS
-    offset payload_end_voffset;
+    offset start_voffset; // start of root obj in RDS
+    offset body_end_voffset;
     offset attrib_end_voffset; // for slicing into the serialized object
     int64_t length; //XLENGTH - R_xlen_t is signed int64
     uint32_t packed_flags; // SEXPTYPE and flags for this object
@@ -293,7 +293,10 @@ typedef struct {
     uint32_t first_attr_elt_idx;
     uint32_t n_attrib;
     uint32_t attr_tag_ref_idx;
-    uint32_t first_names_idx;
+    union {
+        uint32_t first_names_idx; // container rows: start index in name_table
+        uint32_t first_class_idx; // @class STRSXP attribute rows: start index in class_table
+    };
     uint32_t n_kids;
     uint32_t first_elt_idx;
     uint32_t parent_idx;
@@ -325,6 +328,11 @@ typedef struct {
     int64_t max_pool_nbytes; //growable array size
     uint8_t *pool;
 } rdsi_string_pool_t;
+
+typedef struct {
+    const char *ptr;
+    int32_t len;
+} rdsi_pool_slice_t;
 
 typedef struct {
     seek_mode_t seek_mode;
@@ -369,9 +377,11 @@ typedef struct rdsi_index {
     rdsi_ref_event_table_t ref_event_table;
     rdsi_elt_table_t elt_table;
     rdsi_name_table_t name_table;
+    rdsi_name_table_t class_table; // class vector entries (rows point into shared string_pool)
     rdsi_string_pool_t string_pool;
     rdsi_error_t first_error; // first_error.err_code == RDSI_SUCCESS (0) means no error
     uint32_t names_ref_idx; // index in ref table for "names" (RDSI_NO_IDX if not seen)
+    uint32_t class_ref_idx; // index in ref table for "class" (RDSI_NO_IDX if not seen)
     char *filename; // target RDS/RDA file path
     string_hash_table_t string_hash_table;
 } rdsi_index_t;
@@ -462,7 +472,9 @@ rdsi_return_t read_rdsi_file(FILE *fp, const char *target_filename, rdsi_index_t
 
 rdsi_index_t * build_rdsi_index(rdsi_input_t *stream);
 void free_rdsi_index(rdsi_index_t *rdsi);
-rdsi_return_t rdsi_check_freshness(const rdsi_index_t *index);
+rdsi_return_t rdsi_index_freshness(const rdsi_index_t *index);
+rdsi_return_t rdsi_check_index_stream(const rdsi_index_t *index, const rdsi_input_t *stream);
+rdsi_return_t rdsi_check_freshness(const rdsi_index_t *index, const char *filename);
 
 rdsi_return_t build_zran_index(const char *gzfile, rdsi_seek_table_t *seek_table);
 rdsi_return_t build_bgzf_index(const char *bgzffile, rdsi_seek_table_t *seek_table);
@@ -476,6 +488,8 @@ rdsi_return_t seek_bgzf(void *rdsi_in, offset n);
 rdsi_return_t read_u32(rdsi_input_t *stream, uint32_t *out);
 rdsi_return_t read_i32(rdsi_input_t *stream, int32_t *out);
 rdsi_return_t read_u64(rdsi_input_t *stream, uint64_t *out);
+void decode_int32_block(void *buf, size_t n, serial_mode_t mode);
+void decode_int64_block(void *buf, size_t n, serial_mode_t mode);
 rdsi_return_t read_r_xlen_t(rdsi_input_t *stream, rdsi_index_t *rdsi, R_xlen_t *r_xlen_out);
 
 offset rdsi_pool_reserve(rdsi_string_pool_t *pool, int64_t nbytes);
@@ -610,6 +624,7 @@ typedef enum {
 // -----------------------------
     // string valued
     PRED_TYPE = 140,
+    PRED_CLASS = 141,
     // new string valued index fields to be added here
     // when supported
     // PRED_ATTRIB_STR = 150,
@@ -697,16 +712,24 @@ typedef struct {
   rdsi_input_t *stream;
 } rdsi_extractor_t;
 
+void rdsi_set_seek_table(rdsi_index_t *index, rdsi_input_t *stream);
 rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
                              uint32_t elt_idx, rdsi_extractor_t *extractor);
 rdsi_return_t rdsi_read_redir_stream(rdsi_extractor_t *extractor, uint8_t *out,
                                      size_t nbytes, size_t *n_read_out);
 rdsi_return_t rdsi_write_subobj_file(rdsi_extractor_t *extractor,
                                      const char *fname);
-void str_lite_index(rdsi_index_t *index, uint32_t elt_idx, uint32_t max_depth,
-                    uint32_t max_kids, FILE *out);
+rdsi_return_t rdsi_all_elt_paths(rdsi_index_t *index, rdsi_string_pool_t *pool_out);
+int format_elt_label(const rdsi_index_t *index, uint32_t elt_idx,
+                     bool path_style, char *buf, size_t buf_cap);
+rdsi_return_t str_lite_index(rdsi_index_t *index, uint32_t elt_idx,
+                             uint32_t max_depth, uint32_t max_kids,
+                             rdsi_string_pool_t *out);
+rdsi_return_t str_lite_rdsipath(rdsi_index_t *index, const char *rdsipath,
+                                uint32_t max_depth, uint32_t max_kids,
+                                rdsi_string_pool_t *out);
 void free_extractor(rdsi_extractor_t *extractor);
-
+rdsi_return_t rdsi_extract_atomic_data(rdsi_index_t *index, rdsi_input_t *stream, offset elt_idx, offset idx_in_data, offset vec_elts_to_read, void *buff, offset *nbytes_buff);
 
 typedef struct {
     const char *name;
@@ -723,6 +746,7 @@ typedef struct {
 static const rdsi_pred_comparable_t COMPARABLE_PRED_NAMES[] = {
     RDSI_MAKE_COMPARABLE_PRED("length", PRED_LENGTH),
     RDSI_MAKE_COMPARABLE_PRED("type", PRED_TYPE),
+    RDSI_MAKE_COMPARABLE_PRED("class", PRED_CLASS),
     RDSI_MAKE_COMPARABLE_PRED("n_kids", PRED_N_KIDS),
     RDSI_MAKE_COMPARABLE_PRED("n_attrib", PRED_N_ATTRIB),
     RDSI_MAKE_COMPARABLE_PRED("nbytes", PRED_NBYTES),
@@ -783,6 +807,112 @@ static inline void *rdsi_grow_array(void *array, uint64_t curused, uint64_t curm
     *newmax_out = newmax;
     *err_out = RDSI_SUCCESS;
     return new_array;
+}
+
+// Returns the uncompressed byte offset of element 0 for a vector SEXP
+// (4-byte packed_flags + 4-byte int32 length, or + 12-byte long-vector R_xlen_t).
+static inline offset rdsi_vector_payload_start(rdsi_elt_row_t elt_row) {
+    return elt_row.start_voffset + ((elt_row.length > INT32_MAX) ? 16u : 8u);
+}
+
+// maybe add more contiguous block-in-rds types here later
+#define RDSI_ATOMIC_EXTRACTABLE(type) ((type) == INTSXP || (type) == LGLSXP || (type) == REALSXP)
+
+static inline uint32_t rdsi_atomic_elt_size(int sexptype) {
+  switch(sexptype) {
+    case INTSXP: return sizeof(int);
+    case LGLSXP: return sizeof(int);
+    case REALSXP: return sizeof(double);
+    default: return UINT32_MAX;
+  }
+  return UINT32_MAX; //never reached
+}
+
+static inline bool rdsi_valid_idx_0base(uint32_t idx, uint32_t n) {
+    return idx != RDSI_NO_IDX && idx < n;
+}
+
+static inline bool rdsi_valid_idx_1base(uint32_t idx, uint32_t n) {
+    return idx != RDSI_NO_IDX && idx > 0 && idx <= n;
+}
+
+static inline bool rdsi_valid_pool_slice(offset pool_off, int32_t nbytes,
+                                      int64_t pool_nbytes) {
+    if (pool_off == UINT64_MAX || nbytes < 0 || pool_nbytes < 0)
+        return false;
+    uint64_t pool_sz = (uint64_t)pool_nbytes;
+    return pool_off <= pool_sz && (uint64_t)nbytes <= pool_sz - pool_off;
+}
+
+// Caller must ensure index != NULL, elt_idx is valid (0-based), and
+// elt_row.attr_tag_ref_idx is valid (1-based) in index->ref_table.
+static inline rdsi_pool_slice_t rdsi_lookup_attr_name(const rdsi_index_t *index,
+                                                      uint32_t elt_idx) {
+    rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
+    rdsi_ref_row_t tag_ref =
+        index->ref_table.ref_table[elt_row.attr_tag_ref_idx - 1];
+    if (tag_ref.str_nbytes <= 0 ||
+        !rdsi_valid_pool_slice(tag_ref.str_pool_offset, tag_ref.str_nbytes,
+                               index->string_pool.pool_nbytes))
+        return (rdsi_pool_slice_t){NULL, 0};
+    return (rdsi_pool_slice_t){
+        (const char *)(index->string_pool.pool + tag_ref.str_pool_offset),
+        tag_ref.str_nbytes};
+}
+
+// Caller must ensure index != NULL, elt_idx is valid (0-based), and
+// elt_row.parent_idx is valid (0-based) in index->elt_table.
+static inline rdsi_pool_slice_t rdsi_lookup_elt_name(const rdsi_index_t *index,
+                                                     uint32_t elt_idx) {
+    rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
+    rdsi_elt_row_t parent_row = index->elt_table.elt_table[elt_row.parent_idx];
+    if (parent_row.first_names_idx == RDSI_NO_IDX ||
+        parent_row.first_elt_idx == RDSI_NO_IDX ||
+        elt_idx < parent_row.first_elt_idx)
+        return (rdsi_pool_slice_t){NULL, 0};
+    uint32_t name_idx =
+        parent_row.first_names_idx + (elt_idx - parent_row.first_elt_idx);
+    if (!rdsi_valid_idx_0base(name_idx, index->name_table.n_names))
+        return (rdsi_pool_slice_t){NULL, 0};
+    rdsi_name_row_t name_row = index->name_table.name_table[name_idx];
+    if (name_row.str_nbytes <= 0 ||
+        !rdsi_valid_pool_slice(name_row.str_offset, name_row.str_nbytes,
+                               index->string_pool.pool_nbytes))
+        return (rdsi_pool_slice_t){NULL, 0};
+    return (rdsi_pool_slice_t){
+        (const char *)(index->string_pool.pool + name_row.str_offset),
+        name_row.str_nbytes};
+}
+
+// Caller must ensure index != NULL and elt_idx is valid (0-based) in index->elt_table.
+// Returns pointer into index->class_table.name_table and writes element count to *n_out,
+// or returns NULL with *n_out = 0 if the element has no interned @class STRSXP attribute.
+static inline const rdsi_name_row_t *rdsi_lookup_elt_class(const rdsi_index_t *index,
+                                                           uint32_t elt_idx,
+                                                           uint32_t *n_out) {
+    if (n_out) *n_out = 0;
+    if (index->class_ref_idx == RDSI_NO_IDX) return NULL;
+    rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
+    if (elt_row.n_attrib == 0 || elt_row.first_attr_elt_idx == RDSI_NO_IDX)
+        return NULL;
+    for (uint32_t k = 0; k < elt_row.n_attrib; k++) {
+        uint32_t attr_idx = elt_row.first_attr_elt_idx + k;
+        if (!rdsi_valid_idx_0base(attr_idx, index->elt_table.n_elts))
+            return NULL;
+        rdsi_elt_row_t attr_row = index->elt_table.elt_table[attr_idx];
+        if (attr_row.attr_tag_ref_idx != index->class_ref_idx)
+            continue;
+        if (RDS_SXPTYPE(attr_row.packed_flags) != STRSXP ||
+            attr_row.first_class_idx == RDSI_NO_IDX || attr_row.length <= 0 ||
+            attr_row.length > (int64_t)index->class_table.n_names)
+            return NULL;
+        uint32_t n = (uint32_t)attr_row.length;
+        if ((uint64_t)attr_row.first_class_idx + n > index->class_table.n_names)
+            return NULL;
+        if (n_out) *n_out = n;
+        return index->class_table.name_table + attr_row.first_class_idx;
+    }
+    return NULL;
 }
 
 #define RDSI_MAX_FOR_TYPE(x) _Generic((x), \

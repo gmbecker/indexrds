@@ -16,7 +16,8 @@ static int compare_indexes(const rdsi_index_t *a, const rdsi_index_t *b, char *e
         a->header.format_write_vers != b->header.format_write_vers ||
         a->header.min_read_vers != b->header.min_read_vers ||
         a->header.data_start_voffset != b->header.data_start_voffset ||
-        a->names_ref_idx != b->names_ref_idx) {
+        a->names_ref_idx != b->names_ref_idx ||
+        a->class_ref_idx != b->class_ref_idx) {
         snprintf(err, err_sz, "header scalar mismatch");
         return 1;
     }
@@ -58,6 +59,13 @@ static int compare_indexes(const rdsi_index_t *a, const rdsi_index_t *b, char *e
          memcmp(a->name_table.name_table, b->name_table.name_table,
                 a->name_table.n_names * sizeof(rdsi_name_row_t)) != 0)) {
         snprintf(err, err_sz, "name_table mismatch");
+        return 1;
+    }
+    if (a->class_table.n_names != b->class_table.n_names ||
+        (a->class_table.n_names > 0 &&
+         memcmp(a->class_table.name_table, b->class_table.name_table,
+                a->class_table.n_names * sizeof(rdsi_name_row_t)) != 0)) {
+        snprintf(err, err_sz, "class_table mismatch");
         return 1;
     }
     if (a->string_pool.pool_nbytes != b->string_pool.pool_nbytes ||
@@ -165,7 +173,7 @@ static int test_roundtrip_file(const char *rds_path) {
 
     char err[128] = {0};
     int cmp = compare_indexes(orig, reloaded, err, sizeof(err));
-    rdsi_return_t fresh = rdsi_check_freshness(reloaded);
+    rdsi_return_t fresh = rdsi_index_freshness(reloaded);
     free_rdsi_index(orig);
     free_rdsi_index(reloaded);
 

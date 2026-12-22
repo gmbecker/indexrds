@@ -415,6 +415,30 @@ static rdsi_return_t pred_string_comp(rdsi_index_t *index, uint32_t elt_idx,
         *out = (pred.op == PATHEQUAL && cmpres == 0) ||
                (pred.op == PATHNEQUAL && cmpres != 0);
         return RDSI_SUCCESS;
+    } else if (pred.cmp_field == PRED_CLASS) {
+        uint32_t n_cls = 0;
+        const rdsi_name_row_t *cls_rows = rdsi_lookup_elt_class(index, elt_idx, &n_cls);
+        bool matched = false;
+        const char *rhs = path.stream + pred.rhs.start;
+        for (uint32_t i = 0; i < n_cls; i++) {
+            rdsi_name_row_t row = cls_rows[i];
+            // Skip NA_character_ (str_nbytes == -1) so it never matches.
+            if (row.str_nbytes < 0 || (uint32_t)row.str_nbytes != val_len)
+                continue;
+            if (val_len == 0) {
+                matched = true;
+                break;
+            }
+            if (!rdsi_valid_pool_slice(row.str_offset, row.str_nbytes,
+                                       index->string_pool.pool_nbytes))
+                continue;
+            if (memcmp(index->string_pool.pool + row.str_offset, rhs, val_len) == 0) {
+                matched = true;
+                break;
+            }
+        }
+        *out = (pred.op == PATHEQUAL) ? matched : !matched;
+        return RDSI_SUCCESS;
     } // additional future supported string fields/attrs  add else if's here
     return RDSI_FORMAT_ERR;
 }
@@ -425,7 +449,7 @@ static inline int64_t elt_field_attrib_val(rdsi_index_t *index, uint32_t elt_idx
         case PRED_LENGTH:    return (int64_t) elt_row.length;
         case PRED_N_KIDS:    return (int64_t) elt_row.n_kids;
         case PRED_N_ATTRIB:  return (int64_t) elt_row.n_attrib;
-        case PRED_NBYTES:    return (int64_t) (elt_row.payload_end_voffset - elt_row.payload_start_voffset);
+        case PRED_NBYTES:    return (int64_t) (elt_row.body_end_voffset - elt_row.start_voffset);
         case PRED_IS_OBJ:    return (int64_t) (RDS_ISOBJ(elt_row.packed_flags));
         case PRED_IS_S4:     return (int64_t) (RDS_ISS4(elt_row.packed_flags));
         default:
@@ -455,4 +479,41 @@ static rdsi_return_t pred_bool_comp(rdsi_index_t *index, uint32_t elt_idx, rdsip
     return pred_num_comp(index, elt_idx, pred, out);
 }
 
+//get the list of valid element aboslute rdripath addresses (no wildcares)
+static rdsi_return_t all_elt_paths_inner(rdsi_index_t *index, uint32_t cur_idx, rdsi_string_pool_t *path_pool, int64_t path_in_nbytes, char *path_scratch);
+
+rdsi_return_t rdsi_all_elt_paths(rdsi_index_t *index, rdsi_string_pool_t *pool_out) {
+  if (!pool_out || !index) return RDSI_UNSUPPORTED_ERR;
+  if (index->elt_table.n_elts == 0) return RDSI_FORMAT_ERR;
+  offset out;
+  RDSI_RET_ON_ERR(rdsi_pool_append(pool_out, "/", 2, &out));
+  rdsi_elt_row_t root_row = index->elt_table.elt_table[0];
+  char scratch[4096]; // maximum allowed path length
+  for (uint32_t i = 0; i < root_row.n_kids; i++) {
+    RDSI_RET_ON_ERR(all_elt_paths_inner(index, root_row.first_elt_idx + i, pool_out, 0, scratch));
+  }
+  return RDSI_SUCCESS;
+}
+
+static rdsi_return_t all_elt_paths_inner(rdsi_index_t *index, uint32_t cur_idx, rdsi_string_pool_t *path_pool, int64_t path_in_nbytes, char *path_scratch) {
+  if (!rdsi_valid_idx_0base(cur_idx, index->elt_table.n_elts))  return RDSI_FORMAT_ERR;
+  rdsi_elt_row_t elt_row = index->elt_table.elt_table[cur_idx];
+
+  // we don't need to re-zero path_scratch because we always want the first k bytes
+  // and we track k, don't care about garbage after we stop
+  // format_elt_label with path_style=true already emits the leading '/'.
+  int fmtret = format_elt_label(index, cur_idx, true,
+                                path_scratch + path_in_nbytes,
+                                (size_t)(4096 - path_in_nbytes));
+  if (fmtret < 0 || (int64_t)fmtret >= 4096 - path_in_nbytes)
+    return RDSI_FORMAT_ERR;
+  offset out;
+  int64_t next_len = path_in_nbytes + (int64_t)fmtret;
+  path_scratch[next_len] = '\0';
+  RDSI_RET_ON_ERR(rdsi_pool_append(path_pool, path_scratch, next_len + 1, &out));
+  for (uint32_t i = 0; i < elt_row.n_kids; i++) {
+    RDSI_RET_ON_ERR(all_elt_paths_inner(index, elt_row.first_elt_idx + i, path_pool, next_len, path_scratch));
+  }
+  return RDSI_SUCCESS;
+}
 

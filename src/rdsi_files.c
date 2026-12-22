@@ -83,10 +83,12 @@ rdsi_return_t write_rdsi_file(rdsi_index_t *index, FILE *fp) {
 
     RDSI_RET_ON_ERR(write_header_block(&index->header, fp));
     RDSI_WRITE_FIELD(index, names_ref_idx, fp);
+    RDSI_WRITE_FIELD(index, class_ref_idx, fp);
     RDSI_WRITE_ARRAY_FIELD(&index->ref_table, ref_table, n_refs, fp);
     RDSI_WRITE_ARRAY_FIELD(&index->ref_event_table, events, n_events, fp);
     RDSI_WRITE_ARRAY_FIELD(&index->elt_table, elt_table, n_elts, fp);
     RDSI_WRITE_ARRAY_FIELD(&index->name_table, name_table, n_names, fp);
+    RDSI_WRITE_ARRAY_FIELD(&index->class_table, name_table, n_names, fp);
     RDSI_WRITE_ARRAY_FIELD(&index->string_pool, pool, pool_nbytes, fp);
     RDSI_RET_ON_ERR(write_seek_table(&index->seek_table, fp));
     return RDSI_SUCCESS;
@@ -156,6 +158,7 @@ static rdsi_return_t read_seek_table(rdsi_seek_table_t *st, FILE *fp) {
 static rdsi_return_t read_rdsi_body(rdsi_index_t *index, FILE *fp) {
     RDSI_RET_ON_ERR(read_header_block(&index->header, fp));
     RDSI_READ_FIELD(index, names_ref_idx, fp);
+    RDSI_READ_FIELD(index, class_ref_idx, fp);
 
     RDSI_READ_ARRAY_FIELD(&index->ref_table, ref_table, n_refs, fp);
     index->ref_table.max_n_refs = index->ref_table.n_refs;
@@ -168,6 +171,9 @@ static rdsi_return_t read_rdsi_body(rdsi_index_t *index, FILE *fp) {
 
     RDSI_READ_ARRAY_FIELD(&index->name_table, name_table, n_names, fp);
     index->name_table.max_n_names = index->name_table.n_names;
+
+    RDSI_READ_ARRAY_FIELD(&index->class_table, name_table, n_names, fp);
+    index->class_table.max_n_names = index->class_table.n_names;
 
     RDSI_READ_ARRAY_FIELD(&index->string_pool, pool, pool_nbytes, fp);
     index->string_pool.max_pool_nbytes = index->string_pool.pool_nbytes;

@@ -48,6 +48,38 @@ static int check_error(rdsi_index_t *index, const char *label, const char *path_
     return ok ? 0 : 1;
 }
 
+static int check_class_vec(const rdsi_index_t *index, const char *label,
+                           uint32_t elt_idx, const char *const *exp,
+                           uint32_t exp_n) {
+    uint32_t n_cls = 0;
+    const rdsi_name_row_t *rows = rdsi_lookup_elt_class(index, elt_idx, &n_cls);
+    int ok = (n_cls == exp_n) && ((exp_n == 0) ? (rows == NULL) : (rows != NULL));
+    if (ok) {
+        for (uint32_t i = 0; i < exp_n; i++) {
+            rdsi_name_row_t r = rows[i];
+            if (!exp[i]) {
+                if (r.str_nbytes != -1) { ok = 0; break; }
+            } else {
+                size_t elen = strlen(exp[i]);
+                if (r.str_nbytes < 0 || (size_t)r.str_nbytes != elen ||
+                    (elen > 0 &&
+                     (!rdsi_valid_pool_slice(r.str_offset, r.str_nbytes,
+                                             index->string_pool.pool_nbytes) ||
+                      memcmp(index->string_pool.pool + r.str_offset, exp[i], elen) != 0))) {
+                    ok = 0;
+                    break;
+                }
+            }
+        }
+    }
+    if (ok) {
+        printf("[PASS] %-30s  elt=%u -> %u class(es)\n", label, elt_idx, n_cls);
+    } else {
+        printf("[FAIL] %-30s  elt=%u got %u class(es), exp %u\n", label, elt_idx, n_cls, exp_n);
+    }
+    return ok ? 0 : 1;
+}
+
 #define RUN_Q(idx, label, path, ...) do { \
     const uint32_t exp_[] = { __VA_ARGS__ }; \
     if (check_query((idx), (label), (path), exp_, (uint32_t)(sizeof(exp_)/sizeof(exp_[0]))) == 0) \
@@ -186,8 +218,39 @@ int main(void) {
     RUN_Q(idx1, "chained [][] non-term/@a",    "/*[@@is_obj = 1][@@n_attrib >= 2]/@a",   20);
     RUN_Q(idx1, "chained [or][cmp]",           "/*[@@type = 'INTSXP' or @@type = 'S4SXP'][@@is_obj = 1]", 9, 10);
 
+    /* Class interning & rdsi_lookup_elt_class */
+    {
+        const char *exp_s3[] = { "k" };
+        const char *exp_s4[] = { "S" };
+        if (check_class_vec(idx1, "class_table /s3", 9, exp_s3, 1) == 0) passed++; else failed++;
+        if (check_class_vec(idx1, "class_table /s4", 10, exp_s4, 1) == 0) passed++; else failed++;
+        if (check_class_vec(idx1, "class_table /int (none)", 3, NULL, 0) == 0) passed++; else failed++;
+        if (idx1->class_table.n_names == 2) {
+            printf("[PASS] %-30s  n_classes=2\n", "class_table count (test.rds)");
+            passed++;
+        } else {
+            printf("[FAIL] %-30s  got n_classes=%u exp 2\n", "class_table count (test.rds)",
+                   idx1->class_table.n_names);
+            failed++;
+        }
+    }
+
+    /* @@class predicates (inherits / !inherits semantics) */
+    RUN_Q(idx1, "cmp @@class = 'k'",           "/*[@@class = 'k']",                       9);
+    RUN_Q(idx1, "cmp @@class = 'S'",           "/*[@@class = 'S']",                       10);
+    RUN_EMPTY(idx1, "cmp @@class = 'nope'",    "/*[@@class = 'nope']");
+    RUN_Q(idx1, "cmp @@class != 'k' (incl no)", "/*[@@class != 'k']",                     1,2,3,4,5,6,7,8,10,11,12,13,14,15,16,17);
+    RUN_Q(idx1, "cmp @class and @@class != 'k'","/*[@class and @@class != 'k']",           10);
+    RUN_Q(idx1, "cmp @@class or @@class",      "/*[@@class = 'k' or @@class = 'S']",      9, 10);
+    RUN_Q(idx1, "cmp non-term @@class/@a",     "/*[@@class = 'S']/@a",                    20);
+    RUN_Q(idx1, "cmp non-term @@class/@pkg",   "/*[@@class = 'S']/@class/@package",       19);
+    RUN_Q(idx1, "cmp root // @@class = 'k'",   "//*[@@class = 'k']",                      9);
+    RUN_Q(idx1, "cmp chained [@@class][type]", "/*[@@class = 'S'][@@type = 'S4SXP']",     10);
+
     /* Expected failures — disallowed fields, types, and operators */
     RUN_ERR(idx1, "ERR: unknown @@ field",     "/*[@@bogus = 1]");
+    RUN_ERR(idx1, "ERR: @@class > operator",   "/*[@@class > 'k']");
+    RUN_ERR(idx1, "ERR: @@class num rhs",      "/*[@@class = 1]");
     RUN_ERR(idx1, "ERR: @class comparison",    "/*[@class = 'foo']");
     RUN_ERR(idx1, "ERR: single-@ @length cmp", "/*[@length = 2]");
     RUN_ERR(idx1, "ERR: bare child cmp",       "/*[int = 2]");

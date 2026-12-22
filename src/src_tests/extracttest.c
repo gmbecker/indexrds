@@ -108,23 +108,17 @@ static int verify_chunked_matches_file(rdsi_extractor_t *ext, const char *file_p
 
 static char *capture_str_lite(rdsi_index_t *index, uint32_t elt_idx,
                               uint32_t max_depth, uint32_t max_kids) {
-    FILE *fp = tmpfile();
-    if (!fp) return NULL;
-    str_lite_index(index, elt_idx, max_depth, max_kids, fp);
-    fflush(fp);
-    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
-    long sz = ftell(fp);
-    if (sz < 0) { fclose(fp); return NULL; }
-    rewind(fp);
-    char *buf = calloc((size_t)sz + 1, 1);
-    if (!buf) { fclose(fp); return NULL; }
-    if (sz > 0 && fread(buf, 1, (size_t)sz, fp) != (size_t)sz) {
-        free(buf);
-        fclose(fp);
+    rdsi_string_pool_t out_buf = {0};
+    if (str_lite_index(index, elt_idx, max_depth, max_kids, &out_buf) != RDSI_SUCCESS) {
+        rdsi_pool_free(&out_buf);
         return NULL;
     }
-    fclose(fp);
-    return buf;
+    offset off;
+    if (rdsi_pool_append(&out_buf, "", 1, &off) != RDSI_SUCCESS) {
+        rdsi_pool_free(&out_buf);
+        return NULL;
+    }
+    return (char *)out_buf.pool;
 }
 
 static size_t count_substr(const char *haystack, const char *needle) {
@@ -303,10 +297,15 @@ static int run_str_dump(const char *rds_path, uint32_t max_depth, uint32_t max_k
         free_rdsi_input(stream);
         return 1;
     }
-    str_lite_index(index, 0, max_depth, max_kids, stdout);
+    rdsi_string_pool_t out_buf = {0};
+    rdsi_return_t rc = str_lite_index(index, 0, max_depth, max_kids, &out_buf);
+    if (rc == RDSI_SUCCESS && out_buf.pool_nbytes > 0) {
+        fwrite(out_buf.pool, 1, (size_t)out_buf.pool_nbytes, stdout);
+    }
+    rdsi_pool_free(&out_buf);
     free_rdsi_index(index);
     free_rdsi_input(stream);
-    return 0;
+    return (rc == RDSI_SUCCESS) ? 0 : 1;
 }
 
 int main(int argc, char **argv) {

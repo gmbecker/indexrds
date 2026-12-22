@@ -2,15 +2,17 @@
 set -euo pipefail
 
 keep_outputs=0
+compile_only=0
 for arg in "$@"; do
     case "$arg" in
         --keep-outputs) keep_outputs=1 ;;
+        --compile-only) compile_only=1 ;;
         -h|--help)
-            echo "Usage: $0 [--keep-outputs]"
+            echo "Usage: $0 [--keep-outputs] [--compile-only]"
             exit 0
             ;;
         *)
-            echo "Unknown argument: $arg (expected --keep-outputs)" >&2
+            echo "Unknown argument: $arg (expected --keep-outputs or --compile-only)" >&2
             exit 2
             ;;
     esac
@@ -39,6 +41,16 @@ cc $CFLAGS src/src_tests/pathtest.c     $LINK_FLAGS -o src/src_tests/bin/pathtes
 cc $CFLAGS src/src_tests/accesstest.c   $LINK_FLAGS -o src/src_tests/bin/accesstest
 cc $CFLAGS src/src_tests/extracttest.c  $LINK_FLAGS -o src/src_tests/bin/extracttest
 cc $CFLAGS src/src_tests/rdsifiletest.c $LINK_FLAGS -o src/src_tests/bin/rdsifiletest
+
+if [ "$compile_only" -eq 1 ]; then
+    OUT="src/src_tests/bin/rdsi_str" ./src/cli/build.sh
+    echo "Compile-only check passed."
+    if [ "$keep_outputs" -eq 0 ]; then
+        rm -f src/indexrds.o src/rdsipath.o src/accessrds.o src/extractrds.o src/rdsi_files.o src/index_compressed.o
+        rm -rf src/src_tests/bin
+    fi
+    exit 0
+fi
 
 echo ""
 echo "=== 1. Valid RDS indexing tests (EOF, 0 errors, exact table contents) ==="
@@ -282,7 +294,37 @@ echo ""
 echo "=== 8. .rdsi file persistence round-trip & corruption tests ==="
 ./src/src_tests/bin/rdsifiletest
 
-if [ "$corrupt_fail" -ne 0 ] || [ "$extract_fail" -ne 0 ]; then
+echo ""
+echo "=== 9. Standalone rdsi_str CLI tests ==="
+cli_fail=0
+OUT="src/src_tests/bin/rdsi_str" ./src/cli/build.sh
+cli_out="src/src_tests/bin/rdsi_str.out"
+if ./src/src_tests/bin/rdsi_str -d 10 -k 0 src/src_tests/data/test.rds > "$cli_out" && \
+   diff -u src/src_tests/data/str_test_rds.expected "$cli_out"; then
+    printf '[PASS] rdsi_str test.rds matches str_test_rds.expected\n'
+else
+    printf '[FAIL] rdsi_str test.rds output mismatch or non-zero exit\n'
+    cli_fail=$((cli_fail + 1))
+fi
+rm -f "$cli_out"
+
+if ./src/src_tests/bin/rdsi_str -d 1 -p '/*[@class]' src/src_tests/data/test.rds > "$cli_out" && \
+   diff -u src/src_tests/data/str_test_wildcard.expected "$cli_out"; then
+    printf '[PASS] rdsi_str wildcard -p /*[@class] matches str_test_wildcard.expected\n'
+else
+    printf '[FAIL] rdsi_str wildcard -p /*[@class] output mismatch or non-zero exit\n'
+    cli_fail=$((cli_fail + 1))
+fi
+rm -f "$cli_out"
+
+if ./src/src_tests/bin/rdsi_str src/src_tests/data/corrupt/01_bad_header_mode.rds > /dev/null 2>&1; then
+    printf '[FAIL] rdsi_str corrupt RDS unexpectedly exited 0\n'
+    cli_fail=$((cli_fail + 1))
+else
+    printf '[PASS] rdsi_str rejects corrupt RDS with non-zero exit\n'
+fi
+
+if [ "$corrupt_fail" -ne 0 ] || [ "$extract_fail" -ne 0 ] || [ "$cli_fail" -ne 0 ]; then
     exit 1
 fi
 
