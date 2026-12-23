@@ -532,6 +532,8 @@ static inline const char *stale_idx_msg(rdsi_return_t code) {
     return "[STALE INDEX (file size mismatch) - contents omitted]\n";
   case RDSI_STALE_MTIME:
     return "[STALE INDEX (file mtime mismatch) - contents omitted]\n";
+  case RDSI_STALE_FPRINT:
+    return "[STALE INDEX (file fingerprint mismatch) - contents omitted]\n";
   case RDSI_READ_ERR:
     return "[STALE INDEX (target file unreadable or missing) - contents omitted]\n";
   default:

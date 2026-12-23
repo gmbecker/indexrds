@@ -12,6 +12,7 @@ static int compare_indexes(const rdsi_index_t *a, const rdsi_index_t *b, char *e
         memcmp(a->header.magic, b->header.magic, 5) != 0 ||
         a->header.target_size != b->header.target_size ||
         a->header.target_mtime != b->header.target_mtime ||
+        a->header.target_crc != b->header.target_crc ||
         a->header.serial_format_vers != b->header.serial_format_vers ||
         a->header.format_write_vers != b->header.format_write_vers ||
         a->header.min_read_vers != b->header.min_read_vers ||
@@ -272,7 +273,10 @@ int main(void) {
         "src/src_tests/data/test_gz.rds",
         "src/src_tests/data/zran_multi_gz.rds",
         "src/src_tests/data/test_bgzf.rds",
-        "src/src_tests/data/multi_bgzf.rds"
+        "src/src_tests/data/multi_bgzf.rds",
+        "src/src_tests/data/test.RData",
+        "src/src_tests/data/test_v2.rds",
+        "src/src_tests/data/test_v2.RData"
     };
     for (size_t i = 0; i < sizeof(fixtures) / sizeof(fixtures[0]); i++) {
         if (test_roundtrip_file(fixtures[i]) == 0) passed++;
@@ -418,7 +422,7 @@ int main(void) {
        + format_write_vers(4) + min_read_vers(4) + data_start_voffset(8) = 59 bytes */
     memcpy(mut, good_bytes, (size_t)base_len);
     int32_t neg_len = -5;
-    memcpy(mut + 59, &neg_len, sizeof(neg_len));
+    memcpy(mut + 63, &neg_len, sizeof(neg_len));
     if (test_corrupt_case("negative encod_str_bytes", mut, (size_t)base_len, RDSI_FORMAT_ERR) == 0) passed++; else failed++;
 
     /* 3f. write_rdsi_file rejects an errored index */

@@ -29,6 +29,7 @@ static rdsi_return_t ref_row_add(rdsi_index_t *index, rdsi_ref_row_t *new_row, u
 static rdsi_return_t elt_reserve_rows(rdsi_index_t *index, uint64_t nrows, uint32_t curstart, uint32_t *start_idx_out);
 static rdsi_return_t elt_row_add(rdsi_index_t *index, rdsi_elt_row_t *newrow, uint32_t idx);
 static rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index, bool capture_names, uint32_t *name_idx_out, bool index_attrs, uint32_t parent_idx, uint32_t *first_attr_idx_out, uint32_t *n_attrs_out);
+static rdsi_return_t read_rdata_root(rdsi_input_t *stream, rdsi_index_t *index, uint32_t root_idx);
 static rdsi_return_t read_item(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx, uint32_t parent_idx, bool skip);
 static rdsi_return_t read_item_content(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx, uint32_t parent_idx, bool skip, offset start_voffset, uint32_t packed_flags, rdsi_elt_row_t *row_out);
 static rdsi_return_t consume_refsxp(rdsi_input_t *stream, rdsi_index_t *index, rdsi_elt_row_t *new_row);
@@ -97,7 +98,6 @@ static rdsi_return_t detect_seek_mode(FILE *fp, seek_mode_t *mode_out) {
 rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode_t file_type, offset zran_span) {
     if (!filename) return NULL;
     size_t fname_len = strlen(filename);
-    if (fname_len < 4) return NULL; // fix this somehow later
 
     rdsi_input_t *stream = calloc(1, sizeof(rdsi_input_t));
     if (!stream) return NULL;
@@ -122,12 +122,7 @@ rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode_t file_type, o
         return NULL;
     }
     memcpy(stream->filename, filename, fname_len + 1);
-    const char *ext = filename + fname_len - 4; // loooking for .rds
-    if (strcmp(ext, ".rds") == 0) {
-        stream->file_type = rds;
-    } else { // assume anything thats not an rds is an rda
-        stream->file_type = rda;
-    }
+    stream->file_type = rds; // refined from magic bytes in read_header_rdsi
     stream->mode = file_type;
     switch (file_type) {
         case raw: {
@@ -348,7 +343,11 @@ rdsi_index_t *build_rdsi_index(rdsi_input_t *stream) {
         } else {
             // begin parsing contents. records first error on index so
             // we unconditionally return index after this
-            read_item(stream, index, elt_index, RDSI_NO_IDX, false);
+            if (index->header.serial_type == rda) {
+                read_rdata_root(stream, index, elt_index);
+            } else {
+                read_item(stream, index, elt_index, RDSI_NO_IDX, false);
+            }
         }
     }
     if (stream->mode == zran) {
@@ -392,11 +391,20 @@ static rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index)
     offset tmppos;
     uint8_t hdr_prefix[18];
     uint32_t prefix_len = 14;
-    if (stream->file_type == rda) {
-        RDSI_LOG_RET_ON_ERR(tmppos, stream, index, stream->read(stream, &(index->header.magic), 5), "Read Failure - RDA magic");
-    } // else leave magic zeroed out, file starts with rds header
     char buff[2];
     RDSI_LOG_RET_ON_ERR(tmppos, stream, index, stream->read(stream, &buff, 2), "Read Failure - serialization mode header");
+    if (buff[0] == 'R' && buff[1] == 'D') {
+        uint8_t magic[5] = { 'R', 'D', 0, 0, 0 };
+        RDSI_LOG_RET_ON_ERR(tmppos, stream, index, stream->read(stream, magic + 2, 3), "Read Failure - RDA magic");
+        if ((magic[2] != 'X' && magic[2] != 'B' && magic[2] != 'A') ||
+            (magic[3] != '2' && magic[3] != '3') || magic[4] != '\n')
+            return rdsi_ok_or_fail(0, index, RDSI_FORMAT_ERR, "Format Failure - invalid RDA magic header");
+        memcpy(index->header.magic, magic, 5);
+        stream->file_type = rda;
+        RDSI_LOG_RET_ON_ERR(tmppos, stream, index, stream->read(stream, &buff, 2), "Read Failure - serialization mode header");
+    } else {
+        stream->file_type = rds;
+    }
     if (buff[1] != '\n')
         return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Format Failure - missing newline after serialization mode");
     if (buff[0] != 'X' && buff[0] != 'B')
@@ -406,7 +414,7 @@ static rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index)
     stream->serial_mode = (serial_mode_t)buff[0];
     index->header.serial_mode = stream->serial_mode;
     RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_i32_raw(stream, &(index->header.serial_format_vers), hdr_prefix + 2), "Read Failure - serial format version");
-    if (index->header.serial_format_vers <= 0 || index->header.serial_format_vers >= 256)
+    if (index->header.serial_format_vers < 2 || index->header.serial_format_vers >= 256)
         return rdsi_ok_or_fail(tmppos, index, RDSI_UNSUPPORTED_ERR, "Unsupported or cross-endian serialization format version");
     RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_i32_raw(stream, &(index->header.format_write_vers), hdr_prefix + 6), "Read Failure - format writer version");
     RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_i32_raw(stream, &(index->header.min_read_vers), hdr_prefix + 10), "Read Failure - minimum read version");
@@ -440,6 +448,32 @@ static rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index)
     return RDSI_SUCCESS;
 }
 
+static rdsi_return_t update_crc_range(FILE *fp, uint64_t start, uint64_t nbytes,
+                                      uLong *crc_inout) {
+    if (RDSI_FSEEK(fp, (int64_t)start, SEEK_SET) != 0) return RDSI_READ_ERR;
+    uint8_t buf[4096];
+    uint64_t rem = nbytes;
+    while (rem > 0) {
+        size_t chunk = (rem < sizeof(buf)) ? (size_t)rem : sizeof(buf);
+        if (fread(buf, 1, chunk, fp) != chunk) return RDSI_READ_ERR;
+        *crc_inout = crc32(*crc_inout, buf, (uInt)chunk);
+        rem -= chunk;
+    }
+    return RDSI_SUCCESS;
+}
+
+static rdsi_return_t compute_file_crc(FILE *fp, uint64_t fsize,
+                                      uint32_t *crc_out) {
+    uLong crc = crc32(0L, Z_NULL, 0);
+    uint64_t win = (fsize < (uint64_t)RDSI_FPRINT_BYTES) ? fsize : (uint64_t)RDSI_FPRINT_BYTES;
+    RDSI_RET_ON_ERR(update_crc_range(fp, 0, win, &crc));
+    if (fsize > (uint64_t)RDSI_FPRINT_BYTES) {
+        RDSI_RET_ON_ERR(update_crc_range(fp, fsize - win, win, &crc));
+    }
+    *crc_out = (uint32_t)crc;
+    return RDSI_SUCCESS;
+}
+
 static rdsi_return_t capture_file_fingerprint(rdsi_input_t *stream, rdsi_index_t *index) {
     FILE *fp;
     switch(stream->mode) {
@@ -462,8 +496,15 @@ static rdsi_return_t capture_file_fingerprint(rdsi_input_t *stream, rdsi_index_t
     struct stat st;
     if (fstat(fileno(fp), &st) != 0) return RDSI_READ_ERR;
 #endif
-    index->header.target_size = st.st_size;
-    index->header.target_mtime = st.st_mtime;
+    int64_t saved_pos = RDSI_FTELL(fp);
+    if (saved_pos < 0) return RDSI_READ_ERR;
+    uint32_t file_crc = 0;
+    rdsi_return_t crc_rc = compute_file_crc(fp, (uint64_t)st.st_size, &file_crc);
+    if (RDSI_FSEEK(fp, saved_pos, SEEK_SET) != 0) return RDSI_READ_ERR;
+    RDSI_RET_ON_ERR(crc_rc);
+    index->header.target_size = (uint64_t)st.st_size;
+    index->header.target_mtime = (int64_t)st.st_mtime;
+    index->header.target_crc = file_crc;
     return RDSI_SUCCESS;
 }
 
@@ -477,7 +518,8 @@ rdsi_return_t rdsi_check_index_stream(const rdsi_index_t *index, const rdsi_inpu
     return rdsi_check_freshness(index, stream->filename);
 }
 rdsi_return_t rdsi_check_freshness(const rdsi_index_t *index, const char *filename) {
-    if (!index || !filename || strcmp(index->filename, filename) != 0) return RDSI_FORMAT_ERR;
+    if (!index || !filename || !index->filename || strcmp(index->filename, filename) != 0)
+        return RDSI_FORMAT_ERR;
 #ifdef _WIN32
     struct __stat64 st;
     if (_stat64(filename, &st) != 0) return RDSI_READ_ERR;
@@ -488,12 +530,27 @@ rdsi_return_t rdsi_check_freshness(const rdsi_index_t *index, const char *filena
     if ((uint64_t)st.st_size != index->header.target_size) {
         return RDSI_STALE_SIZE;
     }
-    if ((int64_t)st.st_mtime != index->header.target_mtime) {
-        return RDSI_STALE_MTIME;
+    if ((int64_t)st.st_mtime == index->header.target_mtime) {
+        return RDSI_SUCCESS;
+    }
+    // mtime changed (e.g. copied/shared file): verify head/tail CRC32 fingerprint
+    FILE *fp = fopen(filename, "rb");
+    if (!fp) return RDSI_READ_ERR;
+    uint32_t file_crc = 0;
+    rdsi_return_t crc_rc = compute_file_crc(fp, (uint64_t)st.st_size, &file_crc);
+    fclose(fp);
+    RDSI_RET_ON_ERR(crc_rc);
+    if (file_crc != index->header.target_crc) {
+        return RDSI_STALE_FPRINT;
     }
     return RDSI_SUCCESS;
 }
 
+// combine individual bytes of big-endian ints
+// (XDR) into host-endian ints
+// (usually little-endian, if host is big-endian 
+// the byte swapping does nothing and will be 
+// compiled away).
 static inline uint32_t decode_int32(const uint8_t b[4]) {
     return ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
            ((uint32_t)b[2] <<  8) |  (uint32_t)b[3];
@@ -1276,6 +1333,204 @@ rdsi_return_t rdsi_ok_or_fail(offset fail_voffset, rdsi_index_t *index, rdsi_ret
     return code;
 }
 
+// Read a pairlist TAG (REFSXP pointing to SYMSXP, or inline SYMSXP) and
+// return its 1-based ref_table index in *tag_ref_idx_out.
+static rdsi_return_t read_tag_ref(rdsi_input_t *stream, rdsi_index_t *index,
+                                  uint32_t *tag_ref_idx_out) {
+    offset tmppos;
+    uint32_t tag_flags;
+    RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_u32(stream, &tag_flags), "Read Failure - Tag");
+    if (RDS_SXPTYPE(tag_flags) == REFSXP) {
+        offset tag_start_voffset = tmppos;
+        uint8_t tag_nbytes = 4;
+        uint32_t cur_ref_idx = RDS_REF_IDX(tag_flags);
+        if (cur_ref_idx == 0) {
+            RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_u32(stream, &cur_ref_idx), "Read Failure - Extended REFSXP tag");
+            if (cur_ref_idx == 0)
+                return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - ref idx 0 on tag");
+            tag_nbytes = 8;
+        }
+        if (cur_ref_idx > index->ref_table.n_refs)
+            return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - tag REFSXP index out of range");
+        if (index->ref_table.ref_table[cur_ref_idx - 1].ref_kind != SYMSXP)
+            return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - tag REFSXP does not refer to SYMSXP");
+        if (stream->position(stream) != tag_start_voffset + tag_nbytes)
+            return rdsi_ok_or_fail(tag_start_voffset, index, RDSI_READ_ERR, "Read Failure - unexpected stream position after tag REFSXP");
+        RDSI_RET_ON_ERR(rdsi_ok_or_fail(tag_start_voffset, index,
+                                        ref_event_add(index, tag_start_voffset, cur_ref_idx, tag_nbytes, 0),
+                                        "Index Failure - Failed to add tag REFSXP event"));
+        *tag_ref_idx_out = cur_ref_idx;
+        return RDSI_SUCCESS;
+    } else if (RDS_SXPTYPE(tag_flags) == SYMSXP) {
+        RDSI_RET_ON_ERR(rdsi_ok_or_fail(tmppos, index,
+                                        read_item_content(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true, tmppos, tag_flags, NULL),
+                                        "Read Failure - TAG symbol"));
+        *tag_ref_idx_out = (uint32_t) index->ref_table.n_refs;
+        return RDSI_SUCCESS;
+    }
+    return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Invalid tag on pairlist node");
+}
+
+// Reserve contiguous elt_table rows for buffered scratch_rows, copy them in,
+// and patch parent_idx on each row's kids and attributes.
+static rdsi_return_t commit_scratch_elt_rows(rdsi_index_t *index,
+                                             rdsi_elt_row_t *scratch_rows,
+                                             uint32_t n_rows, offset voff,
+                                             uint32_t *first_idx_out) {
+    char errmsgbuff[ERR_BUFF_SIZE];
+    uint32_t first_idx = RDSI_NO_IDX;
+    snprintf(errmsgbuff, sizeof(errmsgbuff),
+             "Indexing Failure - failed to reserve element rows for %u items",
+             n_rows);
+    RDSI_RET_ON_ERR(rdsi_ok_or_fail(voff, index,
+                                    elt_reserve_rows(index, n_rows, RDSI_NO_IDX, &first_idx),
+                                    errmsgbuff));
+    for (uint32_t i = 0; i < n_rows; i++) {
+        RDSI_RET_ON_ERR(rdsi_ok_or_fail(voff, index,
+                                        elt_row_add(index, scratch_rows + i, first_idx + i),
+                                        "Failed to add buffered elt row."));
+        if (scratch_rows[i].n_kids > 0 &&
+            scratch_rows[i].first_elt_idx != RDSI_NO_IDX) {
+            for (uint32_t k = 0; k < scratch_rows[i].n_kids; k++) {
+                index->elt_table.elt_table[scratch_rows[i].first_elt_idx + k].parent_idx = first_idx + i;
+            }
+        }
+        if (scratch_rows[i].n_attrib > 0 &&
+            scratch_rows[i].first_attr_elt_idx != RDSI_NO_IDX) {
+            for (uint32_t k = 0; k < scratch_rows[i].n_attrib; k++) {
+                index->elt_table.elt_table[scratch_rows[i].first_attr_elt_idx + k].parent_idx = first_idx + i;
+            }
+        }
+    }
+    if (first_idx_out) *first_idx_out = first_idx;
+    return RDSI_SUCCESS;
+}
+
+static rdsi_return_t read_rdata_root_inner(rdsi_input_t *stream, rdsi_index_t *index,
+                                           uint32_t root_idx, offset start_voffset,
+                                           uint32_t cur_flags,
+                                           rdsi_elt_row_t **scratch_rows_p,
+                                           uint32_t max_nobjs,
+                                           rdsi_name_row_t **scratch_names_p,
+                                           uint32_t max_nnames) {
+    offset tmppos;
+    uint32_t nobjs = 0;
+    rdsi_elt_row_t root_row = RDSI_EMPTY_ELT_ROW;
+    root_row.start_voffset = start_voffset;
+    root_row.packed_flags = cur_flags;
+
+    while (1) {
+        if (RDS_HASATTR(cur_flags)) {
+            RDSI_LOG_RET_ON_ERR(tmppos, stream, index,
+                                read_attribs(stream, index, false, NULL, false, RDSI_NO_IDX, NULL, NULL),
+                                "Read Failure - Attributes on RData pairlist node");
+        }
+        rdsi_name_row_t cur_name = { .str_offset = UINT64_MAX, .str_nbytes = 0 };
+        if (RDS_HASTAG(cur_flags)) {
+            uint32_t tag_ref_idx = RDSI_NO_IDX;
+            RDSI_RET_ON_ERR(read_tag_ref(stream, index, &tag_ref_idx));
+            rdsi_ref_row_t tag_ref = index->ref_table.ref_table[tag_ref_idx - 1];
+            if (tag_ref.str_nbytes > 0) {
+                cur_name.str_offset = tag_ref.str_pool_offset;
+                cur_name.str_nbytes = tag_ref.str_nbytes;
+            }
+        }
+        offset car_voff;
+        uint32_t car_flags;
+        RDSI_LOG_RET_ON_ERR(car_voff, stream, index, read_u32(stream, &car_flags),
+                            "Read Failure - RData object packed_flags");
+        RDSI_RET_ON_ERR(rdsi_ok_or_fail(car_voff, index,
+                                        read_item_content(stream, index, RDSI_NO_IDX, root_idx, false,
+                                                          car_voff, car_flags, (*scratch_rows_p) + nobjs),
+                                        "Read Failure - RData object value"));
+        (*scratch_names_p)[nobjs] = cur_name;
+        nobjs++;
+
+        rdsi_return_t grow_err = RDSI_SUCCESS;
+        RDSI_MAYBE_GROW(*scratch_rows_p, nobjs, max_nobjs, 1, 256, grow_err);
+        RDSI_RET_ON_ERR(rdsi_ok_or_fail(UINT64_MAX, index, grow_err,
+                                        "Indexing Failure - failed to grow RData scratch_rows"));
+        RDSI_MAYBE_GROW(*scratch_names_p, nobjs, max_nnames, 1, 256, grow_err);
+        RDSI_RET_ON_ERR(rdsi_ok_or_fail(UINT64_MAX, index, grow_err,
+                                        "Indexing Failure - failed to grow RData scratch_names"));
+
+        RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_u32(stream, &cur_flags),
+                            "Read Failure - RData pairlist next_flags");
+        if (RDS_SXPTYPE(cur_flags) == NILVALUE_SXP) break;
+        if (RDS_SXPTYPE(cur_flags) != LISTSXP) {
+            return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR,
+                                   "Bad Format - RData pairlist has non-LISTSXP CDR");
+        }
+    }
+
+    root_row.body_end_voffset = stream->position(stream);
+    if (nobjs > 0) {
+        uint32_t first_elt_idx = RDSI_NO_IDX;
+        RDSI_RET_ON_ERR(commit_scratch_elt_rows(index, *scratch_rows_p, nobjs,
+                                                root_row.body_end_voffset, &first_elt_idx));
+
+        uint32_t first_names_idx = RDSI_NO_IDX;
+        RDSI_RET_ON_ERR(rdsi_ok_or_fail(root_row.body_end_voffset, index,
+                                        name_reserve_rows(&index->name_table, RDSI_NO_IDX, nobjs, &first_names_idx),
+                                        "Indexing Failure - failed to reserve RData object names"));
+        memcpy(index->name_table.name_table + first_names_idx,
+               *scratch_names_p, nobjs * sizeof(rdsi_name_row_t));
+        index->name_table.n_names += nobjs;
+
+        root_row.length = (int64_t) nobjs;
+        root_row.n_kids = nobjs;
+        root_row.first_elt_idx = first_elt_idx;
+        root_row.first_names_idx = first_names_idx;
+    }
+
+    return rdsi_ok_or_fail(start_voffset, index,
+                           elt_row_add(index, &root_row, root_idx),
+                           "Indexing Failure - failed to add RData root row");
+}
+
+// Top-level indexer entry point for .RData files (tagged LISTSXP of saved objects,
+// or bare NILVALUE_SXP when empty).
+static rdsi_return_t read_rdata_root(rdsi_input_t *stream, rdsi_index_t *index,
+                                     uint32_t root_idx) {
+    offset start_voffset = stream->position(stream);
+    offset tmppos;
+    uint32_t cur_flags;
+    RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_u32(stream, &cur_flags),
+                        "Read Failure - RData root packed_flags");
+
+    if (RDS_SXPTYPE(cur_flags) == NILVALUE_SXP) {
+        rdsi_elt_row_t root_row = RDSI_EMPTY_ELT_ROW;
+        root_row.start_voffset = start_voffset;
+        root_row.packed_flags = cur_flags;
+        root_row.body_end_voffset = stream->position(stream);
+        return rdsi_ok_or_fail(start_voffset, index,
+                               elt_row_add(index, &root_row, root_idx),
+                               "Indexing Failure - failed to add empty RData root row");
+    }
+    if (RDS_SXPTYPE(cur_flags) != LISTSXP) {
+        return rdsi_ok_or_fail(start_voffset, index, RDSI_FORMAT_ERR,
+                               "Bad Format - RData root is not LISTSXP or NILVALUE_SXP");
+    }
+
+    uint32_t max_nobjs = 16;
+    uint32_t max_nnames = 16;
+    rdsi_elt_row_t *scratch_rows = calloc(max_nobjs, sizeof(rdsi_elt_row_t));
+    rdsi_name_row_t *scratch_names = calloc(max_nnames, sizeof(rdsi_name_row_t));
+    if (!scratch_rows || !scratch_names) {
+        free(scratch_rows);
+        free(scratch_names);
+        return rdsi_ok_or_fail(start_voffset, index, RDSI_MEM_ERR,
+                               "Indexing Failure - failed to allocate RData root scratch space");
+    }
+
+    rdsi_return_t ret = read_rdata_root_inner(stream, index, root_idx, start_voffset,
+                                              cur_flags, &scratch_rows, max_nobjs,
+                                              &scratch_names, max_nnames);
+    free(scratch_rows);
+    free(scratch_names);
+    return ret;
+}
+
 // never adds elements to the elt table
 // optionally reads names attribute into names table
 static rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
@@ -1284,9 +1539,8 @@ static rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
       uint32_t *first_attr_idx_out, uint32_t *n_attrs_out) {
     offset tmppos;
     uint32_t names_idx;
-    uint32_t cur_flags, tag_flags, car_flags;
+    uint32_t cur_flags, car_flags;
     bool is_names;
-    uint32_t cur_ref_idx;
     rdsi_return_t failure;
     uint32_t cur_tag_ref_idx = RDSI_NO_IDX;
     char errmsgbuff[ERR_BUFF_SIZE];
@@ -1314,47 +1568,8 @@ static rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
         cur_tag_ref_idx = RDSI_NO_IDX;
         is_names = false;
         if (RDS_HASTAG(cur_flags)) {
-            RDSI_LOG_FREE_RET_ON_ERR(tmppos, stream, index, read_u32(stream, &tag_flags), "Read Failure - Tag on attribute", scratch_rows);
-
-            if (RDS_SXPTYPE(tag_flags) == REFSXP) {
-                offset tag_start_voffset = tmppos;
-                uint8_t tag_nbytes = 4;
-                cur_ref_idx = RDS_REF_IDX(tag_flags);
-                if (cur_ref_idx == 0) {
-                    RDSI_LOG_FREE_RET_ON_ERR(tmppos, stream, index, read_u32(stream, &cur_ref_idx), "Read Failure - Extended REFSXP tag", scratch_rows);
-                    if (cur_ref_idx == 0) {
-                        free(scratch_rows);
-                        return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - ref idx 0 on attribute tag");
-                    }
-                    tag_nbytes = 8;
-                }
-                if (cur_ref_idx > index->ref_table.n_refs) {
-                    free(scratch_rows);
-                    return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - attribute tag REFSXP index out of range");
-                }
-                if (index->ref_table.ref_table[cur_ref_idx - 1].ref_kind != SYMSXP) {
-                    free(scratch_rows);
-                    return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Bad Format - attribute tag REFSXP does not refer to SYMSXP");
-                }
-                if (stream->position(stream) != tag_start_voffset + tag_nbytes) {
-                    free(scratch_rows);
-                    return rdsi_ok_or_fail(tag_start_voffset, index, RDSI_READ_ERR, "Read Failure - unexpected stream position after attribute tag REFSXP");
-                }
-                RDSI_FREE_RET_ON_ERR(scratch_rows,
-                                  rdsi_ok_or_fail(tag_start_voffset, index,
-                                                  ref_event_add(index, tag_start_voffset, cur_ref_idx, tag_nbytes, 0),
-                                                  "Index Failure - Failed to add attribute tag REFSXP event"));
-                cur_tag_ref_idx = cur_ref_idx;
-                is_names = cur_ref_idx == index->names_ref_idx;
-            } else if (RDS_SXPTYPE(tag_flags) == SYMSXP) {
-                RDSI_FREE_RET_ON_ERR(scratch_rows,
-                                  rdsi_ok_or_fail(tmppos, index, read_item_content(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true, tmppos, tag_flags, NULL), "Read Failure - TAG symbol"));
-                cur_tag_ref_idx = (uint32_t) (index->ref_table.n_refs);
-                is_names = index->names_ref_idx == cur_tag_ref_idx;
-            } else {
-                free(scratch_rows);
-                return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Invalid tag on attribute");
-            }
+            RDSI_FREE_RET_ON_ERR(scratch_rows, read_tag_ref(stream, index, &cur_tag_ref_idx));
+            is_names = (cur_tag_ref_idx == index->names_ref_idx);
         }
         RDSI_LOG_FREE_RET_ON_ERR(tmppos, stream, index, read_u32(stream, &car_flags), "Read Failure - Attribute CAR flags", scratch_rows);
         if (capture_names && is_names && RDS_SXPTYPE(car_flags) == STRSXP) {
@@ -1418,32 +1633,8 @@ static rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index,
     tmppos = stream->position(stream);
     uint32_t attr_elt_idx = RDSI_NO_IDX;
     if (index_attrs && nattribs > 0) {
-      snprintf(errmsgbuff, sizeof(errmsgbuff),
-               "Indexing Failure - failed to reserve element rows for %d "
-               "attributes",
-               nattribs);
-      RDSI_LOG_FREE_RET_ON_ERR(tmppos, stream, index,
-                          elt_reserve_rows(index, nattribs, RDSI_NO_IDX, &attr_elt_idx),
-                          errmsgbuff, scratch_rows);
-      for (uint32_t i = 0; i < nattribs; i++) {
-        RDSI_LOG_FREE_RET_ON_ERR(tmppos, stream, index,
-            elt_row_add(index, scratch_rows + i, attr_elt_idx + i),
-            "Failed to add elt row for attribute value.", scratch_rows);
-        if (scratch_rows[i].n_kids > 0 &&
-            scratch_rows[i].first_elt_idx != RDSI_NO_IDX) {
-          for (uint32_t k = 0; k < scratch_rows[i].n_kids; k++) {
-            index->elt_table.elt_table[scratch_rows[i].first_elt_idx + k]
-                .parent_idx = attr_elt_idx + i;
-          }
-        }
-        if (scratch_rows[i].n_attrib > 0 &&
-            scratch_rows[i].first_attr_elt_idx != RDSI_NO_IDX) {
-          for (uint32_t k = 0; k < scratch_rows[i].n_attrib; k++) {
-            index->elt_table.elt_table[scratch_rows[i].first_attr_elt_idx + k]
-                .parent_idx = attr_elt_idx + i;
-          }
-        }
-      }
+      RDSI_FREE_RET_ON_ERR(scratch_rows,
+                           commit_scratch_elt_rows(index, scratch_rows, nattribs, tmppos, &attr_elt_idx));
       if (n_attrs_out) *n_attrs_out = nattribs;
       if (first_attr_idx_out) *first_attr_idx_out = attr_elt_idx;
     }
@@ -1478,8 +1669,6 @@ static rdsi_return_t consume_bc1( rdsi_input_t *stream, rdsi_index_t *index) {
                 break;
         }
     }
-    
-
     return RDSI_SUCCESS;
 }
 

@@ -70,6 +70,24 @@ else
     echo "[FAIL] src/src_tests/data/lm_test.rds indexing failed"
     exit 1
 fi
+if ./src/src_tests/bin/indextest src/src_tests/data/test.RData > /dev/null; then
+    echo "[PASS] src/src_tests/data/test.RData (exact EOF, 0 errors, RData magic)"
+else
+    echo "[FAIL] src/src_tests/data/test.RData indexing failed"
+    exit 1
+fi
+if ./src/src_tests/bin/indextest src/src_tests/data/test_v2.rds > /dev/null; then
+    echo "[PASS] src/src_tests/data/test_v2.rds (exact EOF, 0 errors, format v2)"
+else
+    echo "[FAIL] src/src_tests/data/test_v2.rds indexing failed"
+    exit 1
+fi
+if ./src/src_tests/bin/indextest src/src_tests/data/test_v2.RData > /dev/null; then
+    echo "[PASS] src/src_tests/data/test_v2.RData (exact EOF, 0 errors, format v2 RData)"
+else
+    echo "[FAIL] src/src_tests/data/test_v2.RData indexing failed"
+    exit 1
+fi
 
 echo ""
 echo "=== 2. Corrupted RDS tests ==="
@@ -126,6 +144,8 @@ check_corrupt src/src_tests/data/corrupt/09_trunc_attribs.rds      -1 847
 check_corrupt src/src_tests/data/corrupt/10_bad_bc_nreps.rds       -3 663
 check_corrupt src/src_tests/data/corrupt/11_bad_names_char_len.rds -3 829
 check_corrupt src/src_tests/data/corrupt/12_trunc_header_14b.rds   -1 14
+check_corrupt src/src_tests/data/corrupt/13_bad_rdata_magic.RData  -3 0
+check_corrupt src/src_tests/data/corrupt/14_unsupported_v1.rds     -4 2
 
 echo "Corrupt RDS summary: $corrupt_pass passed, $corrupt_fail failed"
 
@@ -257,6 +277,46 @@ check_extract src/src_tests/data/multi_bgzf.rds    "/head_val"                  
 check_extract src/src_tests/data/multi_bgzf.rds    "/mid_chr"                         'orig$mid_chr'                                        7
 check_extract src/src_tests/data/multi_bgzf.rds    "/tail_val"                        'orig$tail_val'                                       4096
 check_extract src/src_tests/data/multi_bgzf.rds    "/tail_val/@note"                  'attr(orig$tail_val, "note")'                         5
+
+# RData extraction -> standalone RDS readable by readRDS()
+for rda_case in '/a|env$a' '/b|env$b' '/b/x|env$b$x'; do
+    rda_path="${rda_case%%|*}"
+    rda_expr="${rda_case#*|}"
+    if ! ./src/src_tests/bin/extracttest src/src_tests/data/test.RData "$rda_path" "$out_tmp" 7; then
+        printf '[FAIL] extract %-30s (RData) C extraction failed\n' "$rda_path"
+        extract_fail=$((extract_fail + 1))
+        continue
+    fi
+    if Rscript --vanilla -e "env <- new.env(parent=emptyenv()); load('src/src_tests/data/test.RData', envir=env); got <- readRDS('$out_tmp'); stopifnot(identical(got, $rda_expr))" >/dev/null 2>&1; then
+        printf '[PASS] extract %-30s (RData) identical to load()\n' "$rda_path"
+        extract_pass=$((extract_pass + 1))
+    else
+        printf '[FAIL] extract %-30s (RData) R value mismatch\n' "$rda_path"
+        extract_fail=$((extract_fail + 1))
+    fi
+done
+
+# Format v2 RDS & RData extraction
+check_extract src/src_tests/data/test_v2.rds "/int"        'orig$int'        7
+check_extract src/src_tests/data/test_v2.rds "/s3"         'orig$s3'         4096
+check_extract src/src_tests/data/test_v2.rds "/nested/val" 'orig$nested$val' 4096
+
+for rda_case in '/x|env$x' '/y/msg|env$y$msg'; do
+    rda_path="${rda_case%%|*}"
+    rda_expr="${rda_case#*|}"
+    if ! ./src/src_tests/bin/extracttest src/src_tests/data/test_v2.RData "$rda_path" "$out_tmp" 7; then
+        printf '[FAIL] extract %-30s (v2 RData) C extraction failed\n' "$rda_path"
+        extract_fail=$((extract_fail + 1))
+        continue
+    fi
+    if Rscript --vanilla -e "env <- new.env(parent=emptyenv()); load('src/src_tests/data/test_v2.RData', envir=env); got <- readRDS('$out_tmp'); stopifnot(identical(got, $rda_expr))" >/dev/null 2>&1; then
+        printf '[PASS] extract %-30s (v2 RData) identical to load()\n' "$rda_path"
+        extract_pass=$((extract_pass + 1))
+    else
+        printf '[FAIL] extract %-30s (v2 RData) R value mismatch\n' "$rda_path"
+        extract_fail=$((extract_fail + 1))
+    fi
+done
 
 rm -f "$out_tmp"
 echo "Extract summary: $extract_pass passed, $extract_fail failed"

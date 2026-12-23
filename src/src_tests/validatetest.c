@@ -443,7 +443,10 @@ int main(void) {
     const char *files[] = {
         "src/src_tests/data/test.rds",
         "src/src_tests/data/grow_test.rds",
-        "src/src_tests/data/str_dedup_test.rds"
+        "src/src_tests/data/str_dedup_test.rds",
+        "src/src_tests/data/test.RData",
+        "src/src_tests/data/test_v2.rds",
+        "src/src_tests/data/test_v2.RData"
     };
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
         if (check_valid_file(files[i]) == 0) passed++;

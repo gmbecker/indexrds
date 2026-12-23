@@ -227,32 +227,44 @@ static int run_str_lite_tests(const char *grow_rds_path) {
     }
     free(out_unlim);
 
-    // 6. Stale index (mtime): str_lite_index omits tree with mtime reason; init_extractor returns RDSI_STALE_MTIME
+    // 6. mtime-only drift with matching CRC32 stays fresh (portable across cp/download);
+    //    mtime + fingerprint mismatch triggers RDSI_STALE_FPRINT.
     int64_t orig_mtime = index->header.target_mtime;
+    uint32_t orig_crc = index->header.target_crc;
     index->header.target_mtime += 1;
-    char *out_stale_mtime = capture_str_lite(index, 0, 1, 4);
-    if (!out_stale_mtime ||
-        strstr(out_stale_mtime, "RDSI for ") == NULL ||
-        strstr(out_stale_mtime, "[STALE INDEX (file mtime mismatch) - contents omitted]") == NULL ||
-        count_substr(out_stale_mtime, "\n") != 2 ||
-        count_substr(out_stale_mtime, "$ element_name_") != 0) {
-        fprintf(stderr, "[FAIL] str_lite_index stale mtime check\n");
+    rdsi_return_t cp_rc = rdsi_index_freshness(index);
+    if (cp_rc != RDSI_SUCCESS) {
+        fprintf(stderr, "[FAIL] mtime drift with matching CRC expected RDSI_SUCCESS, got %d\n", (int)cp_rc);
         fail++;
     } else {
-        printf("[PASS] str_lite_index stale mtime  (2 lines, mtime reason, omits tree)\n");
+        printf("[PASS] mtime drift + matching CRC  (still fresh, portable across cp)\n");
     }
-    free(out_stale_mtime);
+
+    index->header.target_crc ^= 1u;
+    char *out_stale_fprint = capture_str_lite(index, 0, 1, 4);
+    if (!out_stale_fprint ||
+        strstr(out_stale_fprint, "RDSI for ") == NULL ||
+        strstr(out_stale_fprint, "[STALE INDEX (file fingerprint mismatch) - contents omitted]") == NULL ||
+        count_substr(out_stale_fprint, "\n") != 2 ||
+        count_substr(out_stale_fprint, "$ element_name_") != 0) {
+        fprintf(stderr, "[FAIL] str_lite_index stale fprint check\n");
+        fail++;
+    } else {
+        printf("[PASS] str_lite_index stale fprint (2 lines, fingerprint reason, omits tree)\n");
+    }
+    free(out_stale_fprint);
 
     rdsi_extractor_t stale_ext = {0};
     rdsi_return_t stale_rc = init_extractor(index, stream, 0, &stale_ext);
-    if (stale_rc != RDSI_STALE_MTIME) {
-        fprintf(stderr, "[FAIL] init_extractor stale mtime expected RDSI_STALE_MTIME (%d), got %d\n",
-                (int)RDSI_STALE_MTIME, (int)stale_rc);
+    if (stale_rc != RDSI_STALE_FPRINT) {
+        fprintf(stderr, "[FAIL] init_extractor stale fprint expected RDSI_STALE_FPRINT (%d), got %d\n",
+                (int)RDSI_STALE_FPRINT, (int)stale_rc);
         fail++;
     } else {
-        printf("[PASS] init_extractor stale mtime  (hard error RDSI_STALE_MTIME=%d)\n", (int)stale_rc);
+        printf("[PASS] init_extractor stale fprint (hard error RDSI_STALE_FPRINT=%d)\n", (int)stale_rc);
     }
     index->header.target_mtime = orig_mtime;
+    index->header.target_crc = orig_crc;
 
     // 7. Stale index (size): str_lite_index omits tree with size reason; init_extractor returns RDSI_STALE_SIZE
     index->header.target_size += 1;

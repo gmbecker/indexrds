@@ -179,11 +179,12 @@ typedef enum {
     RDSI_WRITE_ERR = -6,
     RDSI_STALE_SIZE = -7,
     RDSI_STALE_MTIME = -8,
-    RDSI_INTERNAL_ERR = -9
+    RDSI_INTERNAL_ERR = -9,
+    RDSI_STALE_FPRINT = -10
 } rdsi_return_t;
 
 // assumes continuity 0, -1, -2, ..., -k
-#define RDSI_N_ERRCODES 10 // needs updating whenever we add error codes!!!
+#define RDSI_N_ERRCODES 11 // needs updating whenever we add error codes!!!
 
 
 
@@ -200,7 +201,8 @@ static const char *const RDSI_STRERR_TABLE[RDSI_N_ERRCODES] = {
     RDSI_STRERR_ENTRY(RDSI_WRITE_ERR),
     RDSI_STRERR_ENTRY(RDSI_STALE_SIZE),
     RDSI_STRERR_ENTRY(RDSI_STALE_MTIME),
-    RDSI_STRERR_ENTRY(RDSI_INTERNAL_ERR)
+    RDSI_STRERR_ENTRY(RDSI_INTERNAL_ERR),
+    RDSI_STRERR_ENTRY(RDSI_STALE_FPRINT)
 };
 
 static inline const char *rdsi_strerror(rdsi_return_t errcode) {
@@ -225,13 +227,17 @@ typedef struct {
 } rdsi_error_t;
 
 
+// Fixed head/tail window size (bytes) for CRC32 content fingerprinting
+#define RDSI_FPRINT_BYTES 65536u
+
 typedef struct {
     uint8_t magic[5];
     uint32_t index_version;
     seek_mode_t seek_mode;
     offset seek_table;
     uint64_t target_size; // to detect staleness
-    int64_t target_mtime; // to detect staleness
+    int64_t target_mtime; // fast-path staleness check
+    uint32_t target_crc;  // streaming CRC32 of head + tail min(target_size, RDSI_FPRINT_BYTES) bytes
     serial_mode_t serial_mode; 
     int32_t serial_format_vers;
     int32_t format_write_vers;
@@ -497,7 +503,7 @@ rdsi_return_t rdsi_pool_append(rdsi_string_pool_t *pool, const void *src, int64_
 void rdsi_pool_free(rdsi_string_pool_t *pool);
 
 #define ZRAN_WINDOW_SIZE (1024 * 32) // 32 KB
-#define ZRAN_SPAN_SIZE (1024 * 1024 * 2) // 2 MB
+#define ZRAN_SPAN_SIZE (1024 * 1024) // 1 MB
 
 
 typedef struct {

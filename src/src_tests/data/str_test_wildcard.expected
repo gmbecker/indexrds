@@ -1,0 +1,11 @@
+RDSI for src/src_tests/data/test.rds (1015 B)
+----------------------------------------
+/s3
+$ s3 [INTSXP, S3, len=1, attrs=1] (12 B)
+ - @class [STRSXP, len=1] (17 B)
+----------------------------------------
+/s4
+$ s4 [S4SXP, S4, attrs=2] (4 B)
+ - @a [INTSXP, len=1] (12 B)
+ - @class [STRSXP, len=1, attrs=1] (17 B)
+ .. <truncated>

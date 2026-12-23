@@ -53,6 +53,7 @@ static rdsi_return_t write_header_block(const rdsi_header_t *header, FILE *fp) {
     RDSI_WRITE_FIELD(header, magic, fp);
     RDSI_WRITE_FIELD(header, target_size, fp);
     RDSI_WRITE_FIELD(header, target_mtime, fp);
+    RDSI_WRITE_FIELD(header, target_crc, fp);
     RDSI_WRITE_FIELD(header, serial_format_vers, fp);
     RDSI_WRITE_FIELD(header, format_write_vers, fp);
     RDSI_WRITE_FIELD(header, min_read_vers, fp);
@@ -126,6 +127,7 @@ static rdsi_return_t read_header_block(rdsi_header_t *header, FILE *fp) {
     RDSI_READ_FIELD(header, magic, fp);
     RDSI_READ_FIELD(header, target_size, fp);
     RDSI_READ_FIELD(header, target_mtime, fp);
+    RDSI_READ_FIELD(header, target_crc, fp);
     RDSI_READ_FIELD(header, serial_format_vers, fp);
     RDSI_READ_FIELD(header, format_write_vers, fp);
     RDSI_READ_FIELD(header, min_read_vers, fp);

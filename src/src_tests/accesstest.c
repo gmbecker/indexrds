@@ -309,6 +309,40 @@ int main(void) {
     free_rdsi_index(idx2);
     free_rdsi_input(s2);
 
+    /* --- 3. Queries on src/src_tests/data/test.RData --- */
+    rdsi_input_t *s3 = create_rdsi_stream("src/src_tests/data/test.RData", raw, 0);
+    rdsi_index_t *idx3 = build_rdsi_index(s3);
+    if (!idx3 || idx3->first_error.err_code != RDSI_SUCCESS) {
+        fprintf(stderr, "Failed to index src/src_tests/data/test.RData\n");
+        return 1;
+    }
+
+    RUN_Q(idx3, "RData /a",                    "/a",                      4);
+    RUN_Q(idx3, "RData /b",                    "/b",                      5);
+    RUN_Q(idx3, "RData /b/x",                  "/b/x",                    1);
+    RUN_Q(idx3, "RData /b/y",                  "/b/y",                    2);
+    RUN_Q(idx3, "RData wildcard /*",           "/*",                      4, 5);
+    RUN_Q(idx3, "RData // @@type = REALSXP",   "//*[@@type = 'REALSXP']", 1);
+
+    free_rdsi_index(idx3);
+    free_rdsi_input(s3);
+
+    /* --- 4. Queries on format v2 src/src_tests/data/test_v2.rds (incl. multi-class S3) --- */
+    rdsi_input_t *s4 = create_rdsi_stream("src/src_tests/data/test_v2.rds", raw, 0);
+    rdsi_index_t *idx4 = build_rdsi_index(s4);
+    if (!idx4 || idx4->first_error.err_code != RDSI_SUCCESS) {
+        fprintf(stderr, "Failed to index src/src_tests/data/test_v2.rds\n");
+        return 1;
+    }
+
+    RUN_Q(idx4, "v2 /nested/val",              "/nested/val",             8);
+    RUN_Q(idx4, "v2 @@class = 'v2cls'",        "/*[@@class = 'v2cls']",   4);
+    RUN_Q(idx4, "v2 @@class = 'basecls'",      "/*[@@class = 'basecls']", 4);
+    RUN_Q(idx4, "v2 @@class != 'basecls'",     "/*[@@class != 'basecls']", 1, 2, 3, 5);
+
+    free_rdsi_index(idx4);
+    free_rdsi_input(s4);
+
     printf("Access summary: %d passed, %d failed (total %d)\n", passed, failed, passed + failed);
     return failed ? 1 : 0;
 }
