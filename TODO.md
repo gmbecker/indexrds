@@ -34,4 +34,5 @@
 
 ## Testing & Fixtures
 - [ ] Create reproducible generator script(s) (e.g., `src/src_tests/gen_test_fixtures.R`) to recreate existing C test fixtures (`test.rds`, `grow_test.rds`, `lm_test.rds`, `str_dedup_test.rds`, `test_gz.rds`, `zran_multi_gz.rds`, `test_bgzf.rds`, `multi_bgzf.rds`, and `corrupt/*.rds`) or generate clean replacements from checked-in source.
+- [ ] Move R-verified value-extraction and R-API tests (e.g. `verify_extracts.R`, `rdsi_extract_atomic_data`, `rdsi_load_index` / `rdsi_save_index` / `rdsi_check_freshness`) into `tests/` so they run automatically under `R CMD check`, keeping `src/src_tests/run_tests.sh` purely C-only.
 

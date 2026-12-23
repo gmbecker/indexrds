@@ -1,0 +1,15 @@
+# file	code	offset
+src/src_tests/data/corrupt/01_bad_header_mode.rds	-4	0
+src/src_tests/data/corrupt/02_bad_header_nl.rds	-3	0
+src/src_tests/data/corrupt/03_trunc_header.rds	stream_reject	-
+src/src_tests/data/corrupt/04_unknown_sxp.rds	-4	31
+src/src_tests/data/corrupt/05_neg_vec_len.rds	-3	55
+src/src_tests/data/corrupt/06_trunc_mid_vec.rds	-1	59
+src/src_tests/data/corrupt/07_bad_char_len.rds	-3	127
+src/src_tests/data/corrupt/08_bad_ref_zero.rds	-3	35
+src/src_tests/data/corrupt/09_trunc_attribs.rds	-1	847
+src/src_tests/data/corrupt/10_bad_bc_nreps.rds	-3	663
+src/src_tests/data/corrupt/11_bad_names_char_len.rds	-3	829
+src/src_tests/data/corrupt/12_trunc_header_14b.rds	-1	14
+src/src_tests/data/corrupt/13_bad_rdata_magic.RData	-3	0
+src/src_tests/data/corrupt/14_unsupported_v1.rds	-4	2
