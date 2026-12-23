@@ -1,3 +1,15 @@
+##' @keywords internal
+##' @useDynLib indexrds, .registration = TRUE
+##' @importFrom methods is new setClass setMethod show
+"_PACKAGE"
+
+##' RDSI Index Class
+##'
+##' S4 class representing an in-memory RDSI index pointing to an `.rds` or `.RData` file.
+##'
+##' @slot file (`character(1)`)\cr Path to the indexed `.rds` or `.RData` file.
+##' @slot index (`externalptr`)\cr External pointer to the underlying C `rdsi_index_t`.
+##' @export
 setClass("indexRDS", slots = list(file = "character", index = "externalptr"))
 
 ## last change of serialization version predates inclusion of
@@ -8,16 +20,16 @@ if (!exists("%||%", envir = baseenv(), inherits = FALSE)) {
 }
 ##' Generate or Load an RDSI index
 ##'
-##' @param file `(character(1), indexRDS, or NULL)`\cr typically the path to an
+##' @param file (`character(1)`, `indexRDS`, or `NULL`)\cr typically the path to an
 ##'     `.rds` or `.RData` file, an existing `indexRDS` object, or `NULL` when
 ##'     `index_file` follows `<file>.rds.rdsi` / `<file>.rdata.rdsi` naming.
-##' @param index_file `(character(1) or NULL)`\cr if non-null, the
+##' @param index_file (`character(1)` or `NULL`)\cr if non-null, the
 ##'     path to an existing `.rdsi` file.
-##' @param index_out `(character(1) or NULL)`\cr if non-null, the
+##' @param index_out (`character(1)` or `NULL`)\cr if non-null, the
 ##'     index will be written to this path. Defaults to `index_file`,
 ##'     meaning if `index_file` is specified but is stale, it will be
 ##'     replaced by the newly generated index.
-##' @param zran_span `(numeric(1))`\cr If newly indexing a non-bgzf
+##' @param zran_span (`numeric(1)`)\cr If newly indexing a non-bgzf
 ##'     zipped serialization, the span size to use; ignored
 ##'     otherwise. See Details. Defaults to `NA` which uses the C-level
 ##'     default of 1MB.
@@ -102,6 +114,21 @@ indexRDS <- function(
   idx
 }
 
+##' Check RDSI Index Freshness
+##'
+##' @param index (`indexRDS`)\cr An (already loaded) rdsi index.
+##' @param file (`character(1)` or `NULL`)\cr Path to the target `rds`/`RData`
+##'     serialization, or `NULL` (the default) to check against `index@file`.
+##' @param error (`logical(1)`)\cr Should staleness of `index` result
+##'     in an error? Defaults to `FALSE`
+##'
+##' @details To check freshness of an index file on disk, it
+##' must first be loaded, use [rdsi_load_index()] (which defaults
+##' to `check_freshness = TRUE` and `stale_error = TRUE`).
+##'
+##' @returns `TRUE`/`FALSE` (or possibly throws an error if
+##'     `error=TRUE`).
+##' @export
 rdsi_check_freshness <- function(index, file = NULL, error = FALSE) {
   stopifnot(is(index, "indexRDS"))
   if (!is.null(file)) {
@@ -112,6 +139,13 @@ rdsi_check_freshness <- function(index, file = NULL, error = FALSE) {
   .Call(R_check_rdsi_freshness, index@index, file, isTRUE(error))
 }
 
+#' Write RDSI Index To Disk
+#'
+#' @param index (`indexRDS`)\cr An (already loaded) rdsi index.
+#' @param index_file (`character(1)`)\cr Path to write the index to. Defaults to `<rds/Rdata name>.rdsi`.
+#'
+#' @returns `index_file`, invisibly.
+#' @export
 rdsi_save_index <- function(index, index_file = paste0(index@file, ".rdsi")) {
   stopifnot(is(index, "indexRDS"))
   if (!is.character(index_file) || length(index_file) != 1L || is.na(index_file)) {
@@ -121,6 +155,16 @@ rdsi_save_index <- function(index, index_file = paste0(index@file, ".rdsi")) {
   invisible(index_file)
 }
 
+##' Load an RDSI Index From Disk
+##'
+##' @param file (`character(1)` or `NULL`)\cr The target *RDS/RData* file, or `NULL`.
+##' @param index_file (`character(1)` or `NULL`)\cr The *RDSI index file* to directly load from. Defaults to `file` appended with `.rdsi` when `file` is non-`NULL`.
+##' @param check_freshness (`logical(1)`)\cr Should freshness of the index be checked after load. Defaults to `TRUE`.
+##' @param stale_error (`logical(1)`)\cr If `check_freshness`, should an error be thrown upon stale index. Defaults to `TRUE`.
+##'
+##' @returns an `indexRDS` index object, or `NULL` if `check_freshness = TRUE`,
+##'     `stale_error = FALSE`, and the index is stale.
+##' @export
 rdsi_load_index <- function(file = NULL, index_file = NULL, check_freshness = TRUE, stale_error = TRUE) {
   if (is.null(file) && is.null(index_file)) {
     stop("At least one of file and index_file must be non-NULL.")
@@ -158,6 +202,26 @@ rdsi_load_index <- function(file = NULL, index_file = NULL, check_freshness = TR
   idx
 }
 
+##' Create `str`-style Summary of `RDS`/`RData` File Contents
+##'
+##' @param index (`indexRDS`)\cr An already loaded RDSI index.
+##' @param max_depth (`numeric(1)`)\cr Maximum parent->child depth to
+##'     traverse for the summary. Defaults to `4`, `0` indicates no
+##'     maximum.
+##' @param max_kids (`numeric(1)`)\cr The maximum number of child
+##'     elements *to display* per object, which will be distributed
+##'     evenly before and after a truncated middle section, if
+##'     necessary. Defaults to `50`, `0` indicates no maximum.
+##' @param rdsipath (`character(1)` or `NULL`)\cr An RDSIPath expression
+##'     resolving to the subobject(s) to summarize, or `NULL` (the
+##'     default) to summarize the full serialization.
+##' @param silent (`logical(1)`)\cr When `TRUE`, the summary is not
+##'     rendered to screen, only returned. Defaults to `FALSE`
+##'
+##' @returns A character vector containing the individual lines of
+##'     text making up the summary. By default also displays the
+##'     summary in the terminal as a side-effect.
+##' @export
 str_indexRDS <- function(index, max_depth = 4, max_kids = 50, rdsipath = NULL, silent = FALSE) {
   stopifnot(is(index, "indexRDS"))
   if (!is.null(rdsipath)) {
@@ -174,13 +238,93 @@ str_indexRDS <- function(index, max_depth = 4, max_kids = 50, rdsipath = NULL, s
     lines
   }
 }
+##' @rdname str_indexRDS
+##' @param object (`indexRDS`)\cr An `indexRDS` object to display.
+##' @export
 setMethod("show", "indexRDS",
   definition = function(object) str_indexRDS(object, max_kids = 4)
-)
+  )
+
+##' Extract Subobject(s) From An R Serialization
+##'
+##' @param index (`indexRDS`)\cr A loaded RDSI index.
+##' @param rdsipath (`character(1)`)\cr An RDSIPath expression for the object(s) to extract. See Details.
+##'
+##' @details
+##'
+##' `RDSIPath` is a subset of `XPath` for addressing locations within indexed R serializations (`.rds`/`Rdata` files). It supports the following `XPath` elements (with caveats that are discussed below):
+##'
+##' - `/` - `CHILD` axis, translates to "directly under/within", i.e., `/a/b` resolves to all elements named `b` which are direct children of (sub)elements themselves named `a`.
+##' - `//` - `DESCENDANT` axis, translates to "anywhere underneath/within", so `/a//b` translates to all elements named `b` found *anywhere within the structure of an element named `a`*
+##' - `*` - `WILDCARD`, matches any name
+##' - `<name>` - `NAME`, matches named elements according to the axis it follows, see above.
+##' - `@attr` - `ATTRIBUTE`, matches the R attribute `attr`.
+##' - `@@field` - `FIELD`, matches the *metadata field captured within the rdsi index* `field`
+##' - `name[i]` - `POSITIONAL NAME`, matches *only the ith* element with name `name`, or matches nothing if there were less than `i` matches at that location.
+##' - `[@attr]` - `ATTRIBUTE EXISTENCE`, predicate, restricts matches to those who have an `attr` attribute
+##' - `[@@field = ]`, `[@@field != ]` - `EQUALITY/NONEQUALITY PREDICATES`, equality and non-equality predicates. See details below.
+##' - `[@@field < ]`, `[@@field <= ]`, `[@@field > ]`, `[@@field >= ]` - `COMPARISON PREDICATES`, restricts matches to those with *index metadata field values* meeting the criteria
+##' - `[__ or __]`, `[__ and __]` - `COMPOUND PREDICATES`, evaluated giving `and` higher precedence than `or`.
+##' - `[ ][ ]` - `CHAINED PREDICATES`, multiple predicates which are applied independently in sequence (the second predicate operating on the match set generated by applying the first, and so on).
+##'
+##' Index metadata fields available for `@@` referencing:
+##' - `length` - R vector/container length (`XLENGTH`).
+##' - `type` - R `SEXPTYPE` name (e.g., `"INTSXP"`, `"REALSXP"`, `"VECSXP"`, `"S4SXP"`).
+##' - `n_kids` - number of indexed child elements.
+##' - `n_attrib` - number of indexed attributes.
+##' - `nbytes` - serialized payload size in bytes.
+##' - `is_obj` - `1` if the R object bit is set, `0` otherwise.
+##' - `is_s4` - `1` if the R S4 object bit is set, `0` otherwise.
+##' - `class` - the *class vector* of the object, interned during indexing.
+##'
+##' Attributes *can only be used for existence or retrieval*, the
+##' `RDSIPath` engine does not itself access any part of the indexed
+##' `RDS/RData` file. Only attributes which are interned at indexing
+##' time (currently only `class`) will be available, and those should
+##' be addressed via `@@`.
+##'
+##' Index fields, on the other hand, cannot be used as names, as they
+##' do not represent data locations within the serialized file, so
+##' `/*[@@length=1]` is valid `RDSIPath`, but `/a/@@length` is not.
+##'
+##' The `class` metadata field acts somewhat differently for `=` and
+##' particularly `!=` than one might expect coming from `XPath`:
+##' `[@@class="data.frame"]` translates to ***any element of the class
+##' vector is equal to `"data.frame"`***, roughly translating to S3
+##' inheritance with the caveat that implicit classes are not
+##' captured. `[@@class!="data.frame"]` on the other hand, translates
+##' to ***there are no elements of the class vector equal to
+##' `"data.frame"`***, deviating significantly from its meaning in
+##' `XPath` and being roughly analogous to `!inherits` with the same
+##' caveat as `=`.  `==` is provided as an ergonomic alias for `=`
+##' within predicates for R users' convenience.
+##'
+##' @returns A list of zero or more subobjects matched by `rdsipath`,
+##'     extracted from the indexed serialization back into their
+##'     original form (up to the fidelity of R's own deserialization).
+##' @export
+
+
 rdsi_extract_objs <- function(index, rdsipath) {
   .Call(R_rdsi_extract_subobjs, index@index, rdsipath)
 }
 
+##' Extract Contiguous Slice(s) From Atomic Vector(s)
+##'
+##' Reads a contiguous slice `[start, start + n - 1]` directly from one or more
+##' fixed-width atomic vectors (`INTSXP`, `LGLSXP`, or `REALSXP`) matched by
+##' `rdsipath` without deserializing the full vector or file.
+##'
+##' @param index (`indexRDS` or `character(1)`)\cr A loaded `indexRDS` object, or
+##'     a path to an `.rdsi`, `.rds`, or `.RData` file.
+##' @param rdsipath (`character(1)`)\cr An `RDSIPath` expression matching one or
+##'     more extractable atomic vectors (`INTSXP`, `LGLSXP`, or `REALSXP`).
+##' @param start (`numeric(1)`)\cr 1-based starting element index (`>= 1`).
+##' @param n (`numeric(1)`)\cr Number of contiguous elements to read (`>= 1`).
+##'
+##' @returns A list of atomic vector slices, one per matched element (empty list
+##'     if `rdsipath` matches nothing).
+##' @export
 rdsi_extract_atomic_data <- function(index, rdsipath, start, n) {
     if (!is.numeric(start) || length(start) != 1L || !is.finite(start) || start < 1) stop("invalid slice start ", start)
     if (!is.numeric(n) || length(n) != 1L || !is.finite(n) || n < 1) stop("invalid slice width ", n)

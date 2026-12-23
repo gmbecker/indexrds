@@ -2,19 +2,19 @@
 #include <stdint.h>
 
 static rdsi_return_t traverse_step(rdsi_index_t *index, rdsi_matchset_t ms_in,
-  rdsipath_step_t step, rdsipath_stream_t path,
+  rdsipath_step_t step, rdsipath_stream_t path, bool *seen,
                                    rdsi_matchset_t *result);
 
 // apply step to a single elt_pos to get matches starting at that element
 static rdsi_return_t step_through_elt(rdsi_index_t *index, uint32_t elt_pos,
                                       rdsipath_step_t step, rdsipath_stream_t path,
-                                      rdsi_matchset_t *ms_out);
+                                      bool *seen, rdsi_matchset_t *ms_out);
 
 static rdsi_return_t append_matchset(rdsi_matchset_t src, rdsi_matchset_t *dst);
 
-static rdsi_return_t elt_full_subtree(rdsi_index_t *index, uint32_t elt_pos,
+static rdsi_return_t elt_full_subtree(rdsi_index_t *index, rdsi_matchset_t ms_in,
                                       rdsipath_stream_t path, rdsipath_step_t step,
-                                      rdsi_matchset_t *ms_out);
+                                      bool *seen, rdsi_matchset_t *ms_out);
 
 static bool rdsipath_name_match(rdsi_index_t *index, uint32_t elt_idx, uint32_t i,
                                 rdsipath_name_t targ, rdsipath_stream_t path);
@@ -59,11 +59,29 @@ rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
   cur.elt_idxs[0] = 0;
   cur.n_elts = 1;
 
+  bool *seen = NULL;
   for (uint32_t i = 0; i < path->nsteps; i++) {
+    rdsipath_step_t step = path->step_table[i];
+    bool need_seen =
+        (cur.n_elts > 1 && (step.axis == DESCENDENT || step.name.type == RDSI_PARENT)) ||
+        (step.axis == DESCENDENT && step.name.type == RDSI_PARENT);
+    if (need_seen) {
+      if (!seen) {
+        seen = calloc(index->elt_table.n_elts, sizeof(bool));
+        if (!seen) {
+          free(cur.elt_idxs);
+          rdsipath_free_stream(path);
+          return RDSI_MEM_ERR;
+        }
+      } else {
+        memset(seen, 0, index->elt_table.n_elts * sizeof(bool));
+      }
+    }
     rdsi_matchset_t next = {0};
-    failure = traverse_step(index, cur, path->step_table[i], *path, &next);
+    failure = traverse_step(index, cur, step, *path, need_seen ? seen : NULL, &next);
     free(cur.elt_idxs);
     if (failure != RDSI_SUCCESS) {
+      free(seen);
       free(next.elt_idxs);
       rdsipath_free_stream(path);
       return failure;
@@ -72,6 +90,7 @@ rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
     if (cur.n_elts == 0) break;
   }
 
+  free(seen);
   rdsipath_free_stream(path);
   *ms_out = cur;
   return RDSI_SUCCESS;
@@ -79,11 +98,14 @@ rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
 
 static rdsi_return_t traverse_step(rdsi_index_t *index, rdsi_matchset_t ms_in,
                             rdsipath_step_t step, rdsipath_stream_t path,
-                            rdsi_matchset_t *result) {
+                            bool *seen, rdsi_matchset_t *result) {
+  if (step.axis == DESCENDENT) {
+    return elt_full_subtree(index, ms_in, path, step, seen, result);
+  }
   rdsi_matchset_t scratch = {0};
   for (uint32_t i = 0; i < ms_in.n_elts; i++) {
     RDSI_FREE_RET_ON_ERR(scratch.elt_idxs,
-                         step_through_elt(index, ms_in.elt_idxs[i], step, path, &scratch));
+                         step_through_elt(index, ms_in.elt_idxs[i], step, path, seen, &scratch));
     if (scratch.n_elts) {
       RDSI_FREE_RET_ON_ERR(scratch.elt_idxs, append_matchset(scratch, result));
     }
@@ -106,9 +128,12 @@ static rdsi_return_t append_matchset(rdsi_matchset_t src, rdsi_matchset_t *dst) 
 
 static rdsi_return_t step_through_elt(rdsi_index_t *index, uint32_t elt_pos,
                                rdsipath_step_t step, rdsipath_stream_t path,
-                               rdsi_matchset_t *ms_out) {
-    if (step.axis == DESCENDENT) {
-      return elt_full_subtree(index, elt_pos, path, step, ms_out);
+                               bool *seen, rdsi_matchset_t *ms_out) {
+    if (step.name.type == RDSI_PARENT) {
+        uint32_t parent = index->elt_table.elt_table[elt_pos].parent_idx;
+        if (parent == RDSI_NO_IDX || (seen && seen[parent]))
+            return RDSI_SUCCESS;
+        if (seen) seen[parent] = true;
     }
     rdsi_return_t failure;
     uint32_t scratch_max = 16;
@@ -121,11 +146,8 @@ static rdsi_return_t step_through_elt(rdsi_index_t *index, uint32_t elt_pos,
         scratch_elts[scratch_n] = elt_pos;
         scratch_n++;
     } else if (step.name.type == RDSI_PARENT) {
-        uint32_t parent = index->elt_table.elt_table[elt_pos].parent_idx;
-        if (parent != RDSI_NO_IDX) {
-            scratch_elts[scratch_n] = parent;
-            scratch_n++;
-        }
+        scratch_elts[scratch_n] = index->elt_table.elt_table[elt_pos].parent_idx;
+        scratch_n++;
     } else { // RDSI_NAME, RDSI_WILDCARD, RDSI_NO_NAME
       rdsi_elt_row_t cur_elt = index->elt_table.elt_table[elt_pos];
       bool ated = (step.name.num_ats == 1);
@@ -317,49 +339,81 @@ static rdsi_return_t do_one_pred(rdsi_index_t *index, uint32_t elt_pos, uint32_t
   return RDSI_SUCCESS;
 }
 
-static rdsi_return_t elt_full_subtree(rdsi_index_t *index, uint32_t elt_pos,
-                               rdsipath_stream_t path, rdsipath_step_t step,
-                               rdsi_matchset_t *ms_out) {
-    uint32_t *desc_idxs = NULL;
+static rdsi_return_t elt_full_subtree_bfs(rdsi_index_t *index, rdsi_matchset_t ms_in,
+                                          bool *seen, uint32_t **desc_idxs_p,
+                                          uint32_t *n_idxs_out) {
     uint32_t n_idxs = 0;
     uint32_t max_idxs = 0;
-    uint32_t cur_idx = elt_pos;
     rdsi_return_t failure;
-    rdsi_elt_row_t tmpelt = {0};
 
-    RDSI_MAYBE_GROW(desc_idxs, 0, max_idxs, 1, 1024, failure);
-    RDSI_FREE_RET_ON_ERR(desc_idxs, failure);
-    desc_idxs[0] = cur_idx;
-    n_idxs++;
-
-    rdsipath_step_t next_step = step;
-    next_step.axis = CHILD;
+    RDSI_MAYBE_GROW(*desc_idxs_p, 0, max_idxs, ms_in.n_elts, 1024, failure);
+    RDSI_RET_ON_ERR(failure);
+    for (uint32_t i = 0; i < ms_in.n_elts; i++) {
+        uint32_t seed = ms_in.elt_idxs[i];
+        if (seen) {
+            if (seen[seed]) continue;
+            seen[seed] = true;
+        }
+        (*desc_idxs_p)[n_idxs] = seed;
+        n_idxs++;
+    }
 
     // n_idxs is being dynamically grown within the loop here
     // so we won't be done until we've gathered all the descendents
     for (uint32_t i = 0; i < n_idxs; i++) {
-        cur_idx = desc_idxs[i];
-        tmpelt = index->elt_table.elt_table[cur_idx];
+        uint32_t cur_idx = (*desc_idxs_p)[i];
+        rdsi_elt_row_t tmpelt = index->elt_table.elt_table[cur_idx];
         if (tmpelt.n_kids > 0 && tmpelt.first_elt_idx != RDSI_NO_IDX) {
-            RDSI_MAYBE_GROW(desc_idxs, n_idxs, max_idxs, tmpelt.n_kids, 1024, failure);
-            RDSI_FREE_RET_ON_ERR(desc_idxs, failure);
+            RDSI_MAYBE_GROW(*desc_idxs_p, n_idxs, max_idxs, tmpelt.n_kids, 1024, failure);
+            RDSI_RET_ON_ERR(failure);
             for (uint32_t j = 0; j < tmpelt.n_kids; j++) {
-                desc_idxs[n_idxs] = tmpelt.first_elt_idx + j;
+                uint32_t child_idx = tmpelt.first_elt_idx + j;
+                if (seen) {
+                    if (seen[child_idx]) continue;
+                    seen[child_idx] = true;
+                }
+                (*desc_idxs_p)[n_idxs] = child_idx;
                 n_idxs++;
             }
         }
         if (tmpelt.n_attrib > 0 && tmpelt.first_attr_elt_idx != RDSI_NO_IDX) {
-            RDSI_MAYBE_GROW(desc_idxs, n_idxs, max_idxs, tmpelt.n_attrib, 1024, failure);
-            RDSI_FREE_RET_ON_ERR(desc_idxs, failure);
+            RDSI_MAYBE_GROW(*desc_idxs_p, n_idxs, max_idxs, tmpelt.n_attrib, 1024, failure);
+            RDSI_RET_ON_ERR(failure);
             for (uint32_t j = 0; j < tmpelt.n_attrib; j++) {
-                desc_idxs[n_idxs] = tmpelt.first_attr_elt_idx + j;
+                uint32_t attr_idx = tmpelt.first_attr_elt_idx + j;
+                if (seen) {
+                    if (seen[attr_idx]) continue;
+                    seen[attr_idx] = true;
+                }
+                (*desc_idxs_p)[n_idxs] = attr_idx;
                 n_idxs++;
             }
         }
     }
+    *n_idxs_out = n_idxs;
+    return RDSI_SUCCESS;
+}
+
+static rdsi_return_t elt_full_subtree(rdsi_index_t *index, rdsi_matchset_t ms_in,
+                               rdsipath_stream_t path, rdsipath_step_t step,
+                               bool *seen, rdsi_matchset_t *ms_out) {
+    if (ms_in.n_elts == 0) return RDSI_SUCCESS;
+    bool *bfs_seen = (ms_in.n_elts > 1) ? seen : NULL;
+    uint32_t *desc_idxs = NULL;
+    uint32_t n_idxs = 0;
+    rdsi_return_t failure = elt_full_subtree_bfs(index, ms_in, bfs_seen, &desc_idxs, &n_idxs);
+    RDSI_FREE_RET_ON_ERR(desc_idxs, failure);
+
+    rdsipath_step_t next_step = step;
+    next_step.axis = CHILD;
+    bool *parent_seen = NULL;
+    if (next_step.name.type == RDSI_PARENT && seen) {
+        if (bfs_seen) memset(seen, 0, index->elt_table.n_elts * sizeof(bool));
+        parent_seen = seen;
+    }
 
     for (uint32_t i = 0; i < n_idxs; i++) {
-        failure = step_through_elt(index, desc_idxs[i], next_step, path, ms_out);
+        failure = step_through_elt(index, desc_idxs[i], next_step, path, parent_seen, ms_out);
         RDSI_FREE_RET_ON_ERR(desc_idxs, failure);
     }
 

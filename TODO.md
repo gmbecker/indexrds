@@ -7,13 +7,10 @@
 ## Parser (`src/rdsipath.c`)
 - [ ] Support `TRUE`/`FALSE` (and optionally `true`/`false`) RHS literal aliases in `consume_value` for boolean index fields (`@@is_obj`, `@@is_s4`), mapping to `1`/`0` (unambiguous on the RHS of comparison operators since bare child names are not valid RHS values).
 - [ ] Decide on root path round-tripping: currently `"/."` addresses root while bare `"/"` fails with `RDSI_FORMAT_ERR` in `parse_path_step`, yet `print_resolved_rdsipath` and `rdsi_all_elt_paths` emit `"/"` for root—either accept bare `"/"` in `rdsipath_parse` or emit `"/."` for root.
+- [ ] (Maybe) Add a `@@type_id` (integer `SEXPTYPE` code) comparison field alongside string `@@type` for direct numeric matching without overloading `@@type`.
 
 ## Traversal (`src/accessrds.c`)
-- [ ] Deduplicate cursors in `traverse_cursors` when a step can produce duplicate `elt_pos` matches — specifically:
-  - Overlapping subtrees on `DESCENDENT` (`//`) after a multi-cursor step where one cursor is an ancestor of another (e.g. `//*//a`).
-  - Shared parents on `PARENT` (`..`) from multiple sibling cursors (e.g. `/*/..`).
-  - **Option 1 — Shared `seen` bitset for `DESCENDENT`**: when `step.axis == DESCENDENT` and `tv_in.ncursors > 1`, run a single BFS seeded with all `tv_in` cursors using a `calloc((n_elts + 7) / 8, 1)` bitset, skipping any `elt_pos` already marked. Both deduplicates and prevents quadratic re-traversal on nested `//*//*` ($O(N)$ time, 1 bit/element).
-  - **Option 2 — Sort + in-place unique on `elt_pos`**: at the end of `traverse_cursors` (when `result->ncursors > 1` and `step.axis == DESCENDENT || step.name.type == PARENT`), `qsort` `result->cursor_table` by `elt_pos` and compact duplicates in place. Also fixes `/*/..` duplicates and restores document order, though does not prune redundant BFS work on `//*//*`.
+- [x] Deduplicate cursors in `traverse_step` / `elt_full_subtree` using `calloc(n_elts, sizeof(bool))` `seen[]` for multi-cursor `DESCENDENT` (`//`) and `PARENT` (`..`).
 - [ ] Fix chained positional brackets (e.g. `/*[@class][1]`): currently `step_through_cursor` loops over `scratch_cursors` on the outside and evaluates all `[...]` brackets inside `one_cursor_apply_preds` using each cursor's pre-filter `cursor_idx`, so a positional predicate in a 2nd+ bracket checks original position instead of post-filter survivor position.
   - **Fix (zero extra allocations)**: invert the loops — outer loop over `[...]` bracket groups (delimited by `chain_op == NO_CHAIN`), inner loop over surviving `scratch_cursors[0..scratch_ncursors-1]`, compacting `scratch_cursors` **in place** with a `kept` write index (`if (pass) { if (kept != i) scratch_cursors[kept] = scratch_cursors[i]; kept++; }`), then set `scratch_ncursors = kept` and `break` early if `scratch_ncursors == 0`. Also removes the `if (scratch_cursors[i].index == NULL) continue;` check when copying into `tv_out`.
 

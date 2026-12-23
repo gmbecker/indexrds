@@ -130,6 +130,8 @@ int main(void) {
     RUN_Q(idx1, "mid-path HERE",               "/s4/./@a",                20);
     RUN_Q(idx1, "PARENT from attr",            "/s4/@a/..",               10);
     RUN_Q(idx1, "double PARENT",               "/s4/@class/@package/../..", 10);
+    RUN_Q(idx1, "dedup PARENT /*/..",          "/*/..",                   0);
+    RUN_Q(idx1, "dedup chained //.//@package", "//.//@package",           19);
     RUN_EMPTY(idx1, "PARENT of root",          "/..");
 
     /* Positional predicates */
@@ -285,6 +287,8 @@ int main(void) {
 
     /* Descendent (//) — root and non-root on grow_test.rds */
     RUN_Q(idx2, "root // deep child name",     "//second",                102);
+    RUN_Q(idx2, "dedup chained //*//second",   "//*//second",             102);
+    RUN_Q(idx2, "dedup chained //.//@names",   "//.//@names",             140, 139);
     RUN_Q(idx2, "root // deep @attr",          "//@custom_attr_35",       138);
     RUN_Q(idx2, "root // @names (2 depths)",   "//@names",                140, 139);
     RUN_Q(idx2, "root // *[first]",            "//*[first]",              1);

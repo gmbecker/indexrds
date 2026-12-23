@@ -2,15 +2,17 @@ Package: indexrds
 Title: Indexing and Subobject Extraction for RDS/RData Files
 Version: 0.0.1
 Authors@R: person("Gabe", "Becker", email = "gabembecker@gmail.com", role = c("aut", "cre"))
-Description: Defines a 'tabix'-like sidecar index format for RDS and RData files.
+Description: Defines a 'tabix'-like sidecar index format for 'RDS' and 'RData' files.
     Provides R- and C-level utilities to index files, and once indexed, grants
-    content introspection with zero deserialization. Defines an XPath-subset-like
-    query language and allows subobject extraction without full file deserialization
+    content introspection with zero deserialization. Defines an 'XPath'-subset-like
+    query language, 'RDSIPath', and allows subobject extraction without full file deserialization
     at the R or C level. Positional lookup into the index is O(1),
-    while name/attribute matching is O(k) where k is the number of SEXPs
-    serialized within the file. After lookup, extraction is O(target object
+    while name/attribute matching is O(k + l) where k is the number of (sub)objects and l is the number of attributes
+    serialized within the file, regardless of nesting structure. After lookup, extraction is O(target object
     size) regardless of total file size. The C API provided can be used without
     linking to R (though R's header files are required at compile time).
 License: Apache License (>= 2)
+Roxygen: list(markdown = TRUE)
 Imports: methods
 Encoding: UTF-8
+Config/roxygen2/version: 8.0.0
