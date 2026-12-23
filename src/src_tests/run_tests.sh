@@ -81,7 +81,7 @@ for f in \
 done
 
 echo ""
-echo "=== 2. Corrupted RDS/RData tests ==="
+echo "=== 2. Expected error (corrupt & unsupported) RDS/RData tests ==="
 corrupt_pass=0
 corrupt_fail=0
 
@@ -111,8 +111,8 @@ while IFS=$'\t' read -r file expect_code expect_off; do
             corrupt_fail=$((corrupt_fail + 1))
         fi
     fi
-done < src/src_tests/corrupt_cases.tsv
-echo "Corrupt RDS summary: $corrupt_pass passed, $corrupt_fail failed"
+done < src/src_tests/error_cases.tsv
+echo "Error cases summary: $corrupt_pass passed, $corrupt_fail failed"
 
 echo ""
 echo "=== 3. RDSIPath parser tests (errors + exact AST contents) ==="
