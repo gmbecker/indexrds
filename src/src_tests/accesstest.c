@@ -80,6 +80,55 @@ static int check_class_vec(const rdsi_index_t *index, const char *label,
     return ok ? 0 : 1;
 }
 
+static int check_top_level_ors(const char *label, const char *path_str,
+                               rdsi_return_t exp_rc, const uint32_t *exp_pos,
+                               uint32_t exp_n) {
+    uint32_t buf[256] = {0};
+    uint32_t n_out = UINT32_MAX;
+    rdsi_return_t rc = find_top_level_ors(path_str, buf, &n_out);
+    int ok = (rc == exp_rc);
+    if (ok && exp_rc == RDSI_SUCCESS) {
+        if (n_out != exp_n) {
+            ok = 0;
+        } else {
+            for (uint32_t i = 0; i < exp_n; i++) {
+                if (buf[i] != exp_pos[i]) {
+                    ok = 0;
+                    break;
+                }
+            }
+        }
+    }
+    const char *disp = path_str ? path_str : "(NULL)";
+    if (ok) {
+        if (exp_rc == RDSI_SUCCESS)
+            printf("[PASS] %-30s  \"%s\" -> %u or(s)\n", label, disp, n_out);
+        else
+            printf("[PASS] %-30s  \"%s\" -> err=%d\n", label, disp, (int)rc);
+    } else {
+        printf("[FAIL] %-30s  \"%s\" rc=%d (exp %d) n=%u (exp %u)\n",
+               label, disp, (int)rc, (int)exp_rc, n_out, exp_n);
+    }
+    return ok ? 0 : 1;
+}
+
+#define RUN_ORS(label, path, ...) do { \
+    const uint32_t exp_[] = { __VA_ARGS__ }; \
+    if (check_top_level_ors((label), (path), RDSI_SUCCESS, exp_, \
+                            (uint32_t)(sizeof(exp_)/sizeof(exp_[0]))) == 0) \
+        passed++; else failed++; \
+} while (0)
+
+#define RUN_ORS_NONE(label, path) do { \
+    if (check_top_level_ors((label), (path), RDSI_SUCCESS, NULL, 0) == 0) \
+        passed++; else failed++; \
+} while (0)
+
+#define RUN_ORS_ERR(label, path, exp_rc) do { \
+    if (check_top_level_ors((label), (path), (exp_rc), NULL, 0) == 0) \
+        passed++; else failed++; \
+} while (0)
+
 #define RUN_Q(idx, label, path, ...) do { \
     const uint32_t exp_[] = { __VA_ARGS__ }; \
     if (check_query((idx), (label), (path), exp_, (uint32_t)(sizeof(exp_)/sizeof(exp_[0]))) == 0) \
@@ -249,6 +298,21 @@ int main(void) {
     RUN_Q(idx1, "cmp root // @@class = 'k'",   "//*[@@class = 'k']",                      9);
     RUN_Q(idx1, "cmp chained [@@class][type]", "/*[@@class = 'S'][@@type = 'S4SXP']",     10);
 
+    /* Top-level path union (|) on test.rds */
+    RUN_Q(idx1, "union /int | /chr",           "/int | /chr",                             3, 6);
+    RUN_Q(idx1, "union /int|/dbl|/chr",        "/int|/dbl|/chr",                          3, 4, 6);
+    RUN_Q(idx1, "union dedup /int | /int",     "/int | /int",                             3);
+    RUN_Q(idx1, "union dedup overlap",         "/s3 | /*[@@class = 'k'] | /int",          9, 3);
+    RUN_Q(idx1, "union attrs & deep paths",    "/s4/@class/@package | /s3/@class",        19, 18);
+    RUN_Q(idx1, "union quoted names",          "/'int' | /\"chr\"",                       3, 6);
+    RUN_Q(idx1, "union // + pred + parent",    "//*[@@type = 'S4SXP'] | /s3/@class/..",   10, 9);
+    RUN_Q(idx1, "union empty branch + match",  "/nonexistent | /int",                     3);
+    RUN_EMPTY(idx1, "union both empty",        "/nope1 | /nope2");
+    RUN_ERR(idx1, "ERR: union empty mid",      "/int | | /chr");
+    RUN_ERR(idx1, "ERR: union leading space|", " | /int");
+    RUN_ERR(idx1, "ERR: union trailing | sp",  "/int | ");
+    RUN_ERR(idx1, "ERR: union bad 2nd branch", "/int | /bad[");
+
     /* Expected failures — disallowed fields, types, and operators */
     RUN_ERR(idx1, "ERR: unknown @@ field",     "/*[@@bogus = 1]");
     RUN_ERR(idx1, "ERR: @@class > operator",   "/*[@@class > 'k']");
@@ -309,6 +373,8 @@ int main(void) {
     RUN_Q(idx2, "cmp n_kids -> //@attr nbytes","/*[@@n_kids = 3]//@custom_attr_35[@@nbytes = 12]", 138);
     RUN_Q(idx2, "cmp or n_kids=3 / n_attr>=36","/*[@@n_kids = 3 or @@n_attrib >= 36]", 1);
     RUN_Q(idx2, "chained cmp+exist non-term",  "/*[@@n_kids = 3][first]/second[@@length = 1]", 102);
+    RUN_Q(idx2, "union grow child | attr",     "/*[first]/second | /*[first]/@custom_attr_35", 102, 138);
+    RUN_Q(idx2, "union grow // | 100th kid",   "/*[first]//second | /element_name_100_pad",    102, 100);
 
     free_rdsi_index(idx2);
     free_rdsi_input(s2);
@@ -327,6 +393,7 @@ int main(void) {
     RUN_Q(idx3, "RData /b/y",                  "/b/y",                    2);
     RUN_Q(idx3, "RData wildcard /*",           "/*",                      4, 5);
     RUN_Q(idx3, "RData // @@type = REALSXP",   "//*[@@type = 'REALSXP']", 1);
+    RUN_Q(idx3, "RData union /a | /b/y",       "/a | /b/y",               4, 2);
 
     free_rdsi_index(idx3);
     free_rdsi_input(s3);
@@ -343,9 +410,82 @@ int main(void) {
     RUN_Q(idx4, "v2 @@class = 'v2cls'",        "/*[@@class = 'v2cls']",   4);
     RUN_Q(idx4, "v2 @@class = 'basecls'",      "/*[@@class = 'basecls']", 4);
     RUN_Q(idx4, "v2 @@class != 'basecls'",     "/*[@@class != 'basecls']", 1, 2, 3, 5);
+    RUN_Q(idx4, "v2 union deep | @@class",     "/nested/val | /*[@@class = 'v2cls']", 8, 4);
 
     free_rdsi_index(idx4);
     free_rdsi_input(s4);
+
+    /* --- 5. Unit tests for find_top_level_ors --- */
+    /* No top-level '|' */
+    RUN_ORS_NONE("ors: root /",               "/");
+    RUN_ORS_NONE("ors: plain path",           "/a/b/c");
+    RUN_ORS_NONE("ors: squote pipe at end",   "/'a|b'");
+    RUN_ORS_NONE("ors: dquote pipe at end",   "/\"a|b\"");
+    RUN_ORS_NONE("ors: bracket squote pipe",  "/*[@@class = 'a|b']");
+    RUN_ORS_NONE("ors: unclosed delim in sq", "/'a(b[c'");
+    RUN_ORS_NONE("ors: close delim in dq",    "/\"a)b]c\"");
+    RUN_ORS_NONE("ors: dquote in squote",     "/'don\"t'");
+    RUN_ORS_NONE("ors: squote in dquote",     "/\"don't\"");
+    RUN_ORS_NONE("ors: quoted double pipe",   "/'a||b'");
+
+    /* Valid top-level '|' */
+    RUN_ORS("ors: simple 2-way",              "/a|/b",                                   2);
+    RUN_ORS("ors: spaced 2-way",              "/a | /b",                                 3);
+    RUN_ORS("ors: 3-way",                     "/a|/b|/c",                                2, 5);
+    RUN_ORS("ors: unclosed delim in sq + |",  "/'a(b[c'|/d",                             8);
+    RUN_ORS("ors: squote in dquote + |",      "/\"don't\"|/b",                           8);
+    RUN_ORS("ors: dquotes in squote + |",     "/'say \"hi\"'|/b",                        11);
+    RUN_ORS("ors: bracketed quotes + |",      "/*[@@class = 'a|b'] | /*[@@class = \"c|d\"]", 20);
+    RUN_ORS("ors: chained brackets + |",      "/*[1][@@type = 'VECSXP']|/b",             24);
+
+    /* Invalid paths */
+    RUN_ORS_ERR("ors ERR: empty",             "",              RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: single pipe",       "|",             RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: leading pipe",      "|/a",           RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: trailing pipe",     "/a|",           RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: both ends pipe",    "|/a|",          RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: adjacent ||",       "/a||/b",        RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: unmatched )",       "/a/b)",         RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: unmatched ]",       "/a/b]",         RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: reversed )(",       "/a/)b(",        RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: reversed ][",       "/a/]b[",        RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: unclosed [",        "/a/*[1",        RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: unclosed squote",   "/'unclosed",    RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: unclosed dquote",   "/\"unclosed",   RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: unclosed mixed q",  "/'a\"",         RDSI_INVALID_PATH);
+
+    /* API contract (NULL arguments) */
+    RUN_ORS_ERR("ors ERR: NULL path",         NULL,            RDSI_INVALID_PATH);
+    {
+        uint32_t dummy_buf[4] = {0};
+        uint32_t dummy_n = 0;
+        if (find_top_level_ors("/a|/b", NULL, &dummy_n) == RDSI_INTERNAL_ERR) {
+            printf("[PASS] %-30s  out=NULL -> err=%d\n", "ors ERR: NULL out", (int)RDSI_INTERNAL_ERR);
+            passed++;
+        } else {
+            printf("[FAIL] %-30s  expected RDSI_INTERNAL_ERR\n", "ors ERR: NULL out");
+            failed++;
+        }
+        if (find_top_level_ors("/a|/b", dummy_buf, NULL) == RDSI_INTERNAL_ERR) {
+            printf("[PASS] %-30s  n_out=NULL -> err=%d\n", "ors ERR: NULL n_out", (int)RDSI_INTERNAL_ERR);
+            passed++;
+        } else {
+            printf("[FAIL] %-30s  expected RDSI_INTERNAL_ERR\n", "ors ERR: NULL n_out");
+            failed++;
+        }
+    }
+
+#if 0 /* Enable once step-level (a|b) alternation is supported */
+    RUN_ORS_NONE("ors: paren alt only",       "/a/(b|c)/d");
+    RUN_ORS_NONE("ors: multi paren alt",      "/a/(b|c|d)/(e|f)");
+    RUN_ORS("ors: paren alt + top |",         "/a/(b|c)/d | /x/(y|z)",                   11);
+    RUN_ORS("ors: quoted | in parens + |",    "/a/('b|c'|\"d|e\")|/f",                   16);
+    RUN_ORS("ors: nested parens + |",         "/a/((b|c)|d)|/e",                         12);
+    RUN_ORS("ors: quoted close in parens",    "/a/(')'|']')|/b",                         12);
+    RUN_ORS_ERR("ors ERR: unclosed (",        "/a/(b|c",       RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: quote swallows )",  "/a/('b|c)",     RDSI_INVALID_PATH);
+    RUN_ORS_ERR("ors ERR: || inside parens",  "/a/(b||c)",     RDSI_INVALID_PATH);
+#endif
 
     printf("Access summary: %d passed, %d failed (total %d)\n", passed, failed, passed + failed);
     return failed ? 1 : 0;

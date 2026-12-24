@@ -34,15 +34,14 @@ static inline bool is_quote_char(char c) { return c == '\'' || c == '"'; }
 static rdsi_return_t consume_predicate_op(rdsipath_stream_t *stream, rdsipath_predicate_t *pred_buff);
 
 void rdsipath_free_stream(rdsipath_stream_t *stream);
-rdsipath_stream_t *rdsipath_stream_init(const char* path_str) {
-  size_t path_len = strlen(path_str);
+rdsipath_stream_t *rdsipath_stream_init_n(const char *path_str, size_t path_len) {
   bool bad = false;
-  if (path_len == 0) return NULL;
+  if (!path_str || path_len == 0) return NULL;
   rdsipath_stream_t *stream = (rdsipath_stream_t*)calloc(1, sizeof(rdsipath_stream_t));
   if (!stream) return NULL;
   stream->stream = calloc(path_len + 1, sizeof(char));
   if (!stream->stream) {free(stream); return NULL;}
-  stream->stream = memcpy(stream->stream, path_str, path_len);
+  memcpy(stream->stream, path_str, path_len);
   stream->stream[path_len] = '\0'; // ensure we still have the null terminator
   stream->curpos = 0;
   stream->max_pos = path_len;
@@ -58,9 +57,15 @@ rdsipath_stream_t *rdsipath_stream_init(const char* path_str) {
   return stream;
 }
 
+rdsipath_stream_t *rdsipath_stream_init(const char* path_str) {
+  if (!path_str) return NULL;
+  return rdsipath_stream_init_n(path_str, strlen(path_str));
+}
+
 rdsi_return_t rdsipath_parse(rdsipath_stream_t *stream) {
   offset parent_idx = UINT64_MAX; // the index of the parent step, UINT64_MAX = no parent
   offset cur_idx = 0;
+  RDSI_RET_ON_ERR(eat_spaces(stream, false));
   while (stream->curpos < stream->max_pos) {
     RDSI_RET_ON_ERR(parse_path_step(stream, cur_idx, parent_idx));
     parent_idx = cur_idx;

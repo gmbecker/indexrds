@@ -5,12 +5,16 @@
 - [ ] Consider recording parse error offset/message on `rdsipath_stream_t` and adding an `rdsi_strerror(rdsi_return_t)` helper for C/R error reporting.
 
 ## Parser (`src/rdsipath.c`)
+- [ ] **[High Priority]** Support both top-level path union (`/a/b/df | /a/c/df`) and step-level name alternation (`/a/(b|c)/df`) in `RDSIPath`:
+  - **Lean flat-table option (~130 net new lines)**: split top-level `|` (outside quotes, `(...)`, `[...]`) in `apply_rdsipath` and deduplicate merged matchsets with `seen[]`; add a flat `name_table` on `rdsipath_stream_t` (`first_name_offset` + `n_names` on `rdsipath_step_t`) to handle `(b|c)` name alternation inside `parse_path_step` and `step_through_elt`.
+  - **Possible larger rewrite (~300–450 lines)**: replace the flat `step_table`/`pred_table` representation with a recursive-descent AST supporting arbitrary parenthesized sub-paths (e.g., `/a/(b/x | c/y)/df`). Because sub-expressions can then be evaluated relative to any `elt_idx`, this also unlocks multi-step/branching existence predicates (`/*[a/b/c]`, `/*[sub/(x|y)]`) and relative-path metadata comparisons on predicate LHS (`/*[sub/@@length > 10]`, `/*[fit/coefs/@@type = 'REALSXP']`) almost for free.
 - [ ] Support `TRUE`/`FALSE` (and optionally `true`/`false`) RHS literal aliases in `consume_value` for boolean index fields (`@@is_obj`, `@@is_s4`), mapping to `1`/`0` (unambiguous on the RHS of comparison operators since bare child names are not valid RHS values).
 - [ ] Decide on root path round-tripping: currently `"/."` addresses root while bare `"/"` fails with `RDSI_FORMAT_ERR` in `parse_path_step`, yet `print_resolved_rdsipath` and `rdsi_all_elt_paths` emit `"/"` for root—either accept bare `"/"` in `rdsipath_parse` or emit `"/."` for root.
 - [ ] (Maybe) Add a `@@type_id` (integer `SEXPTYPE` code) comparison field alongside string `@@type` for direct numeric matching without overloading `@@type`.
 
 ## Traversal (`src/accessrds.c`)
 - [x] Deduplicate cursors in `traverse_step` / `elt_full_subtree` using `calloc(n_elts, sizeof(bool))` `seen[]` for multi-cursor `DESCENDENT` (`//`) and `PARENT` (`..`).
+- [ ] (Maybe / perf) Replace `bool *seen` arrays in `apply_single_rdsipath` / `apply_rdsipath` with a packed `uint64_t` bitset (8× smaller RAM and `calloc`/`memset` footprint; keeps `seen` in L2 cache on 1M+ element indices).
 - [ ] Fix chained positional brackets (e.g. `/*[@class][1]`): currently `step_through_cursor` loops over `scratch_cursors` on the outside and evaluates all `[...]` brackets inside `one_cursor_apply_preds` using each cursor's pre-filter `cursor_idx`, so a positional predicate in a 2nd+ bracket checks original position instead of post-filter survivor position.
   - **Fix (zero extra allocations)**: invert the loops — outer loop over `[...]` bracket groups (delimited by `chain_op == NO_CHAIN`), inner loop over surviving `scratch_cursors[0..scratch_ncursors-1]`, compacting `scratch_cursors` **in place** with a `kept` write index (`if (pass) { if (kept != i) scratch_cursors[kept] = scratch_cursors[i]; kept++; }`), then set `scratch_ncursors = kept` and `break` early if `scratch_ncursors == 0`. Also removes the `if (scratch_cursors[i].index == NULL) continue;` check when copying into `tv_out`.
 

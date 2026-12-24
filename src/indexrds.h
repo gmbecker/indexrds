@@ -180,11 +180,12 @@ typedef enum {
     RDSI_STALE_SIZE = -7,
     RDSI_STALE_MTIME = -8,
     RDSI_INTERNAL_ERR = -9,
-    RDSI_STALE_FPRINT = -10
+    RDSI_STALE_FPRINT = -10,
+    RDSI_INVALID_PATH = -11
 } rdsi_return_t;
 
 // assumes continuity 0, -1, -2, ..., -k
-#define RDSI_N_ERRCODES 11 // needs updating whenever we add error codes!!!
+#define RDSI_N_ERRCODES 12 // needs updating whenever we add error codes!!!
 
 
 
@@ -202,7 +203,8 @@ static const char *const RDSI_STRERR_TABLE[RDSI_N_ERRCODES] = {
     RDSI_STRERR_ENTRY(RDSI_STALE_SIZE),
     RDSI_STRERR_ENTRY(RDSI_STALE_MTIME),
     RDSI_STRERR_ENTRY(RDSI_INTERNAL_ERR),
-    RDSI_STRERR_ENTRY(RDSI_STALE_FPRINT)
+    RDSI_STRERR_ENTRY(RDSI_STALE_FPRINT),
+    RDSI_STRERR_ENTRY(RDSI_INVALID_PATH)
 };
 
 static inline const char *rdsi_strerror(rdsi_return_t errcode) {
@@ -685,11 +687,13 @@ typedef struct {
     uint32_t *elt_idxs;  // indices into index->elt_table (RDSI_NO_IDX = tombstone)
 } rdsi_matchset_t;
 
+rdsipath_stream_t *rdsipath_stream_init_n(const char *path_str, size_t path_len);
 rdsipath_stream_t *rdsipath_stream_init(const char *path_str);
 rdsi_return_t rdsipath_parse(rdsipath_stream_t *stream);
 void rdsipath_free_stream(rdsipath_stream_t *stream);
 rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
                              rdsi_matchset_t *ms_out);
+rdsi_return_t find_top_level_ors(const char *path, uint32_t *out, uint32_t *n_out);
 
 typedef enum {
   REDIR_FILE_BYTES = 1,

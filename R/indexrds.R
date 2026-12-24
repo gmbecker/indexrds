@@ -20,9 +20,10 @@ if (!exists("%||%", envir = baseenv(), inherits = FALSE)) {
 }
 ##' Generate or Load an RDSI index
 ##'
-##' @param file (`character(1)`, `indexRDS`, or `NULL`)\cr typically the path to an
-##'     `.rds` or `.RData` file, an existing `indexRDS` object, or `NULL` when
-##'     `index_file` follows `<file>.rds.rdsi` / `<file>.rdata.rdsi` naming.
+##' @param file (`character(1)`, `indexRDS`, or `NULL`)\cr typically
+##'     the path to an `.rds` or `.RData` file, an existing `indexRDS`
+##'     object, or `NULL` when `index_file` follows `<file>.rds.rdsi`
+##'     / `<file>.rdata.rdsi` naming.
 ##' @param index_file (`character(1)` or `NULL`)\cr if non-null, the
 ##'     path to an existing `.rdsi` file.
 ##' @param index_out (`character(1)` or `NULL`)\cr if non-null, the
@@ -31,34 +32,37 @@ if (!exists("%||%", envir = baseenv(), inherits = FALSE)) {
 ##'     replaced by the newly generated index.
 ##' @param zran_span (`numeric(1)`)\cr If newly indexing a non-bgzf
 ##'     zipped serialization, the span size to use; ignored
-##'     otherwise. See Details. Defaults to `NA` which uses the C-level
-##'     default of 1MB.
+##'     otherwise. See Details. Defaults to `NA` which uses the
+##'     C-level default of 1MB.
 ##'
 ##' @details
 ##'
-##' If `file` is already an `indexRDS` object, a freshness check on the index is
-##' performed and if passed, `file` is immediately returned.
+##' If `file` is already an `indexRDS` object, a freshness check on
+##' the index is performed and if passed, `file` is immediately
+##' returned.
 ##'
-##' If `index_file` is specified (and the file exists), the index is loaded with
-##' freshness-checking. If the index is viable it is immediately returned.
+##' If `index_file` is specified (and the file exists), the index is
+##' loaded with freshness-checking. If the index is viable it is
+##' immediately returned.
 ##'
 ##' Otherwise, constructs an RDSI index for `file` and returns an
-##' `indexRDS` object suitable for interrogating and extracting elements/data
-##' from `file`.
+##' `indexRDS` object suitable for interrogating and extracting
+##' elements/data from `file`.
 ##'
-##' When `file` is a non-bgzf compressed serialization, `zran_span` is used to
-##' tune the index-size vs lookup performance tradeoff of ZRAN indexing (See
-##' the performance vignette for more detail). The default of 1MB (when
-##' span is `NA_real_`) should be reasonable for general use.
+##' When `file` is a non-bgzf compressed serialization, `zran_span` is
+##' used to tune the index-size vs lookup performance tradeoff of ZRAN
+##' indexing (See the performance vignette for more detail). The
+##' default of 1MB (when span is `NA_real_`) should be reasonable for
+##' general use.
 ##'
 ##' @return an `indexRDS` object.
 ##' @export
-
 indexRDS <- function(
   file = NULL,
   index_file = NULL,
   index_out = index_file,
-  zran_span = NA_real_) {
+  zran_span = NA_real_
+) {
   if (!is.null(index_file) && (!is.character(index_file) || length(index_file) != 1L || is.na(index_file))) {
     stop("Invalid index_file, must be NULL or a single non-NA character path.")
   }
@@ -70,7 +74,9 @@ indexRDS <- function(
   }
   if (length(zran_span) == 1L && is.na(zran_span) && !is.nan(zran_span)) {
     zran_span <- 0
-  } else if (length(zran_span) != 1L || !is.numeric(zran_span) || !is.finite(zran_span) || zran_span <= 0) {
+  } else if (length(zran_span) != 1L || !
+  is.numeric(zran_span) || !is.finite(zran_span) ||
+    zran_span <= 0) {
     stop("zran_span must be a single positive finite number of bytes, or NA for default.")
   }
   index <- NULL
@@ -78,24 +84,38 @@ indexRDS <- function(
     index <- file
   } else if (!is.null(index_file)) {
     if (file.exists(index_file)) {
-      index <- rdsi_load_index(file = file, index_file = index_file, check_freshness = FALSE)
+      index <- rdsi_load_index(
+        file = file,
+        index_file = index_file,
+        check_freshness = FALSE
+      )
     } else if (is.null(file)) {
       stop("RDSI index file ", index_file, " does not exist.")
     }
   }
   if (!is.null(index)) {
     fresh <- rdsi_check_freshness(index, error = FALSE)
-    if (fresh) return(index)
+    if (fresh) {
+      return(index)
+    }
     if (!is(file, "indexRDS") && !is.null(index_file) &&
-        (is.null(index_out) || !identical(index_out, index_file))) {
-      warning("stale index at ", index_file, " not overwritten due to ",
-      "index_out: ", index_out %||% "NULL")
+      (is.null(index_out) || !identical(index_out, index_file))) {
+      warning(
+        "stale index at ", index_file, " not overwritten due to ",
+        "index_out: ", index_out %||% "NULL"
+      )
     }
   }
   ## If we didn't early-return, the loaded/supplied index was stale (or absent)
   ## so regenerate from its target file
   if (is(file, "indexRDS")) {
-    return(indexRDS(index@file, index_out = index_out, zran_span = if (zran_span == 0) NA_real_ else zran_span))
+    return(
+      indexRDS(
+        index@file,
+        index_out = index_out,
+        zran_span = if (zran_span == 0) NA_real_ else zran_span
+      )
+    )
   }
   if (is.null(file) && !is.null(index) && nzchar(index@file)) {
     file <- index@file
@@ -142,7 +162,8 @@ rdsi_check_freshness <- function(index, file = NULL, error = FALSE) {
 #' Write RDSI Index To Disk
 #'
 #' @param index (`indexRDS`)\cr An (already loaded) rdsi index.
-#' @param index_file (`character(1)`)\cr Path to write the index to. Defaults to `<rds/Rdata name>.rdsi`.
+#' @param index_file (`character(1)`)\cr Path to write the index
+#'     to. Defaults to `<rds/Rdata name>.rdsi`.
 #'
 #' @returns `index_file`, invisibly.
 #' @export
@@ -157,15 +178,23 @@ rdsi_save_index <- function(index, index_file = paste0(index@file, ".rdsi")) {
 
 ##' Load an RDSI Index From Disk
 ##'
-##' @param file (`character(1)` or `NULL`)\cr The target *RDS/RData* file, or `NULL`.
-##' @param index_file (`character(1)` or `NULL`)\cr The *RDSI index file* to directly load from. Defaults to `file` appended with `.rdsi` when `file` is non-`NULL`.
-##' @param check_freshness (`logical(1)`)\cr Should freshness of the index be checked after load. Defaults to `TRUE`.
-##' @param stale_error (`logical(1)`)\cr If `check_freshness`, should an error be thrown upon stale index. Defaults to `TRUE`.
+##' @param file (`character(1)` or `NULL`)\cr The target *RDS/RData*
+##'     file, or `NULL`.
+##' @param index_file (`character(1)` or `NULL`)\cr The *RDSI index
+##'     file* to directly load from. Defaults to `file` appended with
+##'     `.rdsi` when `file` is non-`NULL`.
+##' @param check_freshness (`logical(1)`)\cr Should freshness of the
+##'     index be checked after load. Defaults to `TRUE`.
+##' @param stale_error (`logical(1)`)\cr If `check_freshness`, should
+##'     an error be thrown upon stale index. Defaults to `TRUE`.
 ##'
 ##' @returns an `indexRDS` index object, or `NULL` if `check_freshness = TRUE`,
 ##'     `stale_error = FALSE`, and the index is stale.
 ##' @export
-rdsi_load_index <- function(file = NULL, index_file = NULL, check_freshness = TRUE, stale_error = TRUE) {
+rdsi_load_index <- function(file = NULL,
+                            index_file = NULL,
+                            check_freshness = TRUE,
+                            stale_error = TRUE) {
   if (is.null(file) && is.null(index_file)) {
     stop("At least one of file and index_file must be non-NULL.")
   }
@@ -196,8 +225,10 @@ rdsi_load_index <- function(file = NULL, index_file = NULL, check_freshness = TR
   ptr <- .Call(R_read_rdsi_file, index_file, file)
   idx <- new("indexRDS", file = file, index = ptr)
   if (isTRUE(check_freshness)) {
-      fresh <- rdsi_check_freshness(idx, error = stale_error)
-      if (!fresh) return(NULL)
+    fresh <- rdsi_check_freshness(idx, error = stale_error)
+    if (!fresh) {
+      return(NULL)
+    }
   }
   idx
 }
@@ -243,33 +274,54 @@ str_indexRDS <- function(index, max_depth = 4, max_kids = 50, rdsipath = NULL, s
 ##' @export
 setMethod("show", "indexRDS",
   definition = function(object) str_indexRDS(object, max_kids = 4)
-  )
+)
 
 ##' Extract Subobject(s) From An R Serialization
 ##'
 ##' @param index (`indexRDS`)\cr A loaded RDSI index.
-##' @param rdsipath (`character(1)`)\cr An RDSIPath expression for the object(s) to extract. See Details.
+##' @param rdsipath (`character(1)`)\cr An RDSIPath expression for the
+##'     object(s) to extract. See Details.
 ##'
 ##' @details
 ##'
-##' `RDSIPath` is a subset of `XPath` for addressing locations within indexed R serializations (`.rds`/`Rdata` files). It supports the following `XPath` elements (with caveats that are discussed below):
+##' `RDSIPath` is a subset of `XPath` for addressing locations within
+##' indexed R serializations (`.rds`/`Rdata` files). It supports the
+##' following `XPath` elements (with caveats that are discussed
+##' below):
 ##'
-##' - `/` - `CHILD` axis, translates to "directly under/within", i.e., `/a/b` resolves to all elements named `b` which are direct children of (sub)elements themselves named `a`.
-##' - `//` - `DESCENDANT` axis, translates to "anywhere underneath/within", so `/a//b` translates to all elements named `b` found *anywhere within the structure of an element named `a`*
-##' - `*` - `WILDCARD`, matches any name
-##' - `<name>` - `NAME`, matches named elements according to the axis it follows, see above.
+##' - `/` - `CHILD` axis, translates to "directly under/within", i.e., `/a/b`
+##'   resolves to all elements named `b` which are direct children of
+##'   (sub)elements themselves named `a`.
+##' - `//` - `DESCENDANT` axis, translates to "anywhere underneath/within", so
+##'   `/a//b` translates to all elements named `b` found *anywhere within the
+##'   structure of an element named `a`*.
+##' - `*` - `WILDCARD`, matches any name.
+##' - `<name>` - `NAME`, matches named elements according to the axis it
+##'   follows, see above.
 ##' - `@attr` - `ATTRIBUTE`, matches the R attribute `attr`.
-##' - `@@field` - `FIELD`, matches the *metadata field captured within the rdsi index* `field`
-##' - `name[i]` - `POSITIONAL NAME`, matches *only the ith* element with name `name`, or matches nothing if there were less than `i` matches at that location.
-##' - `[@attr]` - `ATTRIBUTE EXISTENCE`, predicate, restricts matches to those who have an `attr` attribute
-##' - `[@@field = ]`, `[@@field != ]` - `EQUALITY/NONEQUALITY PREDICATES`, equality and non-equality predicates. See details below.
-##' - `[@@field < ]`, `[@@field <= ]`, `[@@field > ]`, `[@@field >= ]` - `COMPARISON PREDICATES`, restricts matches to those with *index metadata field values* meeting the criteria
-##' - `[__ or __]`, `[__ and __]` - `COMPOUND PREDICATES`, evaluated giving `and` higher precedence than `or`.
-##' - `[ ][ ]` - `CHAINED PREDICATES`, multiple predicates which are applied independently in sequence (the second predicate operating on the match set generated by applying the first, and so on).
+##' - `@@field` - `FIELD`, matches the *metadata field captured within the rdsi
+##'   index* `field`.
+##' - `name[i]` - `POSITIONAL NAME`, matches *only the ith* element with name
+##'   `name`, or matches nothing if there were less than `i` matches at that
+##'   location.
+##' - `[@attr]` - `ATTRIBUTE EXISTENCE` predicate, restricts matches to those
+##'   who have an `attr` attribute.
+##' - `[@@field = ]`, `[@@field != ]` - `EQUALITY/NONEQUALITY PREDICATES`,
+##'   equality and non-equality predicates. See details below.
+##' - `[@@field < ]`, `[@@field <= ]`, `[@@field > ]`, `[@@field >= ]` -
+##'   `COMPARISON PREDICATES`, restricts matches to those with *index metadata
+##'   field values* meeting the criteria.
+##' - `[__ or __]`, `[__ and __]` - `COMPOUND PREDICATES`, evaluated giving
+##'   `and` higher precedence than `or`.
+##' - `[ ][ ]` - `CHAINED PREDICATES`, multiple predicates which are applied
+##'   independently in sequence (the second predicate operating on the match
+##'   set generated by applying the first, and so on).
 ##'
 ##' Index metadata fields available for `@@` referencing:
+##'
 ##' - `length` - R vector/container length (`XLENGTH`).
-##' - `type` - R `SEXPTYPE` name (e.g., `"INTSXP"`, `"REALSXP"`, `"VECSXP"`, `"S4SXP"`).
+##' - `type` - R `SEXPTYPE` name (e.g., `"INTSXP"`, `"REALSXP"`, `"VECSXP"`,
+##'   `"S4SXP"`).
 ##' - `n_kids` - number of indexed child elements.
 ##' - `n_attrib` - number of indexed attributes.
 ##' - `nbytes` - serialized payload size in bytes.
@@ -280,8 +332,8 @@ setMethod("show", "indexRDS",
 ##' Attributes *can only be used for existence or retrieval*, the
 ##' `RDSIPath` engine does not itself access any part of the indexed
 ##' `RDS/RData` file. Only attributes which are interned at indexing
-##' time (currently only `class`) will be available, and those should
-##' be addressed via `@@`.
+##' time (currently only `class`) are available for use in comparison
+##' predicates, and those should be addressed via `@@`.
 ##'
 ##' Index fields, on the other hand, cannot be used as names, as they
 ##' do not represent data locations within the serialized file, so
@@ -299,59 +351,93 @@ setMethod("show", "indexRDS",
 ##' caveat as `=`.  `==` is provided as an ergonomic alias for `=`
 ##' within predicates for R users' convenience.
 ##'
+##' Union Expressions:
+##'
+##' RDSIPath supports `XPath`'s union expressions (`'path1|path2'`),
+##' provided that each individual path is valid RDSIPath.
+##'
+##' For *all* `RDSIPath` expressions, each unique matching
+##' (sub)element is returned exactly once. When there are multiple
+##' ways to arrive at elements, e.g., the path is a union expression
+##' and/or contains multiple `DESCENDANT` axis steps, the unique
+##' matched elements are returned in breadth-first search order within
+##' each union branch, in union branch order.
+##'
+##'
 ##' @returns A list of zero or more subobjects matched by `rdsipath`,
 ##'     extracted from the indexed serialization back into their
 ##'     original form (up to the fidelity of R's own deserialization).
 ##' @export
-
-
 rdsi_extract_objs <- function(index, rdsipath) {
   .Call(R_rdsi_extract_subobjs, index@index, rdsipath)
 }
 
 ##' Extract Contiguous Slice(s) From Atomic Vector(s)
 ##'
-##' Reads a contiguous slice `[start, start + n - 1]` directly from one or more
-##' fixed-width atomic vectors (`INTSXP`, `LGLSXP`, or `REALSXP`) matched by
-##' `rdsipath` without deserializing the full vector or file.
+##' Reads a contiguous slice `[start, start + n - 1]` directly from
+##' one or more fixed-width atomic vectors (`INTSXP`, `LGLSXP`, or
+##' `REALSXP`) matched by `rdsipath` without deserializing the full
+##' vector or file.
 ##'
-##' @param index (`indexRDS` or `character(1)`)\cr A loaded `indexRDS` object, or
-##'     a path to an `.rdsi`, `.rds`, or `.RData` file.
-##' @param rdsipath (`character(1)`)\cr An `RDSIPath` expression matching one or
-##'     more extractable atomic vectors (`INTSXP`, `LGLSXP`, or `REALSXP`).
-##' @param start (`numeric(1)`)\cr 1-based starting element index (`>= 1`).
-##' @param n (`numeric(1)`)\cr Number of contiguous elements to read (`>= 1`).
+##' @param index (`indexRDS` or `character(1)`)\cr A loaded `indexRDS`
+##'     object, or a path to an `.rdsi`, `.rds`, or `.RData` file.
+##' @param rdsipath (`character(1)`)\cr An `RDSIPath` expression
+##'     matching one or more extractable atomic vectors (`INTSXP`,
+##'     `LGLSXP`, or `REALSXP`).
+##' @param start (`numeric(1)`)\cr 1-based starting element index (`>=
+##'     1`).
+##' @param n (`numeric(1)`)\cr Number of contiguous elements to read
+##'     (`>= 1`).
 ##'
 ##' @returns A list of atomic vector slices, one per matched element (empty list
 ##'     if `rdsipath` matches nothing).
 ##' @export
 rdsi_extract_atomic_data <- function(index, rdsipath, start, n) {
-    if (!is.numeric(start) || length(start) != 1L || !is.finite(start) || start < 1) stop("invalid slice start ", start)
-    if (!is.numeric(n) || length(n) != 1L || !is.finite(n) || n < 1) stop("invalid slice width ", n)
-    if (!is.character(rdsipath) || length(rdsipath) != 1L || is.na(rdsipath)) {
-        stop("rdsipath must be a single non-NA character string.")
+  if (!is.numeric(start) || length(start) != 1L || !is.finite(start) || start < 1) stop("invalid slice start ", start)
+  if (!is.numeric(n) || length(n) != 1L || !is.finite(n) || n < 1) stop("invalid slice width ", n)
+  if (!is.character(rdsipath) || length(rdsipath) != 1L || is.na(rdsipath)) {
+    stop("rdsipath must be a single non-NA character string.")
+  }
+  if (is.character(index) && length(index) == 1) {
+    if (grepl("\\.rdsi$", index, ignore.case = TRUE)) {
+      index <- rdsi_load_index(index_file = index)
+    } else if (grepl("(\\.rds|\\.rdata)$", index, ignore.case = TRUE)) {
+      index <- indexRDS(index)
     }
-    if (is.character(index) && length(index) == 1) {
-        if (grepl("\\.rdsi$", index, ignore.case = TRUE)) {
-            index <- rdsi_load_index(index_file = index)
-        } else if (grepl("(\\.rds|\\.rdata)$", index, ignore.case = TRUE)) {
-            index <- indexRDS(index)
-        }
-    }
-    if (!is(index, "indexRDS"))
-     stop("index must be an indexRDS object ",
-        "or a path to a single rdsi, rds, or rdata file.")
+  }
+  if (!is(index, "indexRDS")) {
+    stop(
+      "index must be an indexRDS object ",
+      "or a path to a single rdsi, rds, or rdata file."
+    )
+  }
 
-    storage.mode(start) <- "double" # force (almost) 64 bit int
-    storage.mode(n) <- "double" # force (almost) 64 bit int
-    .Call(R_rdsi_extract_atomic_data, index@index, rdsipath, start, n)
+  storage.mode(start) <- "double" # force (almost) 64 bit int
+  storage.mode(n) <- "double" # force (almost) 64 bit int
+  .Call(R_rdsi_extract_atomic_data, index@index, rdsipath, start, n)
 }
 
-rdsi_data_row_slice <- function(index, rdsipath, cols = NULL, start, n) {
-    index <- indexRDS(index) ## no-op if already an index
-    nms <- rdsi_extract_objs(index, paste0(rdsipath), "/@names")
-    
-    e
+## rdsi_data_row_slice <- function(index, rdsipath, cols = NULL, start, n) {
+##     index <- indexRDS(index) ## no-op if already an index
+##     cls <- rdsi_extract_obj(paste0(rdsipath, "/@class"))
+##     if (length(cls) == 0) {
+##         stop("(sub)object at rdsipath ", rdsipath,
+##              " does not appear to be a data.frame (no class attribute).")
+##     }
+##     if (!any(cls == "data.frame")) {
+##         stop("(sub)object at rdsipath ", rdsipath,
+##              "'s class does not appear to inherit from data.frame")
+##     }
+##     nms <- rdsi_extract_objs(index, paste0(rdsipath), "/@names")
+##     if (!is.null(cols) && !all(cols %in% nms)) {
+##         stop("Some specified column(s) [",
+##              paste(setdiff(cols, nms),
+##                    collapse = ", "),
+##              "] not present in data.frame at ",
+##              rdsipath)
 
-  
-}
+
+##     e
+
+
+## }

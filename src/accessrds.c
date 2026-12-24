@@ -10,7 +10,7 @@ static rdsi_return_t step_through_elt(rdsi_index_t *index, uint32_t elt_pos,
                                       rdsipath_step_t step, rdsipath_stream_t path,
                                       bool *seen, rdsi_matchset_t *ms_out);
 
-static rdsi_return_t append_matchset(rdsi_matchset_t src, rdsi_matchset_t *dst);
+static rdsi_return_t append_matchset(rdsi_matchset_t src, bool *seen, rdsi_matchset_t *dst);
 
 static rdsi_return_t elt_full_subtree(rdsi_index_t *index, rdsi_matchset_t ms_in,
                                       rdsipath_stream_t path, rdsipath_step_t step,
@@ -37,12 +37,9 @@ static inline rdsi_return_t pred_num_comp(rdsi_index_t *index, uint32_t elt_idx,
 static rdsi_return_t pred_bool_comp(rdsi_index_t *index, uint32_t elt_idx,
                                     rdsipath_predicate_t pred, bool *out);
 
-rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
-                             rdsi_matchset_t *ms_out) {
-  if (!index || !path_str || !ms_out || index->elt_table.n_elts == 0)
-    return RDSI_FORMAT_ERR;
-
-  rdsipath_stream_t *path = rdsipath_stream_init(path_str);
+static rdsi_return_t apply_single_rdsipath(rdsi_index_t *index, const char *path_str,
+                                           size_t path_len, rdsi_matchset_t *ms_out) {
+  rdsipath_stream_t *path = rdsipath_stream_init_n(path_str, path_len);
   if (!path) return RDSI_MEM_ERR;
   rdsi_return_t failure = rdsipath_parse(path);
   if (failure != RDSI_SUCCESS) {
@@ -96,6 +93,65 @@ rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
   return RDSI_SUCCESS;
 }
 
+rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
+                             rdsi_matchset_t *ms_out) {
+  if (!index || !path_str || !ms_out || index->elt_table.n_elts == 0)
+    return RDSI_FORMAT_ERR;
+
+  size_t len = strlen(path_str);
+  if (len == 0) return RDSI_INVALID_PATH;
+
+  uint32_t *ors = calloc(len, sizeof(uint32_t));
+  if (!ors) return RDSI_MEM_ERR;
+
+  uint32_t n_ors = 0;
+  rdsi_return_t rc = find_top_level_ors(path_str, ors, &n_ors);
+  if (rc != RDSI_SUCCESS) {
+    free(ors);
+    return rc;
+  }
+
+  bool *union_seen = NULL;
+  if (n_ors > 0) {
+    union_seen = calloc(index->elt_table.n_elts, sizeof(bool));
+    if (!union_seen) {
+      free(ors);
+      return RDSI_MEM_ERR;
+    }
+  }
+
+  rdsi_matchset_t combined = {0};
+  for (uint32_t b = 0; b <= n_ors; b++) {
+    size_t start = (b == 0) ? 0 : (size_t)ors[b - 1] + 1;
+    size_t end = (b < n_ors) ? (size_t)ors[b] : len;
+    rdsi_matchset_t branch_ms = {0};
+    rc = apply_single_rdsipath(index, path_str + start, end - start, &branch_ms);
+#define BAIL_OUT_IF_BAD if (rc != RDSI_SUCCESS) { \
+      free(branch_ms.elt_idxs); \
+      free(combined.elt_idxs);\
+      free(union_seen);\
+      free(ors);\
+      return rc;\
+    }
+    BAIL_OUT_IF_BAD
+    if (branch_ms.n_elts > 0) {
+      if (union_seen) {
+        rc = append_matchset(branch_ms, union_seen, &combined);
+        BAIL_OUT_IF_BAD
+      } else {
+        combined = branch_ms;
+        branch_ms.elt_idxs = NULL;
+      }
+    }
+    free(branch_ms.elt_idxs);
+  }
+#undef BAIL_OUT_IF_BAD
+  free(union_seen);
+  free(ors);
+  *ms_out = combined;
+  return RDSI_SUCCESS;
+}
+
 static rdsi_return_t traverse_step(rdsi_index_t *index, rdsi_matchset_t ms_in,
                             rdsipath_step_t step, rdsipath_stream_t path,
                             bool *seen, rdsi_matchset_t *result) {
@@ -107,7 +163,7 @@ static rdsi_return_t traverse_step(rdsi_index_t *index, rdsi_matchset_t ms_in,
     RDSI_FREE_RET_ON_ERR(scratch.elt_idxs,
                          step_through_elt(index, ms_in.elt_idxs[i], step, path, seen, &scratch));
     if (scratch.n_elts) {
-      RDSI_FREE_RET_ON_ERR(scratch.elt_idxs, append_matchset(scratch, result));
+      RDSI_FREE_RET_ON_ERR(scratch.elt_idxs, append_matchset(scratch, NULL, result));
     }
     scratch.n_elts = 0;
   }
@@ -115,16 +171,65 @@ static rdsi_return_t traverse_step(rdsi_index_t *index, rdsi_matchset_t ms_in,
   return RDSI_SUCCESS;
 }
 
-static rdsi_return_t append_matchset(rdsi_matchset_t src, rdsi_matchset_t *dst) {
+static rdsi_return_t append_matchset(rdsi_matchset_t src, bool *seen, rdsi_matchset_t *dst) {
     rdsi_return_t failure;
     RDSI_MAYBE_GROW(dst->elt_idxs, dst->n_elts, dst->max_elts, src.n_elts, 512, failure);
     RDSI_RET_ON_ERR(failure);
     for (uint32_t i = 0; i < src.n_elts; i++) {
-        dst->elt_idxs[dst->n_elts] = src.elt_idxs[i];
+        uint32_t elt_idx = src.elt_idxs[i];
+        if (seen) {
+            if (seen[elt_idx]) continue;
+            seen[elt_idx] = true;
+        }
+        dst->elt_idxs[dst->n_elts] = elt_idx;
         dst->n_elts++;
     }
     return RDSI_SUCCESS;
 }
+
+// not static for direct unit testing
+rdsi_return_t find_top_level_ors(const char *path, uint32_t *out, uint32_t *n_out) {
+  if (!out || !n_out) return RDSI_INTERNAL_ERR;
+  if (!path) return RDSI_INVALID_PATH;
+  uint32_t len = strlen(path);
+  if (len == 0) return RDSI_INVALID_PATH;
+  uint32_t cur = 0;
+  int16_t parens = 0;
+  int16_t bracks = 0;
+  bool in_squote = false;
+  bool in_dquote = false;
+  bool quoted = false;
+  bool last_was_pipe = false;
+  for (uint32_t i=0; i<len; i++) {
+    quoted = in_squote || in_dquote;
+    switch(path[i]) {
+      case '(': if (!quoted) parens++; break;
+      case ')': if (!quoted) parens--; break;
+      case '[': if (!quoted) bracks++; break;
+      case ']': if (!quoted) bracks--; break;
+      case '\'': if (!in_dquote) in_squote = !in_squote; break;
+      case '"': if (!in_squote) in_dquote = !in_dquote; break;
+      case '|': {
+        if (i == 0 || i == len - 1) return RDSI_INVALID_PATH;
+        if (last_was_pipe && !quoted) return RDSI_INVALID_PATH;
+        if (parens == 0 && bracks == 0 && !quoted) {
+          out[cur] = i;
+          cur++;
+        }
+
+        last_was_pipe = !quoted;
+        break;
+      }
+      default: break;
+    }
+    if (parens < 0 || bracks < 0) return RDSI_INVALID_PATH;
+    if (path[i] != '|') last_was_pipe = false;
+  }
+  if (in_squote || in_dquote || parens != 0 || bracks != 0) return RDSI_INVALID_PATH;
+  *n_out = cur;
+  return RDSI_SUCCESS;
+}
+
 
 static rdsi_return_t step_through_elt(rdsi_index_t *index, uint32_t elt_pos,
                                rdsipath_step_t step, rdsipath_stream_t path,
