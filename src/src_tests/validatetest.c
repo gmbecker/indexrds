@@ -49,24 +49,24 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
                  index->header.target_size, file_size);
         return 1;
     }
-    if (index->elt_table.n_elts == 0 || index->elt_table.n_elts > index->elt_table.max_n_elts) {
+    if (index->elt_table.extent.n_used == 0 || index->elt_table.extent.n_used > index->elt_table.extent.n_alloc) {
         snprintf(err_msg, err_msg_size, "invalid elt_table counts: n_elts=%" PRIu32 " max=%" PRIu32,
-                 index->elt_table.n_elts, index->elt_table.max_n_elts);
+                 index->elt_table.extent.n_used, index->elt_table.extent.n_alloc);
         return 1;
     }
-    if (index->ref_table.n_refs > index->ref_table.max_n_refs) {
+    if (index->ref_table.extent.n_used > index->ref_table.extent.n_alloc) {
         snprintf(err_msg, err_msg_size, "invalid ref_table counts: n_refs=%" PRIu32 " max=%" PRIu32,
-                 index->ref_table.n_refs, index->ref_table.max_n_refs);
+                 index->ref_table.extent.n_used, index->ref_table.extent.n_alloc);
         return 1;
     }
-    if (index->ref_event_table.n_events > index->ref_event_table.max_n_events) {
+    if (index->ref_event_table.extent.n_used > index->ref_event_table.extent.n_alloc) {
         snprintf(err_msg, err_msg_size, "invalid ref_event_table counts: n_events=%" PRIu32 " max=%" PRIu32,
-                 index->ref_event_table.n_events, index->ref_event_table.max_n_events);
+                 index->ref_event_table.extent.n_used, index->ref_event_table.extent.n_alloc);
         return 1;
     }
-    if (index->name_table.n_names > index->name_table.max_n_names) {
+    if (index->name_table.extent.n_used > index->name_table.extent.n_alloc) {
         snprintf(err_msg, err_msg_size, "invalid name_table counts: n_names=%" PRIu32 " max=%" PRIu32,
-                 index->name_table.n_names, index->name_table.max_n_names);
+                 index->name_table.extent.n_used, index->name_table.extent.n_alloc);
         return 1;
     }
     if (index->string_pool.pool_nbytes < 0 ||
@@ -78,9 +78,9 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
     uint64_t pool_len = (uint64_t)index->string_pool.pool_nbytes;
 
     if (index->names_ref_idx != RDSI_NO_IDX) {
-        if (index->names_ref_idx == 0 || index->names_ref_idx > index->ref_table.n_refs) {
+        if (index->names_ref_idx == 0 || index->names_ref_idx > index->ref_table.extent.n_used) {
             snprintf(err_msg, err_msg_size, "names_ref_idx %" PRIu32 " out of range (n_refs=%" PRIu32 ")",
-                     index->names_ref_idx, index->ref_table.n_refs);
+                     index->names_ref_idx, index->ref_table.extent.n_used);
             return 1;
         }
         if (index->ref_table.ref_table[index->names_ref_idx - 1].ref_kind != SYMSXP) {
@@ -91,9 +91,9 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
     }
 
     if (index->class_ref_idx != RDSI_NO_IDX) {
-        if (index->class_ref_idx == 0 || index->class_ref_idx > index->ref_table.n_refs) {
+        if (index->class_ref_idx == 0 || index->class_ref_idx > index->ref_table.extent.n_used) {
             snprintf(err_msg, err_msg_size, "class_ref_idx %" PRIu32 " out of range (n_refs=%" PRIu32 ")",
-                     index->class_ref_idx, index->ref_table.n_refs);
+                     index->class_ref_idx, index->ref_table.extent.n_used);
             return 1;
         }
         if (index->ref_table.ref_table[index->class_ref_idx - 1].ref_kind != SYMSXP) {
@@ -104,7 +104,7 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
     }
 
     /* 1. Validate ref_table */
-    for (uint32_t i = 0; i < index->ref_table.n_refs; i++) {
+    for (uint32_t i = 0; i < index->ref_table.extent.n_used; i++) {
         const rdsi_ref_row_t *rf = &index->ref_table.ref_table[i];
         if (rf->ref_voffset < index->header.data_start_voffset || rf->ref_voffset >= file_size) {
             snprintf(err_msg, err_msg_size, "ref[%u].ref_voffset=%" PRIu64 " out of file bounds [%" PRIu64 ", %" PRIu64 ")",
@@ -133,7 +133,7 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
 
     /* 1b. Validate ref_event_table */
     uint32_t n_def_events = 0;
-    for (uint32_t i = 0; i < index->ref_event_table.n_events; i++) {
+    for (uint32_t i = 0; i < index->ref_event_table.extent.n_used; i++) {
         const rdsi_ref_event_t *ev = &index->ref_event_table.events[i];
         if (ev->voffset < index->header.data_start_voffset || ev->voffset >= file_size) {
             snprintf(err_msg, err_msg_size, "ref_event[%u].voffset=%" PRIu64 " out of file bounds",
@@ -145,9 +145,9 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
                      i, ev->voffset, index->ref_event_table.events[i - 1].voffset);
             return 1;
         }
-        if (ev->ref_idx == 0 || ev->ref_idx > index->ref_table.n_refs) {
+        if (ev->ref_idx == 0 || ev->ref_idx > index->ref_table.extent.n_used) {
             snprintf(err_msg, err_msg_size, "ref_event[%u].ref_idx=%u out of range (n_refs=%u)",
-                     i, ev->ref_idx, index->ref_table.n_refs);
+                     i, ev->ref_idx, index->ref_table.extent.n_used);
             return 1;
         }
         const rdsi_ref_row_t *rf = &index->ref_table.ref_table[ev->ref_idx - 1];
@@ -174,14 +174,14 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
             return 1;
         }
     }
-    if (n_def_events != index->ref_table.n_refs) {
+    if (n_def_events != index->ref_table.extent.n_used) {
         snprintf(err_msg, err_msg_size, "ref_event_table has %u def events, expected n_refs=%u",
-                 n_def_events, index->ref_table.n_refs);
+                 n_def_events, index->ref_table.extent.n_used);
         return 1;
     }
 
     /* 2. Validate name_table */
-    for (uint32_t i = 0; i < index->name_table.n_names; i++) {
+    for (uint32_t i = 0; i < index->name_table.extent.n_used; i++) {
         const rdsi_name_row_t *nm = &index->name_table.name_table[i];
         if (nm->str_nbytes < 0) {
             snprintf(err_msg, err_msg_size, "name[%u].str_nbytes=%" PRId32 " < 0", i, nm->str_nbytes);
@@ -202,8 +202,8 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
     }
 
     /* 3. Validate elt_table + exact disjoint partition of elt_table & name_table */
-    uint32_t n_elts = index->elt_table.n_elts;
-    uint32_t n_names = index->name_table.n_names;
+    uint32_t n_elts = index->elt_table.extent.n_used;
+    uint32_t n_names = index->name_table.extent.n_used;
     uint8_t *elt_seen = calloc(n_elts, 1);
     uint8_t *name_seen = n_names ? calloc(n_names, 1) : NULL;
     if (!elt_seen || (n_names && !name_seen)) {
@@ -333,7 +333,7 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
                               RDS_SXPTYPE(r->packed_flags) == STRSXP);
         if (is_class_attr) {
             if (r->first_class_idx != RDSI_NO_IDX) {
-                uint32_t n_classes = index->class_table.n_names;
+                uint32_t n_classes = index->class_table.extent.n_used;
                 if (r->length < 0 ||
                     (uint64_t)r->first_class_idx + (uint64_t)r->length > n_classes) {
                     snprintf(err_msg, err_msg_size,
@@ -362,9 +362,9 @@ static int rdsi_validate_index(const rdsi_index_t *index, uint64_t file_size,
 
         /* attr_tag_ref_idx */
         if (r->attr_tag_ref_idx != RDSI_NO_IDX) {
-            if (r->attr_tag_ref_idx == 0 || r->attr_tag_ref_idx > index->ref_table.n_refs) {
+            if (r->attr_tag_ref_idx == 0 || r->attr_tag_ref_idx > index->ref_table.extent.n_used) {
                 snprintf(err_msg, err_msg_size, "elt[%u] attr_tag_ref_idx=%u out of range (n_refs=%u)",
-                         i, r->attr_tag_ref_idx, index->ref_table.n_refs);
+                         i, r->attr_tag_ref_idx, index->ref_table.extent.n_used);
                 ret = 1; goto done;
             }
             if (index->ref_table.ref_table[r->attr_tag_ref_idx - 1].ref_kind != SYMSXP) {
@@ -469,7 +469,7 @@ int main(void) {
 
     TEST_MUTATION("attr_tag_ref_idx > n_refs",
         { saved_u32 = idx->elt_table.elt_table[18].attr_tag_ref_idx;
-          idx->elt_table.elt_table[18].attr_tag_ref_idx = idx->ref_table.n_refs + 1; },
+          idx->elt_table.elt_table[18].attr_tag_ref_idx = idx->ref_table.extent.n_used + 1; },
         { idx->elt_table.elt_table[18].attr_tag_ref_idx = saved_u32; });
 
     TEST_MUTATION("attr_tag_ref_idx == 0",
@@ -484,7 +484,7 @@ int main(void) {
 
     TEST_MUTATION("parent_idx >= n_elts",
         { saved_u32 = idx->elt_table.elt_table[1].parent_idx;
-          idx->elt_table.elt_table[1].parent_idx = idx->elt_table.n_elts; },
+          idx->elt_table.elt_table[1].parent_idx = idx->elt_table.extent.n_used; },
         { idx->elt_table.elt_table[1].parent_idx = saved_u32; });
 
     TEST_MUTATION("child parent_idx mismatch",
@@ -494,12 +494,12 @@ int main(void) {
 
     TEST_MUTATION("first_elt_idx + n_kids > n_elts",
         { saved_u32 = idx->elt_table.elt_table[0].n_kids;
-          idx->elt_table.elt_table[0].n_kids = idx->elt_table.n_elts; },
+          idx->elt_table.elt_table[0].n_kids = idx->elt_table.extent.n_used; },
         { idx->elt_table.elt_table[0].n_kids = saved_u32; });
 
     TEST_MUTATION("first_names_idx + n_kids > n_names",
         { saved_u32 = idx->elt_table.elt_table[0].first_names_idx;
-          idx->elt_table.elt_table[0].first_names_idx = idx->name_table.n_names; },
+          idx->elt_table.elt_table[0].first_names_idx = idx->name_table.extent.n_used; },
         { idx->elt_table.elt_table[0].first_names_idx = saved_u32; });
 
     TEST_MUTATION("body_end_voffset > file_size",

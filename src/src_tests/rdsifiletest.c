@@ -34,38 +34,38 @@ static int compare_indexes(const rdsi_index_t *a, const rdsi_index_t *b, char *e
         snprintf(err, err_sz, "raw_header mismatch");
         return 1;
     }
-    if (a->ref_table.n_refs != b->ref_table.n_refs ||
-        (a->ref_table.n_refs > 0 &&
+    if (a->ref_table.extent.n_used != b->ref_table.extent.n_used ||
+        (a->ref_table.extent.n_used > 0 &&
          memcmp(a->ref_table.ref_table, b->ref_table.ref_table,
-                a->ref_table.n_refs * sizeof(rdsi_ref_row_t)) != 0)) {
+                a->ref_table.extent.n_used * sizeof(rdsi_ref_row_t)) != 0)) {
         snprintf(err, err_sz, "ref_table mismatch");
         return 1;
     }
-    if (a->ref_event_table.n_events != b->ref_event_table.n_events ||
-        (a->ref_event_table.n_events > 0 &&
+    if (a->ref_event_table.extent.n_used != b->ref_event_table.extent.n_used ||
+        (a->ref_event_table.extent.n_used > 0 &&
          memcmp(a->ref_event_table.events, b->ref_event_table.events,
-                a->ref_event_table.n_events * sizeof(rdsi_ref_event_t)) != 0)) {
+                a->ref_event_table.extent.n_used * sizeof(rdsi_ref_event_t)) != 0)) {
         snprintf(err, err_sz, "ref_event_table mismatch");
         return 1;
     }
-    if (a->elt_table.n_elts != b->elt_table.n_elts ||
-        (a->elt_table.n_elts > 0 &&
+    if (a->elt_table.extent.n_used != b->elt_table.extent.n_used ||
+        (a->elt_table.extent.n_used > 0 &&
          memcmp(a->elt_table.elt_table, b->elt_table.elt_table,
-                a->elt_table.n_elts * sizeof(rdsi_elt_row_t)) != 0)) {
+                a->elt_table.extent.n_used * sizeof(rdsi_elt_row_t)) != 0)) {
         snprintf(err, err_sz, "elt_table mismatch");
         return 1;
     }
-    if (a->name_table.n_names != b->name_table.n_names ||
-        (a->name_table.n_names > 0 &&
+    if (a->name_table.extent.n_used != b->name_table.extent.n_used ||
+        (a->name_table.extent.n_used > 0 &&
          memcmp(a->name_table.name_table, b->name_table.name_table,
-                a->name_table.n_names * sizeof(rdsi_name_row_t)) != 0)) {
+                a->name_table.extent.n_used * sizeof(rdsi_name_row_t)) != 0)) {
         snprintf(err, err_sz, "name_table mismatch");
         return 1;
     }
-    if (a->class_table.n_names != b->class_table.n_names ||
-        (a->class_table.n_names > 0 &&
+    if (a->class_table.extent.n_used != b->class_table.extent.n_used ||
+        (a->class_table.extent.n_used > 0 &&
          memcmp(a->class_table.name_table, b->class_table.name_table,
-                a->class_table.n_names * sizeof(rdsi_name_row_t)) != 0)) {
+                a->class_table.extent.n_used * sizeof(rdsi_name_row_t)) != 0)) {
         snprintf(err, err_sz, "class_table mismatch");
         return 1;
     }
@@ -95,7 +95,7 @@ static int compare_indexes(const rdsi_index_t *a, const rdsi_index_t *b, char *e
 static int extract_to_buf(rdsi_index_t *index, const char *rds_path, const char *query,
                           uint8_t **buf_out, size_t *len_out) {
     rdsi_matchset_t ms = {0};
-    if (apply_rdsipath(index, query, &ms) != RDSI_SUCCESS || ms.n_elts != 1) {
+    if (apply_rdsipath(index, query, &ms) != RDSI_SUCCESS || ms.elts.n_used != 1) {
         free(ms.elt_idxs);
         return 1;
     }
@@ -112,7 +112,7 @@ static int extract_to_buf(rdsi_index_t *index, const char *rds_path, const char 
     }
 
     size_t total = 0;
-    for (uint32_t i = 0; i < ext.plan->n_blocks; i++) {
+    for (uint32_t i = 0; i < ext.plan->blocks.n_used; i++) {
         total += (size_t)ext.plan->redir_blocks[i].nbytes;
     }
     uint8_t *buf = malloc(total > 0 ? total : 1);

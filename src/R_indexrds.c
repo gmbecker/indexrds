@@ -187,7 +187,7 @@ SEXP R_rdsi_extract_subobjs(SEXP indexsxp, SEXP rdsipathsxp) {
   rdsi_matchset_t matches = {0};
   rdsi_return_t failure = RDSI_SUCCESS;
   rdsi_index_t *index = rdsi_apply_sexp_rpath(indexsxp, rdsipathsxp, &matches);
-  if (matches.n_elts == 0) {
+  if (matches.elts.n_used == 0) {
     free(matches.elt_idxs);
     return Rf_allocVector(VECSXP, 0);
   }
@@ -200,10 +200,10 @@ SEXP R_rdsi_extract_subobjs(SEXP indexsxp, SEXP rdsipathsxp) {
   SEXP ans;
   rdsi_extractor_t extractor = {0};
 
-  ans = PROTECT(Rf_allocVector(VECSXP, matches.n_elts));
+  ans = PROTECT(Rf_allocVector(VECSXP, matches.elts.n_used));
 
   struct R_inpstream_st rinpstream = {0};
-  for (uint32_t i = 0; i < matches.n_elts; i++) {
+  for (uint32_t i = 0; i < matches.elts.n_used; i++) {
     failure = init_extractor(index, stream, (uint32_t)matches.elt_idxs[i],
                              &extractor);
     if (failure) {
@@ -263,12 +263,12 @@ SEXP R_rdsi_extract_atomic_data(SEXP indexsxp, SEXP rdsipathsxp, SEXP startsxp,
   offset start = (offset)start_d;
   offset n_vec_elts = (offset)n_vec_elts_d;
 
-  if (matches.n_elts == 0) {
+  if (matches.elts.n_used == 0) {
     RDSIPATH_FREE_VARS;
     return Rf_allocVector(VECSXP, 0);
   }
 
-  for (uint32_t i = 0; i < matches.n_elts; i++) {
+  for (uint32_t i = 0; i < matches.elts.n_used; i++) {
     offset elt_row_idx = matches.elt_idxs[i];
     rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_row_idx];
     int type = RDS_SXPTYPE(elt_row.packed_flags);
@@ -296,8 +296,8 @@ SEXP R_rdsi_extract_atomic_data(SEXP indexsxp, SEXP rdsipathsxp, SEXP startsxp,
     Rf_error("Error opening file for extraction");
   }
 
-  SEXP ans = PROTECT(Rf_allocVector(VECSXP, matches.n_elts));
-  for (uint32_t i = 0; i < matches.n_elts; i++) {
+  SEXP ans = PROTECT(Rf_allocVector(VECSXP, matches.elts.n_used));
+  for (uint32_t i = 0; i < matches.elts.n_used; i++) {
     offset elt_row_idx = matches.elt_idxs[i];
     rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_row_idx];
     int type = RDS_SXPTYPE(elt_row.packed_flags);

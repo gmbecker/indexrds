@@ -20,6 +20,21 @@
     step[0]: axis=/ name=QUOTED("my list") preds=0
     step[1]: axis=/ name=QUOTED("col 1") preds=0
     step[2]: axis=/ name=QUOTED("") preds=0
+[PASS] quoted special chars          "/'a-b'/"x:y/z"/'100% (ok)'"
+    step[0]: axis=/ name=QUOTED("a-b") preds=0
+    step[1]: axis=/ name=QUOTED("x:y/z") preds=0
+    step[2]: axis=/ name=QUOTED("100% (ok)") preds=0
+[PASS] quoted opposite quote         "/"don't"/'say "hi"'"
+    step[0]: axis=/ name=QUOTED("don't") preds=0
+    step[1]: axis=/ name=QUOTED("say "hi"") preds=0
+[PASS] quoted pipe & brackets        "/'a|b'/"c[1]"/@'d(e)'"
+    step[0]: axis=/ name=QUOTED("a|b") preds=0
+    step[1]: axis=/ name=QUOTED("c[1]") preds=0
+    step[2]: axis=/ name=ATED_QUOTED("d(e)") preds=0
+[PASS] quoted special exist pred     "/*['a-b' and @"x:y"]"
+    step[0]: axis=/ name=WILDCARD preds=2
+      pred[0]: chain=NONE lhs=QUOTED("a-b") op=EXIST
+      pred[1]: chain=AND lhs=ATED_QUOTED("x:y") op=EXIST
 [PASS] at-ed bare and quoted         "/tbl/@children/@'my slot'"
     step[0]: axis=/ name=BARE("tbl") preds=0
     step[1]: axis=/ name=ATED("children") preds=0
@@ -143,4 +158,4 @@
 [PASS] ERR: unquoted str rhs         "/a[@@type = REALSXP]"
 [PASS] ERR: trailing garbage         "/a[1]foo"
 
-Summary: 50 passed, 0 failed (total 50)
+Summary: 54 passed, 0 failed (total 54)

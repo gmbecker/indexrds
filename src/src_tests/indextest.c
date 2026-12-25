@@ -99,14 +99,14 @@ int main(int argc, char **argv) {
 
     printf("\n=== Summary ===\n");
     printf("sizeof(elt_row):    %zu bytes\n", sizeof(rdsi_elt_row_t));
-    printf("n_elts:             %" PRIu32 "\n", index->elt_table.n_elts);
-    printf("n_refs:             %" PRIu32 "\n", index->ref_table.n_refs);
-    printf("n_names:            %" PRIu32 "\n", index->name_table.n_names);
+    printf("n_elts:             %" PRIu32 "\n", index->elt_table.extent.n_used);
+    printf("n_refs:             %" PRIu32 "\n", index->ref_table.extent.n_used);
+    printf("n_names:            %" PRIu32 "\n", index->name_table.extent.n_used);
     printf("pool_nbytes:        %" PRId64 "\n", index->string_pool.pool_nbytes);
     printf("names_ref_idx:      %" PRIu32 "\n", index->names_ref_idx);
 
-    printf("\n=== Element Table (%" PRIu32 " rows) ===\n", index->elt_table.n_elts);
-    for (uint32_t i = 0; i < index->elt_table.n_elts; i++) {
+    printf("\n=== Element Table (%" PRIu32 " rows) ===\n", index->elt_table.extent.n_used);
+    for (uint32_t i = 0; i < index->elt_table.extent.n_used; i++) {
         rdsi_elt_row_t *r = &index->elt_table.elt_table[i];
         uint32_t sxp = r->packed_flags & 0xFFu;
         printf("[%2" PRIu32 "] %-16s len=%-4" PRId64 " kids=%-4" PRIu32 " voff=[%" PRIu64 ", %" PRIu64 ")",
@@ -118,7 +118,7 @@ int main(int argc, char **argv) {
         if (r->first_attr_elt_idx != RDSI_NO_IDX) {
             printf(" attrs=%" PRIu32 "(%" PRIu32 ")", r->first_attr_elt_idx, r->n_attrib);
         }
-        if (rdsi_valid_idx_1base(r->attr_tag_ref_idx, index->ref_table.n_refs)) {
+        if (rdsi_valid_idx_1base(r->attr_tag_ref_idx, index->ref_table.extent.n_used)) {
             rdsi_ref_row_t *tag_rf = &index->ref_table.ref_table[r->attr_tag_ref_idx - 1];
             if (rdsi_valid_pool_slice(tag_rf->str_pool_offset, tag_rf->str_nbytes,
                                    index->string_pool.pool_nbytes)) {
@@ -144,8 +144,8 @@ int main(int argc, char **argv) {
         printf("\n");
     }
 
-    printf("\n=== Ref Table (%" PRIu32 " rows) ===\n", index->ref_table.n_refs);
-    for (uint32_t i = 0; i < index->ref_table.n_refs; i++) {
+    printf("\n=== Ref Table (%" PRIu32 " rows) ===\n", index->ref_table.extent.n_used);
+    for (uint32_t i = 0; i < index->ref_table.extent.n_used; i++) {
         rdsi_ref_row_t *rf = &index->ref_table.ref_table[i];
         printf("[%2" PRIu32 "] ref_idx=%" PRIu32 " kind=%u voff=%" PRIu64,
                i, i + 1, (unsigned)rf->ref_kind, rf->ref_voffset);
@@ -157,8 +157,8 @@ int main(int argc, char **argv) {
         printf("\n");
     }
 
-    printf("\n=== Name Table (%" PRIu32 " rows) ===\n", index->name_table.n_names);
-    for (uint32_t i = 0; i < index->name_table.n_names; i++) {
+    printf("\n=== Name Table (%" PRIu32 " rows) ===\n", index->name_table.extent.n_used);
+    for (uint32_t i = 0; i < index->name_table.extent.n_used; i++) {
         rdsi_name_row_t *nm = &index->name_table.name_table[i];
         if (rdsi_valid_pool_slice(nm->str_offset, nm->str_nbytes,
                                index->string_pool.pool_nbytes)) {

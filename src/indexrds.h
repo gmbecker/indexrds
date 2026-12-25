@@ -89,68 +89,8 @@
 // largest 1-based ref index that fits in a 4-byte inline REFSXP (24 bits)
 #define RDS_REF_4B_CUTOFF (UINT32_MAX >> 8)
 
-typedef struct {
-    const char *name;
-    uint32_t len;
-} rdsi_sxp_str_t;
-
-#define RDSI_SXP_ENTRY(sxp) [sxp] = { #sxp, sizeof(#sxp) - 1 }
-static const rdsi_sxp_str_t RDS_SXPTYPE_TABLE[256] = {
-    // basic "real" SEXP types
-    RDSI_SXP_ENTRY(NILSXP),
-    RDSI_SXP_ENTRY(SYMSXP),
-    RDSI_SXP_ENTRY(LISTSXP),
-    RDSI_SXP_ENTRY(CLOSXP),
-    RDSI_SXP_ENTRY(ENVSXP),
-    RDSI_SXP_ENTRY(PROMSXP),
-    RDSI_SXP_ENTRY(LANGSXP),
-    RDSI_SXP_ENTRY(SPECIALSXP),
-    RDSI_SXP_ENTRY(BUILTINSXP),
-    RDSI_SXP_ENTRY(CHARSXP),
-    RDSI_SXP_ENTRY(LGLSXP),
-    RDSI_SXP_ENTRY(INTSXP),
-    RDSI_SXP_ENTRY(REALSXP),
-    RDSI_SXP_ENTRY(CPLXSXP),
-    RDSI_SXP_ENTRY(STRSXP),
-    RDSI_SXP_ENTRY(DOTSXP),
-    RDSI_SXP_ENTRY(ANYSXP),
-    RDSI_SXP_ENTRY(VECSXP),
-    RDSI_SXP_ENTRY(EXPRSXP),
-    RDSI_SXP_ENTRY(BCODESXP),
-    RDSI_SXP_ENTRY(EXTPTRSXP),
-    RDSI_SXP_ENTRY(WEAKREFSXP),
-    RDSI_SXP_ENTRY(RAWSXP),
-    RDSI_SXP_ENTRY(S4SXP),
-    // Serialization specific additional types
-    RDSI_SXP_ENTRY(ALTREP_SXP),
-    RDSI_SXP_ENTRY(ATTRLISTSXP),
-    RDSI_SXP_ENTRY(ATTRLANGSXP),
-    RDSI_SXP_ENTRY(BASEENV_SXP),
-    RDSI_SXP_ENTRY(EMPTYENV_SXP),
-    RDSI_SXP_ENTRY(BCREPREF),
-    RDSI_SXP_ENTRY(BCREPDEF),
-    RDSI_SXP_ENTRY(GENERICREFSXP),
-    RDSI_SXP_ENTRY(CLASSREFSXP),
-    RDSI_SXP_ENTRY(PERSISTSXP),
-    RDSI_SXP_ENTRY(PACKAGESXP),
-    RDSI_SXP_ENTRY(NAMESPACESXP),
-    RDSI_SXP_ENTRY(BASENAMESPACE_SXP),
-    RDSI_SXP_ENTRY(MISSINGARG_SXP),
-    RDSI_SXP_ENTRY(UNBOUNDVALUE_SXP),
-    RDSI_SXP_ENTRY(GLOBALENV_SXP),
-    RDSI_SXP_ENTRY(NILVALUE_SXP),
-    RDSI_SXP_ENTRY(REFSXP)
-};
-
-static inline const char *rds_type_to_sxpstr(uint32_t sxptype) {
-    if (sxptype > 255u) return NULL;
-    return RDS_SXPTYPE_TABLE[sxptype].name;
-}
-
-static inline uint32_t rds_sxptype_strlen(uint32_t sxptype) {
-    if (sxptype > 255u) return 0;
-    return RDS_SXPTYPE_TABLE[sxptype].len;
-}
+const char *rds_type_to_sxpstr(uint32_t sxptype);
+uint32_t rds_sxptype_strlen(uint32_t sxptype);
 
 typedef enum {
     raw = 0,
@@ -189,30 +129,7 @@ typedef enum {
 
 
 
-#define RDSI_STRERR_ENTRY(code) [-(code)] = #code
-
-// pos in table is -code
-static const char *const RDSI_STRERR_TABLE[RDSI_N_ERRCODES] = {
-    RDSI_STRERR_ENTRY(RDSI_SUCCESS),
-    RDSI_STRERR_ENTRY(RDSI_READ_ERR),
-    RDSI_STRERR_ENTRY(RDSI_MEM_ERR),
-    RDSI_STRERR_ENTRY(RDSI_FORMAT_ERR),
-    RDSI_STRERR_ENTRY(RDSI_UNSUPPORTED_ERR),
-    RDSI_STRERR_ENTRY(RDSI_UNKNOWN_ERR),
-    RDSI_STRERR_ENTRY(RDSI_WRITE_ERR),
-    RDSI_STRERR_ENTRY(RDSI_STALE_SIZE),
-    RDSI_STRERR_ENTRY(RDSI_STALE_MTIME),
-    RDSI_STRERR_ENTRY(RDSI_INTERNAL_ERR),
-    RDSI_STRERR_ENTRY(RDSI_STALE_FPRINT),
-    RDSI_STRERR_ENTRY(RDSI_INVALID_PATH)
-};
-
-static inline const char *rdsi_strerror(rdsi_return_t errcode) {
-    if (errcode <= -1 * RDSI_N_ERRCODES || errcode > 0) {
-        return "unknown error";
-    }
-    return RDSI_STRERR_TABLE[(uint32_t)(-errcode)];
-}
+const char *rdsi_strerror(rdsi_return_t errcode);
 
 typedef uint64_t offset;
 #define RDSI_NO_IDX UINT32_MAX
@@ -268,8 +185,12 @@ typedef struct {
 _Static_assert(sizeof(rdsi_ref_row_t) == 32, "rdsi_ref_row_t size mismatch");
 
 typedef struct {
-    uint32_t n_refs;
-    uint32_t max_n_refs; //growable array size
+    uint32_t n_used;
+    uint32_t n_alloc;
+} rdsi_table_extent_t;
+
+typedef struct {
+    rdsi_table_extent_t extent;
     rdsi_ref_row_t *ref_table;
 } rdsi_ref_table_t;
 
@@ -286,8 +207,7 @@ _Static_assert(sizeof(rdsi_ref_event_t) == 16, "rdsi_ref_event_t size mismatch")
 // due to read/index construction order.
 // suitable for binary search on events[i].voffset whenever populated
 typedef struct {
-    uint32_t n_events;
-    uint32_t max_n_events; // growable array size
+    rdsi_table_extent_t extent;
     rdsi_ref_event_t *events;
 } rdsi_ref_event_table_t;
 
@@ -312,10 +232,9 @@ typedef struct {
 _Static_assert(sizeof(rdsi_elt_row_t) == 64, "rdsi_elt_row_t size mismatch");
 
 typedef struct {
-    uint32_t n_elts; // total rows in elt table incl. 1 for root obj
-    uint32_t max_n_elts; //growable array size
+    rdsi_table_extent_t extent; // total rows in elt table incl. 1 for root obj
     // first in table is self object
-    rdsi_elt_row_t *elt_table; // allocated to n_elts
+    rdsi_elt_row_t *elt_table; // allocated to extent.n_alloc
 } rdsi_elt_table_t;
 
 typedef struct {
@@ -326,8 +245,7 @@ typedef struct {
 _Static_assert(sizeof(rdsi_name_row_t) == 16, "rdsi_name_row_t size mismatch");
 
 typedef struct {
-    uint32_t n_names;
-    uint32_t max_n_names; //growable array size
+    rdsi_table_extent_t extent;
     rdsi_name_row_t *name_table;
 } rdsi_name_table_t;
 
@@ -373,9 +291,7 @@ typedef struct  {
 
 typedef struct {
     string_hash_row_t *hash_array;
-    uint32_t cur_hashed;
-    uint32_t max_hashed;
-    
+    rdsi_table_extent_t hashes;
 } string_hash_table_t;
 
 typedef struct rdsi_index {
@@ -394,82 +310,7 @@ typedef struct rdsi_index {
     string_hash_table_t string_hash_table;
 } rdsi_index_t;
 
-#define RDSI_INSERT_HASH_ROW(slotvar, hash_tab, hash_row)  \
-    do { \
-        (slotvar) = (hash_row).key & ((hash_tab)->max_hashed - 1); \
-        while ((hash_tab)->hash_array[(slotvar)].pool_offset != UINT64_MAX) \
-            (slotvar) = ((slotvar) + 1) & ((hash_tab)->max_hashed - 1); \
-        (hash_tab)->hash_array[(slotvar)] = (hash_row); \
-        (hash_tab)->cur_hashed++; \
-    } while (0)
-
-#define STR_HASH_EMPTY_ROW ((string_hash_row_t) {.key = RDSI_NO_IDX, .pool_offset = UINT64_MAX, .nbytes = 0})
-
-static inline rdsi_return_t grow_str_hash_tab(rdsi_index_t *index) {
-    string_hash_table_t old_tab = index->string_hash_table;
-    uint32_t newsize = old_tab.max_hashed == 0 ? 64 : old_tab.max_hashed * 2;
-    string_hash_row_t *new_hash_arr = calloc(newsize, sizeof(string_hash_row_t));
-    if (!new_hash_arr) {
-        return RDSI_MEM_ERR;
-    }
-    for (uint32_t i = 0; i < newsize; i++) {
-        new_hash_arr[i] = STR_HASH_EMPTY_ROW;
-        
-    }
-    string_hash_table_t new_tab = { .hash_array = new_hash_arr, .cur_hashed = 0, .max_hashed = newsize };
-    uint32_t insert_slot;
-    for (uint32_t j = 0; j < old_tab.max_hashed; j++) {
-        if (old_tab.hash_array[j].pool_offset != UINT64_MAX)
-            RDSI_INSERT_HASH_ROW(insert_slot, &new_tab, old_tab.hash_array[j]);
-    }
-    free(index->string_hash_table.hash_array);
-    index->string_hash_table = new_tab;
-    return RDSI_SUCCESS;
-}
-
-static inline offset rdsi_hash_string(const char *str, uint32_t nbytes, offset next_pool_offset, rdsi_index_t *index) {
-    rdsi_return_t failure;
-    if (index->string_hash_table.max_hashed == 0) {
-        failure = grow_str_hash_tab(index);
-        if (failure) return UINT64_MAX;
-    }
-    uint32_t hkey = (uint32_t)crc32(0L, (const Bytef *)str, nbytes);
-    uint32_t h_slot = (uint32_t)(hkey & (index->string_hash_table.max_hashed - 1));
-    string_hash_table_t *hash_tab = &index->string_hash_table;
-    string_hash_row_t new_row = {.key = hkey, .nbytes = nbytes, .pool_offset = next_pool_offset};
-
-    // is the first place we look non-empty?
-    if (hash_tab->hash_array[h_slot].pool_offset != UINT64_MAX) {
-        // if so check it for our string, and if not,
-        // scan forward continuing to check until we find either
-        // a) our string or b) an empty slot to insert new_row at
-        while (hash_tab->hash_array[h_slot].pool_offset != UINT64_MAX &&
-             (hkey != hash_tab->hash_array[h_slot].key ||
-                nbytes != hash_tab->hash_array[h_slot].nbytes || 
-            memcmp(index->string_pool.pool + hash_tab->hash_array[h_slot].pool_offset, 
-            str, nbytes) != 0)) {
-            h_slot = (h_slot + 1) & (index->string_hash_table.max_hashed - 1);
-        }
-        // if the current h_slot is occupied its our string, return immediately
-        if(hash_tab->hash_array[h_slot].pool_offset != UINT64_MAX) {
-            return hash_tab->hash_array[h_slot].pool_offset;
-        }
-    }
-    // check if we need to grow our hash array.
-    // rule of thumb keep it < 70% filled, double size each time
-    // the doubling is to do least-significant digit masking to get the
-    // first slot we check easier (hkey & (size - 1))
-    if ((double)hash_tab->cur_hashed/(double) hash_tab->max_hashed > .7) {
-        failure = grow_str_hash_tab(index);
-        if (failure) return UINT64_MAX;
-    }
- 
-    // insert macro does its own probing so the fact that
-    // above may have changed everything's address in the array
-    // is not a problem
-    RDSI_INSERT_HASH_ROW(h_slot, hash_tab, new_row);
-    return index->string_hash_table.hash_array[h_slot].pool_offset;
-}
+offset rdsi_hash_string(const char *str, uint32_t nbytes, offset next_pool_offset, rdsi_index_t *index);
 
 
 rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type, offset zran_span);
@@ -640,17 +481,7 @@ typedef enum {
 } rdsi_pred_cmp_t;
 
 
-static inline rdsipath_value_type_t pred_cmp_to_valtype(rdsi_pred_cmp_t cmp) {
-    rdsipath_value_type_t ret = NO_VALUE;
-    if (cmp >= 140) {
-        ret = STRINGVAL;
-    } else if (cmp >= 120) {
-        ret = BOOLVAL;
-    } else if (cmp >= 100) {
-        ret = NUMVAL;
-    }
-    return ret;
-}
+rdsipath_value_type_t pred_cmp_to_valtype(rdsi_pred_cmp_t cmp);
 
 typedef struct {
   rdsipath_name_t lhs;
@@ -663,7 +494,8 @@ typedef struct {
 typedef struct rdsipath_step {
   offset first_tok_offset;
   rdsipath_axis_t axis;
-  rdsipath_name_t name;
+  offset first_name_offset;
+  uint32_t n_names;
   uint32_t n_predicates;
   offset first_pred_offset;
   offset parent_idx; // UINT64_t for no parent
@@ -673,17 +505,16 @@ typedef struct rdsipath {
   char *stream;
   offset curpos;
   offset max_pos;
-  uint32_t nsteps;
-  uint32_t max_steps;
   rdsipath_step_t *step_table;
+  rdsi_table_extent_t steps;
+  rdsipath_name_t *name_table;
+  rdsi_table_extent_t names;
   rdsipath_predicate_t *pred_table;
-  uint32_t npreds;
-  uint32_t max_npred;
+  rdsi_table_extent_t preds;
 } rdsipath_stream_t;
 
 typedef struct {
-    uint32_t max_elts;
-    uint32_t n_elts;
+    rdsi_table_extent_t elts;
     uint32_t *elt_idxs;  // indices into index->elt_table (RDSI_NO_IDX = tombstone)
 } rdsi_matchset_t;
 
@@ -709,8 +540,7 @@ typedef struct {
 
 typedef struct {
   rdsi_redir_block_t *redir_blocks;
-  uint32_t n_blocks;
-  uint32_t max_blocks;
+  rdsi_table_extent_t blocks;
 } rdsi_redirect_plan_t;
 
 typedef struct {
@@ -741,209 +571,75 @@ rdsi_return_t str_lite_rdsipath(rdsi_index_t *index, const char *rdsipath,
 void free_extractor(rdsi_extractor_t *extractor);
 rdsi_return_t rdsi_extract_atomic_data(rdsi_index_t *index, rdsi_input_t *stream, offset elt_idx, offset idx_in_data, offset vec_elts_to_read, void *buff, offset *nbytes_buff);
 
-typedef struct {
-    const char *name;
-    uint32_t name_bytes;
-    rdsi_pred_cmp_t id;
-} rdsi_pred_comparable_t;
-
-// these are the only things that can be used in comparison predicates
-// because we track them in the index. Existence checking with @name is always
-// fine.
-// TODO add class, dim, once the indexer captures their *values*
-// rather than just their presence, as it does for all attributes
-#define RDSI_MAKE_COMPARABLE_PRED(str, id) {(str), sizeof(str) - 1, (id)}
-static const rdsi_pred_comparable_t COMPARABLE_PRED_NAMES[] = {
-    RDSI_MAKE_COMPARABLE_PRED("length", PRED_LENGTH),
-    RDSI_MAKE_COMPARABLE_PRED("type", PRED_TYPE),
-    RDSI_MAKE_COMPARABLE_PRED("class", PRED_CLASS),
-    RDSI_MAKE_COMPARABLE_PRED("n_kids", PRED_N_KIDS),
-    RDSI_MAKE_COMPARABLE_PRED("n_attrib", PRED_N_ATTRIB),
-    RDSI_MAKE_COMPARABLE_PRED("nbytes", PRED_NBYTES),
-    RDSI_MAKE_COMPARABLE_PRED("is_obj", PRED_IS_OBJ),
-    RDSI_MAKE_COMPARABLE_PRED("is_s4", PRED_IS_S4)
-};
-
-static inline rdsi_pred_cmp_t str_to_pred_cmp(const char *str, size_t len){
-    size_t n = sizeof(COMPARABLE_PRED_NAMES)/sizeof(COMPARABLE_PRED_NAMES[0]);
-    for(size_t i = 0; i < n; i++){
-        if(COMPARABLE_PRED_NAMES[i].name_bytes == len && 
-        strncmp(str, COMPARABLE_PRED_NAMES[i].name, len)== 0) return COMPARABLE_PRED_NAMES[i].id;
-    }
-    return PRED_NOT_COMPARABLE;
-}
+rdsi_pred_cmp_t str_to_pred_cmp(const char *str, size_t len);
 
 // inflect is inflection point where it changes from doubling to x1.2
-static inline void *rdsi_grow_array(void *array, uint64_t curused, uint64_t curmax,
-                                    uint64_t n_new, size_t eltsize, uint64_t inflect,
-                                    uint64_t max_allowed, uint64_t *newmax_out,
-                                    rdsi_return_t *err_out) {
-    // if needed is bigger than the structs themselves can handle, error immediately
-    if (curused > max_allowed || n_new > max_allowed - curused) {
-        *err_out = RDSI_UNSUPPORTED_ERR;
-        return array;
-    }
-    uint64_t needed = curused + n_new;
-    uint64_t newmax = curmax;
-
-    if (needed <= newmax) {
-        *newmax_out = newmax;
-        *err_out = RDSI_SUCCESS;
-        return array;
-    }
-
-    if (newmax == 0) newmax = 4;
-
-    while (newmax < needed) {
-        uint64_t add = (newmax < inflect ? newmax : newmax / 5 + 1);
-        if (add > max_allowed - newmax) {
-            newmax = max_allowed;
-            break;
-        }
-        newmax += add;
-    }
-    if (newmax > max_allowed) {
-        newmax = max_allowed;
-    }
-    if (eltsize == 0 || newmax > (uint64_t) (SIZE_MAX / eltsize)) {
-        *err_out = RDSI_UNSUPPORTED_ERR;
-        return array;
-    }
-    void *new_array = realloc(array, (size_t) (newmax * eltsize));
-    if (!new_array) {
-        *err_out = RDSI_MEM_ERR;
-        return array;
-    }
-    *newmax_out = newmax;
-    *err_out = RDSI_SUCCESS;
-    return new_array;
-}
+void *rdsi_grow_array(void *array, uint64_t curused, uint64_t curmax,
+                      uint64_t n_new, size_t eltsize, uint64_t inflect,
+                      uint64_t max_allowed, uint64_t *newmax_out,
+                      rdsi_return_t *err_out);
 
 // Returns the uncompressed byte offset of element 0 for a vector SEXP
 // (4-byte packed_flags + 4-byte int32 length, or + 12-byte long-vector R_xlen_t).
-static inline offset rdsi_vector_payload_start(rdsi_elt_row_t elt_row) {
-    return elt_row.start_voffset + ((elt_row.length > INT32_MAX) ? 16u : 8u);
-}
+offset rdsi_vector_payload_start(rdsi_elt_row_t elt_row);
 
 // maybe add more contiguous block-in-rds types here later
 #define RDSI_ATOMIC_EXTRACTABLE(type) ((type) == INTSXP || (type) == LGLSXP || (type) == REALSXP)
 
-static inline uint32_t rdsi_atomic_elt_size(int sexptype) {
-  switch(sexptype) {
-    case INTSXP: return sizeof(int);
-    case LGLSXP: return sizeof(int);
-    case REALSXP: return sizeof(double);
-    default: return UINT32_MAX;
-  }
-  return UINT32_MAX; //never reached
-}
+uint32_t rdsi_atomic_elt_size(int sexptype);
 
-static inline bool rdsi_valid_idx_0base(uint32_t idx, uint32_t n) {
-    return idx != RDSI_NO_IDX && idx < n;
-}
-
-static inline bool rdsi_valid_idx_1base(uint32_t idx, uint32_t n) {
-    return idx != RDSI_NO_IDX && idx > 0 && idx <= n;
-}
-
-static inline bool rdsi_valid_pool_slice(offset pool_off, int32_t nbytes,
-                                      int64_t pool_nbytes) {
-    if (pool_off == UINT64_MAX || nbytes < 0 || pool_nbytes < 0)
-        return false;
-    uint64_t pool_sz = (uint64_t)pool_nbytes;
-    return pool_off <= pool_sz && (uint64_t)nbytes <= pool_sz - pool_off;
-}
+bool rdsi_valid_idx_0base(uint32_t idx, uint32_t n);
+bool rdsi_valid_idx_1base(uint32_t idx, uint32_t n);
+bool rdsi_valid_pool_slice(offset pool_off, int32_t nbytes, int64_t pool_nbytes);
 
 // Caller must ensure index != NULL, elt_idx is valid (0-based), and
 // elt_row.attr_tag_ref_idx is valid (1-based) in index->ref_table.
-static inline rdsi_pool_slice_t rdsi_lookup_attr_name(const rdsi_index_t *index,
-                                                      uint32_t elt_idx) {
-    rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
-    rdsi_ref_row_t tag_ref =
-        index->ref_table.ref_table[elt_row.attr_tag_ref_idx - 1];
-    if (tag_ref.str_nbytes <= 0 ||
-        !rdsi_valid_pool_slice(tag_ref.str_pool_offset, tag_ref.str_nbytes,
-                               index->string_pool.pool_nbytes))
-        return (rdsi_pool_slice_t){NULL, 0};
-    return (rdsi_pool_slice_t){
-        (const char *)(index->string_pool.pool + tag_ref.str_pool_offset),
-        tag_ref.str_nbytes};
-}
+rdsi_pool_slice_t rdsi_lookup_attr_name(const rdsi_index_t *index, uint32_t elt_idx);
 
 // Caller must ensure index != NULL, elt_idx is valid (0-based), and
 // elt_row.parent_idx is valid (0-based) in index->elt_table.
-static inline rdsi_pool_slice_t rdsi_lookup_elt_name(const rdsi_index_t *index,
-                                                     uint32_t elt_idx) {
-    rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
-    rdsi_elt_row_t parent_row = index->elt_table.elt_table[elt_row.parent_idx];
-    if (parent_row.first_names_idx == RDSI_NO_IDX ||
-        parent_row.first_elt_idx == RDSI_NO_IDX ||
-        elt_idx < parent_row.first_elt_idx)
-        return (rdsi_pool_slice_t){NULL, 0};
-    uint32_t name_idx =
-        parent_row.first_names_idx + (elt_idx - parent_row.first_elt_idx);
-    if (!rdsi_valid_idx_0base(name_idx, index->name_table.n_names))
-        return (rdsi_pool_slice_t){NULL, 0};
-    rdsi_name_row_t name_row = index->name_table.name_table[name_idx];
-    if (name_row.str_nbytes <= 0 ||
-        !rdsi_valid_pool_slice(name_row.str_offset, name_row.str_nbytes,
-                               index->string_pool.pool_nbytes))
-        return (rdsi_pool_slice_t){NULL, 0};
-    return (rdsi_pool_slice_t){
-        (const char *)(index->string_pool.pool + name_row.str_offset),
-        name_row.str_nbytes};
-}
+rdsi_pool_slice_t rdsi_lookup_elt_name(const rdsi_index_t *index, uint32_t elt_idx);
 
 // Caller must ensure index != NULL and elt_idx is valid (0-based) in index->elt_table.
 // Returns pointer into index->class_table.name_table and writes element count to *n_out,
 // or returns NULL with *n_out = 0 if the element has no interned @class STRSXP attribute.
-static inline const rdsi_name_row_t *rdsi_lookup_elt_class(const rdsi_index_t *index,
-                                                           uint32_t elt_idx,
-                                                           uint32_t *n_out) {
-    if (n_out) *n_out = 0;
-    if (index->class_ref_idx == RDSI_NO_IDX) return NULL;
-    rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
-    if (elt_row.n_attrib == 0 || elt_row.first_attr_elt_idx == RDSI_NO_IDX)
-        return NULL;
-    for (uint32_t k = 0; k < elt_row.n_attrib; k++) {
-        uint32_t attr_idx = elt_row.first_attr_elt_idx + k;
-        if (!rdsi_valid_idx_0base(attr_idx, index->elt_table.n_elts))
-            return NULL;
-        rdsi_elt_row_t attr_row = index->elt_table.elt_table[attr_idx];
-        if (attr_row.attr_tag_ref_idx != index->class_ref_idx)
-            continue;
-        if (RDS_SXPTYPE(attr_row.packed_flags) != STRSXP ||
-            attr_row.first_class_idx == RDSI_NO_IDX || attr_row.length <= 0 ||
-            attr_row.length > (int64_t)index->class_table.n_names)
-            return NULL;
-        uint32_t n = (uint32_t)attr_row.length;
-        if ((uint64_t)attr_row.first_class_idx + n > index->class_table.n_names)
-            return NULL;
-        if (n_out) *n_out = n;
-        return index->class_table.name_table + attr_row.first_class_idx;
-    }
-    return NULL;
-}
+const rdsi_name_row_t *rdsi_lookup_elt_class(const rdsi_index_t *index,
+                                            uint32_t elt_idx,
+                                            uint32_t *n_out);
 
 #define RDSI_MAX_FOR_TYPE(x) _Generic((x), \
     uint32_t: (uint64_t) UINT32_MAX - 1, \
     int64_t:  (uint64_t) INT64_MAX, \
     uint64_t: UINT64_MAX - 1)
 
-// grow array if needed to fit req new entries. populates err (RDSI_SUCCESS or
-//  RDSI_MEM_ERR or RDSI_UNSUPPORTED_ERR,  if realloc fails or would be too large,
-// respectively).
-// does NOT return on error
-// growth is doubling up to inflect, then adds 20%
-// array ptr, current used, current allocation, new count, inflection point, rdsi_return_t err var
-// **if reallocation succeeds** array ptr and curmax value are updated as side effects
-// supports uint32_t, int64_t, and uint64_t curmax types via C11 _Generic
-#define RDSI_MAYBE_GROW(array, curused, curmax, req, inflect, err) do { \
+// Raw grow macro for non-uint32_t tables (e.g. int64_t string_pool).
+// Prefer RDSI_MAYBE_GROW with rdsi_table_extent_t for standard tables.
+#define RDSI_MAYBE_GROW_RAW(array, curused, curmax, req, inflect, err) do { \
     uint64_t _rdsi_newmax = (uint64_t) (curmax); \
     (array) = rdsi_grow_array((array), (uint64_t) (curused), (uint64_t) (curmax), \
                               (uint64_t) (req), sizeof(*(array)), (uint64_t) (inflect), \
                               RDSI_MAX_FOR_TYPE(curmax), &_rdsi_newmax, &(err)); \
     if ((err) == RDSI_SUCCESS) (curmax) = _rdsi_newmax; \
+} while (0)
+
+// grow array if needed to fit req new entries. populates err (RDSI_SUCCESS or
+//  RDSI_MEM_ERR or RDSI_UNSUPPORTED_ERR,  if realloc fails or would be too large,
+// respectively).
+// does NOT return on error
+// growth is doubling up to inflect, then adds 20%
+// array ptr, rdsi_table_extent_t, new count, inflection point, rdsi_return_t err var
+// **if reallocation succeeds** array ptr and extent.n_alloc are updated as side effects
+#define RDSI_MAYBE_GROW(array, extent, req, inflect, err) \
+    RDSI_MAYBE_GROW_RAW((array), (extent).n_used, (extent).n_alloc, (req), (inflect), (err))
+
+// Grow array by 1 if needed, append val, and increment extent.n_used.
+// On error, err is set and array / extent.n_used are left unchanged.
+#define RDSI_TABLE_PUSH(array, extent, val, inflect, err) do { \
+    RDSI_MAYBE_GROW((array), (extent), 1, (inflect), (err)); \
+    if ((err) == RDSI_SUCCESS) { \
+        (array)[(extent).n_used] = (val); \
+        (extent).n_used += 1; \
+    } \
 } while (0)
 
 rdsi_return_t rdsi_ok_or_fail(offset voffset, rdsi_index_t *index, rdsi_return_t code, const char *msg);

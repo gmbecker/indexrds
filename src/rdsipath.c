@@ -12,7 +12,6 @@ static rdsi_return_t consume_value(rdsipath_stream_t *stream, rdsipath_value_t *
 static rdsi_return_t add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpred, 
                             offset pred_idx);
 
-static rdsi_return_t grow_pred_table(rdsipath_stream_t *stream, offset new_pred_idx);
 
 static rdsi_return_t consume_predicate(rdsipath_stream_t *stream, offset *next_pred_idx,
                       rdsipath_chain_type_t chain_op,
@@ -45,14 +44,15 @@ rdsipath_stream_t *rdsipath_stream_init_n(const char *path_str, size_t path_len)
   stream->stream[path_len] = '\0'; // ensure we still have the null terminator
   stream->curpos = 0;
   stream->max_pos = path_len;
-  stream->nsteps = 0;
   stream->step_table = calloc(1, sizeof(rdsipath_step_t));
   if (!stream->step_table) bad = true;
-  else stream->max_steps = 1;
+  else stream->steps = (rdsi_table_extent_t){0, 1};
+  stream->name_table = calloc(1, sizeof(rdsipath_name_t));
+  if (!stream->name_table) bad = true;
+  else stream->names = (rdsi_table_extent_t){0, 1};
   stream->pred_table = calloc(1, sizeof(rdsipath_predicate_t));
   if (!stream->pred_table) bad = true;
-  else stream->max_npred = 1;
-  stream->npreds = 0;
+  else stream->preds = (rdsi_table_extent_t){0, 1};
   if (bad) { rdsipath_free_stream(stream); return NULL;}
   return stream;
 }
@@ -80,6 +80,7 @@ void rdsipath_free_stream(rdsipath_stream_t *stream) {
   if (!stream) return;
   free(stream->stream);
   free(stream->step_table);
+  free(stream->name_table);
   free(stream->pred_table);
   free(stream);
 }
@@ -103,8 +104,9 @@ static offset consume_name(rdsipath_stream_t *stream,
     stream->curpos += 1;
   }
   startpos = stream->curpos;
-  while (stream->curpos < stream->max_pos &&
-         is_name_char(next_stream_char(stream), in_quote)) {
+  while (stream->curpos < stream->max_pos && 
+    ((in_quote && next_stream_char(stream) != qchar) ||
+         is_name_char(next_stream_char(stream), in_quote))) {
     stream->curpos += 1;
   }
   if (numats > 2) {
@@ -125,13 +127,16 @@ static offset consume_name(rdsipath_stream_t *stream,
    return (offset)(out->len);
 }
 
+static rdsi_return_t add_name_to_table(rdsipath_stream_t *stream, rdsipath_name_t new_name) {
+  rdsi_return_t failure;
+  RDSI_TABLE_PUSH(stream->name_table, stream->names, new_name, 256, failure);
+  return failure;
+}
+
 static rdsi_return_t add_path_step(rdsipath_stream_t *stream, rdsipath_step_t new_step) {
   rdsi_return_t failure;
-  RDSI_MAYBE_GROW(stream->step_table, stream->nsteps, stream->max_steps, 1, 256, failure);
-  RDSI_RET_ON_ERR(failure);
-  stream->step_table[stream->nsteps] = new_step;
-  stream->nsteps += 1;
-  return RDSI_SUCCESS;
+  RDSI_TABLE_PUSH(stream->step_table, stream->steps, new_step, 256, failure);
+  return failure;
 }
 
 static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset next_idx,
@@ -168,34 +173,38 @@ static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset next_idx,
   }
 
   // consume match if present (could be //[@length = 5])
+  new_step.first_name_offset = stream->names.n_used;
+  rdsipath_name_t step_name = {0};
   if (next2[0] == '*') {
-    new_step.name.type = RDSI_WILDCARD;
-    new_step.name.len = 1;
-    new_step.name.start = curpos;
+    step_name.type = RDSI_WILDCARD;
+    step_name.len = 1;
+    step_name.start = curpos;
     curpos += 1;
     stream->curpos = curpos;
   } else if (strncmp(next2, "..", 2) == 0 &&
              (curpos + 2 >= stream->max_pos || !is_name_char(next2[2], false))) {
-    new_step.name.type = RDSI_PARENT;
+    step_name.type = RDSI_PARENT;
     curpos += 2;
     stream->curpos = curpos;
     // don't match .secretvar name to HERE
   } else if (strncmp(next2, ".", 1) == 0 &&
              (curpos + 1 >= stream->max_pos || !is_name_char(next2[1], false))) {
-    new_step.name.type = RDSI_HERE;
+    step_name.type = RDSI_HERE;
     curpos += 1;
     stream->curpos = curpos;
   } else if (next_stream_char(stream) == '[') {
-    new_step.name.type = RDSI_NO_NAME;
+    step_name.type = RDSI_NO_NAME;
   } else {
     // handles bare @, @", @@, @@", ending quote chars
-    curpos = consume_name(stream, &new_step.name);
-    // @@ names actually not allowed here
-    if (curpos == UINT64_MAX || new_step.name.num_ats == 2) return RDSI_FORMAT_ERR;
+    curpos = consume_name(stream, &step_name);
+    // @@ names actually not allowed here (no /a/b/@@length)
+    if (curpos == UINT64_MAX || step_name.num_ats == 2) return RDSI_FORMAT_ERR;
   }
+  RDSI_RET_ON_ERR(add_name_to_table(stream, step_name));
+  new_step.n_names = stream->names.n_used - (uint32_t)new_step.first_name_offset;
 
   eat_spaces(stream, true); // always returns 0 when end_ok is true
-  offset pred_pos = stream->npreds;
+  offset pred_pos = stream->preds.n_used;
   offset start_idx = pred_pos;
   // consume predicates if present
   next2 = stream->stream + stream->curpos;
@@ -370,21 +379,12 @@ static rdsi_return_t consume_predicate_op(rdsipath_stream_t *stream, rdsipath_pr
     return RDSI_SUCCESS;
 }
 
-static rdsi_return_t add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpred, 
+static rdsi_return_t add_predicate_to_table(rdsipath_stream_t *stream, rdsipath_predicate_t newpred,
                             offset pred_idx) {
-  if (pred_idx >= stream->max_npred) {
-    RDSI_RET_ON_ERR(grow_pred_table(stream, pred_idx));
-  }
-  stream->pred_table[pred_idx] = newpred;
-  stream->npreds += 1;
-  return RDSI_SUCCESS;
-}
-
-static rdsi_return_t grow_pred_table(rdsipath_stream_t *stream, offset new_pred_idx) {
+  (void)pred_idx;
   rdsi_return_t failure;
-  RDSI_MAYBE_GROW(stream->pred_table, new_pred_idx, stream->max_npred, 1, 256, failure);
-  RDSI_RET_ON_ERR(failure);
-  return RDSI_SUCCESS;
+  RDSI_TABLE_PUSH(stream->pred_table, stream->preds, newpred, 256, failure);
+  return failure;
 }
 
 static rdsi_return_t check_predicate_end(rdsipath_stream_t *stream, rdsipath_chain_type_t *next_chain_op) {
@@ -449,4 +449,49 @@ static rdsi_return_t consume_value(rdsipath_stream_t *stream, rdsipath_value_t *
   eat_spaces(stream, false);
 
   return check_predicate_end(stream, next_chain_op);
+}
+
+rdsipath_value_type_t pred_cmp_to_valtype(rdsi_pred_cmp_t cmp) {
+  rdsipath_value_type_t ret = NO_VALUE;
+  if (cmp >= 140) {
+    ret = STRINGVAL;
+  } else if (cmp >= 120) {
+    ret = BOOLVAL;
+  } else if (cmp >= 100) {
+    ret = NUMVAL;
+  }
+  return ret;
+}
+
+typedef struct {
+  const char *name;
+  uint32_t name_bytes;
+  rdsi_pred_cmp_t id;
+} rdsi_pred_comparable_t;
+
+// these are the only things that can be used in comparison predicates
+// because we track them in the index. Existence checking with @name is always
+// fine.
+// TODO add dim, etc. once the indexer captures their *values*
+// rather than just their presence, as it does for all attributes
+#define RDSI_MAKE_COMPARABLE_PRED(str, id) {(str), sizeof(str) - 1, (id)}
+static const rdsi_pred_comparable_t COMPARABLE_PRED_NAMES[] = {
+    RDSI_MAKE_COMPARABLE_PRED("length", PRED_LENGTH),
+    RDSI_MAKE_COMPARABLE_PRED("type", PRED_TYPE),
+    RDSI_MAKE_COMPARABLE_PRED("class", PRED_CLASS),
+    RDSI_MAKE_COMPARABLE_PRED("n_kids", PRED_N_KIDS),
+    RDSI_MAKE_COMPARABLE_PRED("n_attrib", PRED_N_ATTRIB),
+    RDSI_MAKE_COMPARABLE_PRED("nbytes", PRED_NBYTES),
+    RDSI_MAKE_COMPARABLE_PRED("is_obj", PRED_IS_OBJ),
+    RDSI_MAKE_COMPARABLE_PRED("is_s4", PRED_IS_S4)
+};
+
+rdsi_pred_cmp_t str_to_pred_cmp(const char *str, size_t len) {
+  size_t n = sizeof(COMPARABLE_PRED_NAMES) / sizeof(COMPARABLE_PRED_NAMES[0]);
+  for (size_t i = 0; i < n; i++) {
+    if (COMPARABLE_PRED_NAMES[i].name_bytes == len &&
+        strncmp(str, COMPARABLE_PRED_NAMES[i].name, len) == 0)
+      return COMPARABLE_PRED_NAMES[i].id;
+  }
+  return PRED_NOT_COMPARABLE;
 }

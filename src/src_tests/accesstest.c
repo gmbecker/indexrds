@@ -8,7 +8,7 @@ static int check_query(rdsi_index_t *index, const char *label, const char *path_
                        const uint32_t *exp_elts, uint32_t exp_n) {
     rdsi_matchset_t res = {0};
     rdsi_return_t failure = apply_rdsipath(index, path_str, &res);
-    int ok = (failure == RDSI_SUCCESS && res.n_elts == exp_n);
+    int ok = (failure == RDSI_SUCCESS && res.elts.n_used == exp_n);
     if (ok) {
         for (uint32_t i = 0; i < exp_n; i++) {
             if (res.elt_idxs[i] != exp_elts[i]) {
@@ -18,10 +18,10 @@ static int check_query(rdsi_index_t *index, const char *label, const char *path_
         }
     }
     if (ok) {
-        printf("[PASS] %-30s  \"%s\" -> %u match(es)\n", label, path_str, res.n_elts);
+        printf("[PASS] %-30s  \"%s\" -> %u match(es)\n", label, path_str, res.elts.n_used);
     } else {
-        printf("[FAIL] %-30s  \"%s\" err=%d got %u [", label, path_str, (int)failure, res.n_elts);
-        for (uint32_t i = 0; i < res.n_elts; i++) {
+        printf("[FAIL] %-30s  \"%s\" err=%d got %u [", label, path_str, (int)failure, res.elts.n_used);
+        for (uint32_t i = 0; i < res.elts.n_used; i++) {
             printf("%s%u", i ? "," : "", res.elt_idxs[i]);
         }
         printf("] exp %u [", exp_n);
@@ -42,7 +42,7 @@ static int check_error(rdsi_index_t *index, const char *label, const char *path_
         printf("[PASS] %-30s  \"%s\" -> err=%d\n", label, path_str, (int)failure);
     } else {
         printf("[FAIL] %-30s  \"%s\" expected error, got RDSI_SUCCESS (%u match(es))\n",
-               label, path_str, res.n_elts);
+               label, path_str, res.elts.n_used);
     }
     free(res.elt_idxs);
     return ok ? 0 : 1;
@@ -276,12 +276,12 @@ int main(void) {
         if (check_class_vec(idx1, "class_table /s3", 9, exp_s3, 1) == 0) passed++; else failed++;
         if (check_class_vec(idx1, "class_table /s4", 10, exp_s4, 1) == 0) passed++; else failed++;
         if (check_class_vec(idx1, "class_table /int (none)", 3, NULL, 0) == 0) passed++; else failed++;
-        if (idx1->class_table.n_names == 2) {
+        if (idx1->class_table.extent.n_used == 2) {
             printf("[PASS] %-30s  n_classes=2\n", "class_table count (test.rds)");
             passed++;
         } else {
             printf("[FAIL] %-30s  got n_classes=%u exp 2\n", "class_table count (test.rds)",
-                   idx1->class_table.n_names);
+                   idx1->class_table.extent.n_used);
             failed++;
         }
     }
@@ -297,6 +297,16 @@ int main(void) {
     RUN_Q(idx1, "cmp non-term @@class/@pkg",   "/*[@@class = 'S']/@class/@package",       19);
     RUN_Q(idx1, "cmp root // @@class = 'k'",   "//*[@@class = 'k']",                      9);
     RUN_Q(idx1, "cmp chained [@@class][type]", "/*[@@class = 'S'][@@type = 'S4SXP']",     10);
+
+    /* Chained positional brackets vs compound [pred and pos] */
+    RUN_Q(idx1, "chained [@class][1]",         "/*[@class][1]",                           9);
+    RUN_Q(idx1, "chained [@class][2]",         "/*[@class][2]",                           10);
+    RUN_EMPTY(idx1, "chained [@class][3]",     "/*[@class][3]");
+    RUN_Q(idx1, "chained [@class][1 or 2]",    "/*[@class][1 or 2]",                      9, 10);
+    RUN_Q(idx1, "chained [@class][2]/@pkg",    "/*[@class][2]/@class/@package",           19);
+    RUN_EMPTY(idx1, "compound [@class and 1]", "/*[@class and 1]");
+    RUN_Q(idx1, "compound [@class and 9]",     "/*[@class and 9]",                        9);
+    RUN_Q(idx1, "chained [INTSXP][1]",         "/*[@@type = 'INTSXP'][1]",                3);
 
     /* Top-level path union (|) on test.rds */
     RUN_Q(idx1, "union /int | /chr",           "/int | /chr",                             3, 6);

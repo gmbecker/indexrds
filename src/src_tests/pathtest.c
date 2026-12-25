@@ -49,12 +49,19 @@ static const char *chain_str(rdsipath_chain_type_t c) {
 }
 
 static void dump_parsed(const rdsipath_stream_t *s) {
-    for (uint32_t i = 0; i < s->nsteps; i++) {
+    for (uint32_t i = 0; i < s->steps.n_used; i++) {
         rdsipath_step_t *st = &s->step_table[i];
-        printf("    step[%u]: axis=%s name=%s", i, axis_str(st->axis), name_type_str(&st->name));
-        if (st->name.type == RDSI_NAME) {
-            printf("(\"%.*s\")", (int)st->name.len, s->stream + st->name.start);
+        printf("    step[%u]: axis=%s name=", i, axis_str(st->axis));
+        if (st->n_names > 1) printf("(");
+        for (uint32_t k = 0; k < st->n_names; k++) {
+            rdsipath_name_t *nm = &s->name_table[st->first_name_offset + k];
+            if (k > 0) printf("|");
+            printf("%s", name_type_str(nm));
+            if (nm->type == RDSI_NAME) {
+                printf("(\"%.*s\")", (int)nm->len, s->stream + nm->start);
+            }
         }
+        if (st->n_names > 1) printf(")");
         printf(" preds=%u\n", st->n_predicates);
         for (uint32_t j = 0; j < st->n_predicates; j++) {
             rdsipath_predicate_t *p = &s->pred_table[st->first_pred_offset + j];
@@ -90,6 +97,10 @@ int main(int argc, char **argv) {
         {"descendant + wildcard",      "//results/*",                                             1, 2, 0},
         {"parent and here",            "/a/b/.././c",                                             1, 5, 0},
         {"quoted names + empty",       "/'my list'/\"col 1\"/\"\"",                               1, 3, 0},
+        {"quoted special chars",       "/'a-b'/\"x:y/z\"/'100% (ok)'",                            1, 3, 0},
+        {"quoted opposite quote",      "/\"don't\"/'say \"hi\"'",                                 1, 2, 0},
+        {"quoted pipe & brackets",     "/'a|b'/\"c[1]\"/@'d(e)'",                                 1, 3, 0},
+        {"quoted special exist pred",  "/*['a-b' and @\"x:y\"]",                                  1, 1, 2},
         {"at-ed bare and quoted",      "/tbl/@children/@'my slot'",                               1, 3, 0},
         {"positional + chained []",    "/a[2]/b[1][10]",                                          1, 2, 3},
         {"existence predicates",       "//df[col3]['my col'][@class][@'my attr']",                1, 1, 4},
@@ -154,7 +165,7 @@ int main(int argc, char **argv) {
         int ok;
         if (tc->expect_ok) {
             ok = (ret == 0 && s->curpos == s->max_pos &&
-                  s->nsteps == tc->expect_steps && s->npreds == tc->expect_preds);
+                  s->steps.n_used == tc->expect_steps && s->preds.n_used == tc->expect_preds);
         } else {
             ok = (ret != 0);
         }
@@ -166,8 +177,8 @@ int main(int argc, char **argv) {
         } else {
             printf("[FAIL] %-28s  \"%s\"\n", tc->label, tc->path);
             printf("       ret=%d curpos=%" PRIu64 "/%" PRIu64 " steps=%u (exp %u) preds=%u (exp %u)\n",
-                   ret, s->curpos, s->max_pos, s->nsteps, tc->expect_steps, s->npreds, tc->expect_preds);
-            if (tc->expect_ok || s->nsteps > 0) dump_parsed(s);
+                   ret, s->curpos, s->max_pos, s->steps.n_used, tc->expect_steps, s->preds.n_used, tc->expect_preds);
+            if (tc->expect_ok || s->steps.n_used > 0) dump_parsed(s);
             failed++;
         }
         rdsipath_free_stream(s);

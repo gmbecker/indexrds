@@ -39,7 +39,7 @@ void rdsi_set_seek_table(rdsi_index_t *index, rdsi_input_t *stream) {
 // to extract the single (sub)object elt_idx refers to
 rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
                              uint32_t elt_idx, rdsi_extractor_t *extractor) {
-  if (!index || !stream || !extractor || elt_idx >= index->elt_table.n_elts)
+  if (!index || !stream || !extractor || elt_idx >= index->elt_table.extent.n_used)
     return RDSI_FORMAT_ERR;
 
   RDSI_RET_ON_ERR(rdsi_check_index_stream(index, stream));
@@ -55,9 +55,9 @@ rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
       extractor->plan = NULL;
       return RDSI_MEM_ERR;
     }
-    extractor->plan->max_blocks = 2;
+    extractor->plan->blocks.n_alloc = 2;
   }
-  extractor->plan->n_blocks = 0;
+  extractor->plan->blocks.n_used = 0;
   extractor->lit_pool.pool_nbytes = 0;
 
   offset lit_offset;
@@ -80,7 +80,7 @@ rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
   // 1-based indexing for the extracted stream's ref table
   uint32_t next_remap_ref_idx = 1;
   uint32_t *idx_remapper =
-      calloc(index->ref_table.n_refs + 1, sizeof(uint32_t));
+      calloc(index->ref_table.extent.n_used + 1, sizeof(uint32_t));
   if (!idx_remapper)
     return RDSI_MEM_ERR;
 
@@ -104,11 +104,9 @@ static rdsi_return_t append_redir_to_plan(rdsi_extractor_t *extractor,
   if (block.nbytes == 0)
     return RDSI_SUCCESS; // nothing to add but not an error
   rdsi_return_t failure;
-  RDSI_MAYBE_GROW(extractor->plan->redir_blocks, extractor->plan->n_blocks,
-                  extractor->plan->max_blocks, 1, 512, failure);
+  RDSI_TABLE_PUSH(extractor->plan->redir_blocks, extractor->plan->blocks,
+                  block, 512, failure);
   RDSI_RET_ON_ERR(failure);
-  extractor->plan->redir_blocks[extractor->plan->n_blocks] = block;
-  extractor->plan->n_blocks++;
   return RDSI_SUCCESS;
 }
 
@@ -117,7 +115,7 @@ static uint32_t find_ref_event_idx(rdsi_index_t *index, offset target_start,
   // binary search would be faster and is justified if this is ever slow in
   // practice
   rdsi_ref_event_t curevent = {0};
-  for (uint32_t i = 0; i < index->ref_event_table.n_events; i++) {
+  for (uint32_t i = 0; i < index->ref_event_table.extent.n_used; i++) {
     curevent = index->ref_event_table.events[i];
     if (target_start <= curevent.voffset && target_end > curevent.voffset)
       return i;
@@ -174,7 +172,7 @@ static rdsi_return_t plan_refs_in_range(rdsi_index_t *index,
   // go through any events we have in the range.
   // if ev_idx == RDSI_NO_IDX this loop executes 0 times
   for (uint32_t i = ev_idx;
-       i < index->ref_event_table.n_events &&
+       i < index->ref_event_table.extent.n_used &&
        index->ref_event_table.events[i].voffset < range_end;
        i++) {
     rdsi_ref_event_t curevent = index->ref_event_table.events[i];
@@ -232,7 +230,7 @@ rdsi_return_t rdsi_read_redir_stream(rdsi_extractor_t *extractor, uint8_t *out,
   offset want_file_pos;
 
   while (copied < nbytes) {
-    if (extractor->curblock_idx >= extractor->plan->n_blocks) {
+    if (extractor->curblock_idx >= extractor->plan->blocks.n_used) {
       if (n_read_out)
         *n_read_out = copied;
       return RDSI_READ_ERR;
@@ -283,7 +281,7 @@ void free_extractor(rdsi_extractor_t *extractor) {
 
 static uint64_t total_plan_bytes(rdsi_extractor_t *extractor) {
   uint64_t total = 0;
-  for (uint32_t i = 0; i < extractor->plan->n_blocks; i++) {
+  for (uint32_t i = 0; i < extractor->plan->blocks.n_used; i++) {
     total += extractor->plan->redir_blocks[i].nbytes;
   }
   return total;
@@ -368,7 +366,7 @@ int format_elt_label(const rdsi_index_t *index, uint32_t elt_idx,
                      bool path_style, char *buf, size_t buf_cap) {
   rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
 
-  if (rdsi_valid_idx_1base(elt_row.attr_tag_ref_idx, index->ref_table.n_refs)) {
+  if (rdsi_valid_idx_1base(elt_row.attr_tag_ref_idx, index->ref_table.extent.n_used)) {
     const char *prefix = path_style ? "/@" : "- @";
     rdsi_pool_slice_t name = rdsi_lookup_attr_name(index, elt_idx);
     if (name.ptr) {
@@ -376,7 +374,7 @@ int format_elt_label(const rdsi_index_t *index, uint32_t elt_idx,
     }
     return snprintf(buf, buf_cap, "%s<unnamed>", prefix);
   }
-  if (rdsi_valid_idx_0base(elt_row.parent_idx, index->elt_table.n_elts)) {
+  if (rdsi_valid_idx_0base(elt_row.parent_idx, index->elt_table.extent.n_used)) {
     const char *prefix = path_style ? "/" : "$ ";
     rdsi_elt_row_t parent_row = index->elt_table.elt_table[elt_row.parent_idx];
     rdsi_pool_slice_t name = rdsi_lookup_elt_name(index, elt_idx);
@@ -402,12 +400,12 @@ static rdsi_return_t pool_elt_label(const rdsi_index_t *index, uint32_t elt_idx,
   rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
   bool is_attr = (elt_row.attr_tag_ref_idx != RDSI_NO_IDX);
   if (is_attr &&
-      !rdsi_valid_idx_1base(elt_row.attr_tag_ref_idx, index->ref_table.n_refs))
+      !rdsi_valid_idx_1base(elt_row.attr_tag_ref_idx, index->ref_table.extent.n_used))
     return RDSI_FORMAT_ERR;
   if (!is_attr) {
     if (elt_row.parent_idx == RDSI_NO_IDX)
       return path_style ? RDSI_SUCCESS : pool_puts(out, "ROOT");
-    if (elt_row.parent_idx >= index->elt_table.n_elts)
+    if (elt_row.parent_idx >= index->elt_table.extent.n_used)
       return RDSI_FORMAT_ERR;
   }
 
@@ -478,7 +476,7 @@ static rdsi_return_t str_lite_inner(rdsi_index_t *index, uint32_t elt_idx,
                                     rdsi_string_pool_t *out) {
   if (depth > max_depth)
     return RDSI_SUCCESS;
-  if (!index || !out || elt_idx >= index->elt_table.n_elts)
+  if (!index || !out || elt_idx >= index->elt_table.extent.n_used)
     return RDSI_FORMAT_ERR;
 
   rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
@@ -567,26 +565,23 @@ static rdsi_return_t print_resolved_rdsipath(const rdsi_index_t *index,
                                              uint32_t elt_idx,
                                              rdsi_string_pool_t *out) {
   uint32_t *chain = NULL;
-  uint32_t cap = 0;
-  uint32_t n = 0;
+  rdsi_table_extent_t chain_ext = {0, 0};
   rdsi_return_t err = RDSI_SUCCESS;
 
   uint32_t cur = elt_idx;
-  while (rdsi_valid_idx_0base(cur, index->elt_table.n_elts) &&
-         n < index->elt_table.n_elts) {
-    RDSI_MAYBE_GROW(chain, n, cap, 1, 64, err);
+  while (rdsi_valid_idx_0base(cur, index->elt_table.extent.n_used) &&
+         chain_ext.n_used < index->elt_table.extent.n_used) {
+    RDSI_TABLE_PUSH(chain, chain_ext, cur, 64, err);
     RDSI_FREE_RET_ON_ERR(chain, err);
-    chain[n] = cur;
-    n = n + 1;
     cur = index->elt_table.elt_table[cur].parent_idx;
   }
 
-  if (n <= 1) {
+  if (chain_ext.n_used <= 1) {
     free(chain);
     return pool_puts(out, "/\n");
   }
 
-  for (uint32_t k = n - 1; k > 0; k--) {
+  for (uint32_t k = chain_ext.n_used - 1; k > 0; k--) {
     RDSI_FREE_RET_ON_ERR(chain, pool_elt_label(index, chain[k - 1], true, out));
   }
   free(chain);
@@ -596,7 +591,7 @@ static rdsi_return_t print_resolved_rdsipath(const rdsi_index_t *index,
 rdsi_return_t str_lite_index(rdsi_index_t *index, uint32_t elt_idx,
                              uint32_t max_depth, uint32_t max_kids,
                              rdsi_string_pool_t *out) {
-  if (!index || !out || elt_idx >= index->elt_table.n_elts)
+  if (!index || !out || elt_idx >= index->elt_table.extent.n_used)
     return RDSI_FORMAT_ERR;
 
   bool is_fresh = false;
@@ -623,12 +618,12 @@ rdsi_return_t str_lite_rdsipath(rdsi_index_t *index, const char *rdsipath,
     free(matches.elt_idxs);
     return RDSI_SUCCESS;
   }
-  if (matches.n_elts == 0) {
+  if (matches.elts.n_used == 0) {
     RDSI_FREE_RET_ON_ERR(matches.elt_idxs, pool_puts(out, "[No matches for RDSI-Path '"));
     RDSI_FREE_RET_ON_ERR(matches.elt_idxs, pool_puts(out, rdsipath));
     RDSI_FREE_RET_ON_ERR(matches.elt_idxs, pool_puts(out, "']\n"));
   } else {
-    for (uint32_t i = 0; i < matches.n_elts; i++) {
+    for (uint32_t i = 0; i < matches.elts.n_used; i++) {
       RDSI_FREE_RET_ON_ERR(matches.elt_idxs, pool_puts(out, "----------------------------------------\n"));
       RDSI_FREE_RET_ON_ERR(matches.elt_idxs, print_resolved_rdsipath(index, matches.elt_idxs[i], out));
       RDSI_FREE_RET_ON_ERR(matches.elt_idxs, str_lite_inner(index, matches.elt_idxs[i], max_depth, 0, max_kids, out));
@@ -649,7 +644,7 @@ rdsi_return_t rdsi_extract_atomic_data(rdsi_index_t *index,
                                        offset *nbytes_buff) {
   if (!index || !stream || !buff || !nbytes_buff)
     return RDSI_UNSUPPORTED_ERR;
-  if (elt_idx >= index->elt_table.n_elts || vec_elts_to_read == 0)
+  if (elt_idx >= index->elt_table.extent.n_used || vec_elts_to_read == 0)
     return RDSI_READ_ERR;
   rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
   RDSI_RET_ON_ERR(rdsi_check_index_stream(index, stream));
@@ -686,4 +681,18 @@ rdsi_return_t rdsi_extract_atomic_data(rdsi_index_t *index,
     decode_int64_block(buff, vec_elts_to_read, index->header.serial_mode);
   *nbytes_buff = nbytes;
   return RDSI_SUCCESS;
+}
+
+offset rdsi_vector_payload_start(rdsi_elt_row_t elt_row) {
+  return elt_row.start_voffset + ((elt_row.length > INT32_MAX) ? 16u : 8u);
+}
+
+uint32_t rdsi_atomic_elt_size(int sexptype) {
+  switch (sexptype) {
+    case INTSXP: return sizeof(int);
+    case LGLSXP: return sizeof(int);
+    case REALSXP: return sizeof(double);
+    default: return UINT32_MAX;
+  }
+  return UINT32_MAX; // never reached
 }

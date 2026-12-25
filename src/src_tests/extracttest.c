@@ -6,7 +6,7 @@
 
 static uint64_t plan_total_bytes(const rdsi_redirect_plan_t *plan) {
     uint64_t total = 0;
-    for (uint32_t i = 0; i < plan->n_blocks; i++) {
+    for (uint32_t i = 0; i < plan->blocks.n_used; i++) {
         total += plan->redir_blocks[i].nbytes;
     }
     return total;
@@ -354,9 +354,9 @@ int main(int argc, char **argv) {
 
     rdsi_matchset_t ms = {0};
     rdsi_return_t rc = apply_rdsipath(index, path_str, &ms);
-    if (rc != RDSI_SUCCESS || ms.n_elts != 1) {
+    if (rc != RDSI_SUCCESS || ms.elts.n_used != 1) {
         fprintf(stderr, "apply_rdsipath(\"%s\") returned rc=%d n_elts=%" PRIu32 " (expected 1)\n",
-                path_str, (int)rc, ms.n_elts);
+                path_str, (int)rc, ms.elts.n_used);
         free(ms.elt_idxs);
         free_rdsi_index(index);
         free_rdsi_input(stream);

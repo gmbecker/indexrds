@@ -358,7 +358,7 @@ setMethod("show", "indexRDS",
 ##'
 ##' For *all* `RDSIPath` expressions, each unique matching
 ##' (sub)element is returned exactly once. When there are multiple
-##' ways to arrive at elements, e.g., the path is a union expression
+##' ways to arrive at some elements, e.g., the path is a union expression
 ##' and/or contains multiple `DESCENDANT` axis steps, the unique
 ##' matched elements are returned in breadth-first search order within
 ##' each union branch, in union branch order.
@@ -391,6 +391,9 @@ rdsi_extract_objs <- function(index, rdsipath) {
 ##'
 ##' @returns A list of atomic vector slices, one per matched element (empty list
 ##'     if `rdsipath` matches nothing).
+##'
+##' @note Attributes are not carried over from the original vector
+##' object.
 ##' @export
 rdsi_extract_atomic_data <- function(index, rdsipath, start, n) {
   if (!is.numeric(start) || length(start) != 1L || !is.finite(start) || start < 1) stop("invalid slice start ", start)
@@ -417,27 +420,27 @@ rdsi_extract_atomic_data <- function(index, rdsipath, start, n) {
   .Call(R_rdsi_extract_atomic_data, index@index, rdsipath, start, n)
 }
 
-## rdsi_data_row_slice <- function(index, rdsipath, cols = NULL, start, n) {
-##     index <- indexRDS(index) ## no-op if already an index
-##     cls <- rdsi_extract_obj(paste0(rdsipath, "/@class"))
-##     if (length(cls) == 0) {
-##         stop("(sub)object at rdsipath ", rdsipath,
-##              " does not appear to be a data.frame (no class attribute).")
-##     }
-##     if (!any(cls == "data.frame")) {
-##         stop("(sub)object at rdsipath ", rdsipath,
-##              "'s class does not appear to inherit from data.frame")
-##     }
-##     nms <- rdsi_extract_objs(index, paste0(rdsipath), "/@names")
-##     if (!is.null(cols) && !all(cols %in% nms)) {
-##         stop("Some specified column(s) [",
-##              paste(setdiff(cols, nms),
-##                    collapse = ", "),
-##              "] not present in data.frame at ",
-##              rdsipath)
+rdsi_data_row_slice <- function(index, rdsipath, cols = NULL, start, n) {
+    index <- indexRDS(index) ## no-op if already an index
+    cls <- rdsi_extract_obj(paste0(rdsipath, "/@class"))
+    if (length(cls) == 0) {
+        stop("(sub)object at rdsipath ", rdsipath,
+             " does not appear to be a data.frame (no class attribute).")
+    }
+    if (!any(cls == "data.frame")) {
+        stop("(sub)object at rdsipath ", rdsipath,
+             "'s class does not appear to inherit from data.frame")
+    }
+    nms <- rdsi_extract_objs(index, paste0(rdsipath), "/@names")
+    if (!is.null(cols) && !all(cols %in% nms)) {
+        stop("Some specified column(s) [",
+             paste(setdiff(cols, nms),
+                   collapse = ", "),
+             "] not present in data.frame at ",
+             rdsipath)
 
 
-##     e
+    e
 
 
-## }
+}
