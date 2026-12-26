@@ -379,6 +379,35 @@ SEXP R_rdsi_all_elt_paths(SEXP indexsxp, SEXP rdsipathsxp, SEXP max_depthsxp) {
   return ans;
 }
 
+SEXP R_rdsipath_check_parse(SEXP pathsxp) {
+  const char *path_str = Rf_translateCharUTF8(STRING_ELT(pathsxp, 0));
+  rdsipath_stream_t *s = rdsipath_stream_init(path_str);
+  if (!s)
+    Rf_error("Error initializing RDSI-Path stream for '%s'", path_str);
+  rdsi_return_t rc = rdsipath_parse(s);
+  uint64_t curpos = s->curpos;
+  uint64_t max_pos = s->max_pos;
+  uint32_t n_steps = s->steps.n_used;
+  uint32_t n_preds = s->preds.n_used;
+  rdsipath_free_stream(s);
+
+  if (rc != RDSI_SUCCESS || curpos != max_pos) {
+    Rf_error("Error parsing RDSI-Path '%s' at pos %llu/%llu (%s)", path_str,
+             (unsigned long long)curpos, (unsigned long long)max_pos,
+             rdsi_strerror(rc));
+  }
+
+  SEXP ans = PROTECT(Rf_allocVector(INTSXP, 2));
+  INTEGER(ans)[0] = (int)n_steps;
+  INTEGER(ans)[1] = (int)n_preds;
+  SEXP nms = PROTECT(Rf_allocVector(STRSXP, 2));
+  SET_STRING_ELT(nms, 0, Rf_mkChar("steps"));
+  SET_STRING_ELT(nms, 1, Rf_mkChar("preds"));
+  Rf_setAttrib(ans, R_NamesSymbol, nms);
+  UNPROTECT(2);
+  return ans;
+}
+
 static const R_CallMethodDef CallEntries[] = {
     {"R_build_rdsi_index", (DL_FUNC)&R_build_rdsi_index, 2},
     {"R_read_rdsi_file", (DL_FUNC)&R_read_rdsi_file, 2},
@@ -388,6 +417,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"R_rdsi_extract_subobjs", (DL_FUNC)&R_rdsi_extract_subobjs, 2},
     {"R_rdsi_extract_atomic_data", (DL_FUNC)&R_rdsi_extract_atomic_data, 4},
     {"R_rdsi_all_elt_paths", (DL_FUNC)&R_rdsi_all_elt_paths, 3},
+    {"R_rdsipath_check_parse", (DL_FUNC)&R_rdsipath_check_parse, 1},
     {NULL, NULL, 0}};
 
 attribute_visible void R_init_indexrds(DllInfo *dll) {

@@ -44,10 +44,10 @@ def main() -> None:
         write_bgzf(raw_bytes, out_path)
         return
 
-    with open("src/src_tests/data/test.rds", "rb") as f:
-        write_bgzf(f.read(), "src/src_tests/data/test_bgzf.rds")
-    with gzip.open("src/src_tests/data/zran_multi_gz.rds", "rb") as f:
-        write_bgzf(f.read(), "src/src_tests/data/multi_bgzf.rds")
+    with open("tests/test_data/test.rds", "rb") as f:
+        write_bgzf(f.read(), "tests/test_data/test_bgzf.rds")
+    with gzip.open("tests/test_data/zran_multi_gz.rds", "rb") as f:
+        write_bgzf(f.read(), "tests/test_data/multi_bgzf.rds")
 
 
 if __name__ == "__main__":

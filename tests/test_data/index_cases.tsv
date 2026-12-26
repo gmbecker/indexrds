@@ -1,0 +1,13 @@
+# file
+test.rds
+grow_test.rds
+str_dedup_test.rds
+lm_test.rds
+dup_names.rds
+test.RData
+test_v2.rds
+test_v2.RData
+test_gz.rds
+test_bgzf.rds
+zran_multi_gz.rds
+multi_bgzf.rds

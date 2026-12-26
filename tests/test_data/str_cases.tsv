@@ -1,0 +1,8 @@
+# label	fixture	rdsipath	max_depth	max_kids	expected_file
+test.rds all SXPs (d=10,k=0)	test.rds	-	10	0	str_test_rds.expected
+grow_test.rds root trunc (d=0,k=4)	grow_test.rds	-	0	4	str_grow_d0_k4.expected
+grow_test.rds 1 head/0 tail (k=1)	grow_test.rds	-	1	1	str_grow_d1_k1.expected
+grow_test.rds even trunc (k=4)	grow_test.rds	-	1	4	str_grow_d1_k4.expected
+grow_test.rds odd trunc (k=5)	grow_test.rds	-	1	5	str_grow_d1_k5.expected
+grow_test.rds unlimited (k=0)	grow_test.rds	-	1	0	str_grow_d1_k0.expected
+test.rds wildcard /*[@class] (d=1)	test.rds	/*[@class]	1	0	str_test_wildcard.expected

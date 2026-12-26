@@ -482,6 +482,13 @@ rdsi_normalize_path <- function(rdsipath, index) {
   rdsi_all_elt_paths(index, rdsipath, max_depth = 0)
 }
 
+rdsipath_check_parse <- function(rdsipath = NULL) {
+  if (is.null(rdsipath) || !is.character(rdsipath) || length(rdsipath) != 1L || is.na(rdsipath)) {
+    stop("rdsipath must be a single non-NA character string.")
+  }
+  .Call(R_rdsipath_check_parse, rdsipath)
+}
+
 # rdsi_data_row_slice <- function(index, rdsipath, cols = NULL, start, n) {
 #     index <- indexRDS(index) ## no-op if already an index
 #     cls <- rdsi_extract_obj(paste0(rdsipath, "/@class"))

@@ -1,4 +1,4 @@
-RDSI for src/src_tests/data/test.rds (1015 B)
+RDSI for tests/test_data/test.rds (1015 B)
 ----------------------------------------
 /s3
 $ s3 [INTSXP, S3, len=1, attrs=1] (12 B)

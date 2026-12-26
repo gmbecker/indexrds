@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 # Generate version=2 .rds / .RData fixtures and an unsupported version=1 .rds fixture.
 
-data_dir <- "src/src_tests/data"
+data_dir <- "tests/test_data"
 corrupt_dir <- file.path(data_dir, "corrupt")
 dir.create(corrupt_dir, recursive = TRUE, showWarnings = FALSE)
 

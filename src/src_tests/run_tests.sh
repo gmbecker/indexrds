@@ -131,15 +131,11 @@ run_test_block() {
 
 echo ""
 echo "=== 1. Valid RDS/RData indexing tests (EOF, 0 errors, golden table contents) ==="
-for f in \
-    src/src_tests/data/test.rds \
-    src/src_tests/data/grow_test.rds \
-    src/src_tests/data/str_dedup_test.rds \
-    src/src_tests/data/lm_test.rds \
-    src/src_tests/data/test.RData \
-    src/src_tests/data/test_v2.rds \
-    src/src_tests/data/test_v2.RData; do
+while IFS=$'\t' read -r rel_file; do
+    [[ -z "$rel_file" || "$rel_file" == \#* ]] && continue
+    f="tests/test_data/${rel_file}"
     base="$(basename "$f")"
+    exp_file="src/src_tests/data/${base}.expected"
     out_file="src/src_tests/bin/${base}.out"
     set +e
     ./src/src_tests/bin/indextest "$f" > "$out_file" 2>&1
@@ -149,25 +145,26 @@ for f in \
         echo "[FAIL] $f indexing failed (rc=$rc):"
         cat "$out_file"
         record_fail "section 1: $f (rc=$rc)"
-    elif [ -f "${f}.expected" ]; then
-        if diff -u "${f}.expected" "$out_file"; then
+    elif [ -f "$exp_file" ]; then
+        if diff -u "$exp_file" "$out_file"; then
             echo "[PASS] $f (exact EOF, 0 errors, golden table match)"
         else
-            echo "[FAIL] $f output differs from ${f}.expected"
+            echo "[FAIL] $f output differs from $exp_file"
             record_fail "section 1: $f golden diff"
         fi
     else
         echo "[PASS] $f (exact EOF, 0 errors)"
     fi
-done
+done < tests/test_data/index_cases.tsv
 
 echo ""
 echo "=== 2. Expected error (corrupt & unsupported) RDS/RData tests ==="
 corrupt_pass=0
 corrupt_fail=0
 
-while IFS=$'\t' read -r file expect_code expect_off; do
-    [[ -z "$file" || "$file" == \#* ]] && continue
+while IFS=$'\t' read -r rel_file expect_code expect_off; do
+    [[ -z "$rel_file" || "$rel_file" == \#* ]] && continue
+    file="tests/test_data/${rel_file}"
     set +e
     out="$(./src/src_tests/bin/indextest "$file" 2>&1)"
     rc=$?
@@ -192,7 +189,7 @@ while IFS=$'\t' read -r file expect_code expect_off; do
             corrupt_fail=$((corrupt_fail + 1))
         fi
     fi
-done < src/src_tests/error_cases.tsv
+done < tests/test_data/error_cases.tsv
 echo "Error cases summary: $corrupt_pass passed, $corrupt_fail failed"
 if [ "$corrupt_fail" -ne 0 ]; then
     record_fail "section 2: error_cases.tsv" "$corrupt_fail"
@@ -212,7 +209,8 @@ if [ "$pt_rc" -ne 0 ]; then
     [ "$pt_fails" -lt 1 ] && pt_fails=1
     record_fail "section 3: pathtest -v (rc=$pt_rc)" "$pt_fails"
 elif diff -u src/src_tests/data/pathtest.expected "$pt_out"; then
-    echo "[PASS] pathtest -v (93/93 cases + golden AST match)"
+    pt_summary="$(grep '^Summary:' "$pt_out" || true)"
+    echo "[PASS] pathtest -v ($pt_summary + golden AST match)"
 else
     echo "[FAIL] pathtest -v output differs from src/src_tests/data/pathtest.expected"
     record_fail "section 3: pathtest golden diff" 1
@@ -261,18 +259,17 @@ check_str_golden() {
     rm -f "$out_file"
 }
 
-check_str_golden src/src_tests/data/test.rds      10 0 src/src_tests/data/str_test_rds.expected   "test.rds all SXPs (d=10,k=0)"
-check_str_golden src/src_tests/data/grow_test.rds  0 4 src/src_tests/data/str_grow_d0_k4.expected "grow_test.rds root trunc (d=0,k=4)"
-check_str_golden src/src_tests/data/grow_test.rds  1 1 src/src_tests/data/str_grow_d1_k1.expected "grow_test.rds 1 head/0 tail (k=1)"
-check_str_golden src/src_tests/data/grow_test.rds  1 4 src/src_tests/data/str_grow_d1_k4.expected "grow_test.rds even trunc (k=4)"
-check_str_golden src/src_tests/data/grow_test.rds  1 5 src/src_tests/data/str_grow_d1_k5.expected "grow_test.rds odd trunc (k=5)"
-check_str_golden src/src_tests/data/grow_test.rds  1 0 src/src_tests/data/str_grow_d1_k0.expected "grow_test.rds unlimited (k=0)"
+while IFS=$'\t' read -r label fixture rdsipath depth kids exp_file; do
+    [[ -z "$label" || "$label" == \#* ]] && continue
+    [ "$rdsipath" != "-" ] && continue
+    check_str_golden "tests/test_data/${fixture}" "$depth" "$kids" "tests/test_data/${exp_file}" "$label"
+done < tests/test_data/str_cases.tsv
 
 run_test_block "section 7: extracttest --str-tests" \
-    ./src/src_tests/bin/extracttest --str-tests src/src_tests/data/grow_test.rds
+    ./src/src_tests/bin/extracttest --str-tests tests/test_data/grow_test.rds
 
 run_test_block "section 7: extracttest --dup-name-tests" \
-    ./src/src_tests/bin/extracttest --dup-name-tests src/src_tests/data/dup_names.rds
+    ./src/src_tests/bin/extracttest --dup-name-tests tests/test_data/dup_names.rds
 
 echo ""
 echo "=== 8. .rdsi file persistence round-trip & corruption tests ==="
@@ -306,14 +303,14 @@ else
         rm -f "$cli_out"
     }
 
-    check_cli_golden src/src_tests/data/str_test_rds.expected \
+    check_cli_golden tests/test_data/str_test_rds.expected \
         "rdsi_str test.rds matches str_test_rds.expected" \
-        -d 10 -k 0 src/src_tests/data/test.rds
-    check_cli_golden src/src_tests/data/str_test_wildcard.expected \
+        -d 10 -k 0 tests/test_data/test.rds
+    check_cli_golden tests/test_data/str_test_wildcard.expected \
         "rdsi_str wildcard -p /*[@class] matches str_test_wildcard.expected" \
-        -d 1 -p '/*[@class]' src/src_tests/data/test.rds
+        -d 1 -p '/*[@class]' tests/test_data/test.rds
 
-    if ./src/src_tests/bin/rdsi_str src/src_tests/data/corrupt/01_bad_header_mode.rds > /dev/null 2>&1; then
+    if ./src/src_tests/bin/rdsi_str tests/test_data/corrupt/01_bad_header_mode.rds > /dev/null 2>&1; then
         printf '[FAIL] rdsi_str corrupt RDS unexpectedly exited 0\n'
         cli_fail=$((cli_fail + 1))
     else

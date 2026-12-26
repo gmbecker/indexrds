@@ -60,7 +60,7 @@ static const char *sxp_label(uint32_t sxp) {
 int main(int argc, char **argv) {
     signal(SIGSEGV, crash_handler);
     signal(SIGBUS, crash_handler);
-    const char *path = (argc > 1) ? argv[1] : "src/src_tests/data/test.rds";
+    const char *path = (argc > 1) ? argv[1] : "tests/test_data/test.rds";
 
     rdsi_input_t *stream = create_rdsi_stream(path, raw, 0);
     if (!stream) {
@@ -172,7 +172,8 @@ int main(int argc, char **argv) {
     }
 
     int exit_code = (index->first_error.err_code == RDSI_SUCCESS &&
-                     end_pos == index->header.target_size) ? 0 : 1;
+                     (index->header.seek_mode != raw ||
+                      end_pos == index->header.target_size)) ? 0 : 1;
 
 
     free_rdsi_index(index);

@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "../indexrds.h"
+#include "tsv_reader.h"
 
 rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type, offset zran_span);
 void free_rdsi_input(rdsi_input_t *stream);
@@ -129,148 +130,131 @@ static int check_top_level_ors(const char *label, const char *path_str,
         passed++; else failed++; \
 } while (0)
 
-#define RUN_Q(idx, label, path, ...) do { \
-    const uint32_t exp_[] = { __VA_ARGS__ }; \
-    if (check_query((idx), (label), (path), exp_, (uint32_t)(sizeof(exp_)/sizeof(exp_[0]))) == 0) \
-        passed++; else failed++; \
-} while (0)
+#define MAX_FIXTURE_CACHE 32
 
-#define RUN_EMPTY(idx, label, path) do { \
-    if (check_query((idx), (label), (path), NULL, 0) == 0) \
-        passed++; else failed++; \
-} while (0)
+typedef struct {
+    char name[128];
+    rdsi_input_t *stream;
+    rdsi_index_t *index;
+} fixture_entry_t;
 
-#define RUN_ERR(idx, label, path) do { \
-    if (check_error((idx), (label), (path)) == 0) \
-        passed++; else failed++; \
-} while (0)
+static rdsi_index_t *get_fixture_index(fixture_entry_t *cache, int *n_cached,
+                                       const char *fixture_name) {
+    for (int i = 0; i < *n_cached; i++) {
+        if (strcmp(cache[i].name, fixture_name) == 0) {
+            return cache[i].index;
+        }
+    }
+    if (*n_cached >= MAX_FIXTURE_CACHE) {
+        fprintf(stderr, "Fixture cache full for %s\n", fixture_name);
+        return NULL;
+    }
+    char full_path[512];
+    snprintf(full_path, sizeof(full_path), "tests/test_data/%s", fixture_name);
+    rdsi_input_t *stream = create_rdsi_stream(full_path, raw, 0);
+    if (!stream) {
+        fprintf(stderr, "Failed to open stream for %s\n", full_path);
+        return NULL;
+    }
+    rdsi_index_t *index = build_rdsi_index(stream);
+    if (!index || index->first_error.err_code != RDSI_SUCCESS) {
+        fprintf(stderr, "Failed to index %s\n", full_path);
+        free_rdsi_index(index);
+        free_rdsi_input(stream);
+        return NULL;
+    }
+    int slot = *n_cached;
+    snprintf(cache[slot].name, sizeof(cache[slot].name), "%s", fixture_name);
+    cache[slot].stream = stream;
+    cache[slot].index = index;
+    *n_cached = slot + 1;
+    return index;
+}
 
-int main(void) {
+static void free_fixture_cache(fixture_entry_t *cache, int n_cached) {
+    for (int i = 0; i < n_cached; i++) {
+        free_rdsi_index(cache[i].index);
+        free_rdsi_input(cache[i].stream);
+    }
+}
+
+int main(int argc, char **argv) {
+    const char *tsv_path = (argc > 1) ? argv[1] : "tests/test_data/rdsipath_cases.tsv";
     int passed = 0, failed = 0;
 
-    /* --- 1. Queries on src/src_tests/data/test.rds --- */
-    rdsi_input_t *s1 = create_rdsi_stream("src/src_tests/data/test.rds", raw, 0);
-    rdsi_index_t *idx1 = build_rdsi_index(s1);
-    if (!idx1 || idx1->first_error.err_code != RDSI_SUCCESS) {
-        fprintf(stderr, "Failed to index src/src_tests/data/test.rds\n");
+    fixture_entry_t cache[MAX_FIXTURE_CACHE];
+    int n_cached = 0;
+
+    /* --- 1. TSV-driven traversal tests --- */
+    FILE *fp = fopen(tsv_path, "r");
+    if (!fp) {
+        fprintf(stderr, "Failed to open %s\n", tsv_path);
         return 1;
     }
 
-    /* Bare & quoted child names */
-    RUN_Q(idx1, "bare child /int",             "/int",                    3);
-    RUN_Q(idx1, "bare child /s4",              "/s4",                     10);
-    RUN_EMPTY(idx1, "missing child",           "/does_not_exist");
-    RUN_Q(idx1, "single-quoted child",         "/'s3'",                   9);
-    RUN_Q(idx1, "double-quoted child",         "/\"expr\"",               11);
+    char line[4096];
+    char *cols[16];
+    int ncols;
+    int tsv_cases = 0;
 
-    /* Wildcard */
-    RUN_Q(idx1, "wildcard /*",                 "/*",                      1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17);
+    while ((ncols = tsv_next_row(fp, line, sizeof(line), cols, 16)) > 0) {
+        if (ncols < 8) {
+            printf("[FAIL] malformed TSV row (ncols=%d)\n", ncols);
+            failed++;
+            continue;
+        }
+        const char *label = cols[0];
+        const char *path = cols[1];
+        const char *fixture = cols[5];
+        const char *access_ok_col = cols[6];
+        const char *exp_elts_col = cols[7];
 
-    /* Attributes (bare, quoted, chained) */
-    RUN_Q(idx1, "root @names",                 "/@names",                 23);
-    RUN_Q(idx1, "s3 @class",                   "/s3/@class",              18);
-    RUN_Q(idx1, "s4 @a",                       "/s4/@a",                  20);
-    RUN_Q(idx1, "s4 quoted @'class'",          "/s4/@'class'",            21);
-    RUN_Q(idx1, "chained @class/@package",     "/s4/@class/@package",     19);
-    RUN_EMPTY(idx1, "missing attribute",       "/s4/@nope");
+        if (strcmp(fixture, "-") == 0) {
+            continue;
+        }
+        tsv_cases++;
 
-    /* HERE (.) and PARENT (..) */
-    RUN_Q(idx1, "root HERE /.",                "/.",                      0);
-    RUN_Q(idx1, "mid-path HERE",               "/s4/./@a",                20);
-    RUN_Q(idx1, "PARENT from attr",            "/s4/@a/..",               10);
-    RUN_Q(idx1, "double PARENT",               "/s4/@class/@package/../..", 10);
-    RUN_Q(idx1, "dedup PARENT /*/..",          "/*/..",                   0);
-    RUN_Q(idx1, "dedup chained //.//@package", "//.//@package",           19);
-    RUN_EMPTY(idx1, "PARENT of root",          "/..");
+        rdsi_index_t *index = get_fixture_index(cache, &n_cached, fixture);
+        if (!index) {
+            printf("[FAIL] %-30s  could not load fixture %s\n", label, fixture);
+            failed++;
+            continue;
+        }
 
-    /* Positional predicates */
-    RUN_Q(idx1, "pos /*[1]",                   "/*[1]",                   1);
-    RUN_Q(idx1, "pos /*[10]",                  "/*[10]",                  10);
-    RUN_EMPTY(idx1, "pos out of bounds",       "/*[99]");
-    RUN_Q(idx1, "NO_NAME pos /[3]",            "/[3]",                    3);
-    RUN_Q(idx1, "attr pos /s4/@a[1]",          "/s4/@a[1]",               20);
-    RUN_EMPTY(idx1, "attr pos /s4/@a[2]",      "/s4/@a[2]");
+        if (strcmp(access_ok_col, "1") == 0) {
+            uint32_t exp_elts[128];
+            int exp_n = tsv_parse_u32_list(exp_elts_col, exp_elts, 128);
+            if (exp_n < 0) {
+                printf("[FAIL] %-30s  bad exp_elts '%s'\n", label, exp_elts_col);
+                failed++;
+                continue;
+            }
+            if (check_query(index, label, path, exp_elts, (uint32_t)exp_n) == 0) {
+                passed++;
+            } else {
+                failed++;
+            }
+        } else if (strcmp(access_ok_col, "0") == 0) {
+            if (check_error(index, label, path) == 0) {
+                passed++;
+            } else {
+                failed++;
+            }
+        } else {
+            printf("[FAIL] %-30s  bad access_ok '%s'\n", label, access_ok_col);
+            failed++;
+        }
+    }
+    fclose(fp);
 
-    /* Existence predicates & boolean chaining */
-    RUN_Q(idx1, "exist [@class]",              "/*[@class]",              9, 10);
-    RUN_Q(idx1, "exist [@a]",                  "/*[@a]",                  10);
-    RUN_Q(idx1, "and [@class and @a]",         "/*[@class and @a]",       10);
-    RUN_Q(idx1, "or [@a or @class]",           "/*[@a or @class]",        9, 10);
-    RUN_Q(idx1, "chained [@class][@a]",        "/*[@class][@a]",          10);
-    RUN_Q(idx1, "HERE with pred",              "/.[@names]",              0);
-    RUN_EMPTY(idx1, "HERE failing pred",       "/.[@nonexistent]");
+    if (tsv_cases == 0) {
+        printf("[FAIL] no access test cases loaded from %s\n", tsv_path);
+        failed++;
+    }
 
-    /* Descendent (//) — root and non-root on test.rds */
-    RUN_Q(idx1, "root // bare name",           "//s4",                    10);
-    RUN_Q(idx1, "root // quoted name",         "//'s3'",                  9);
-    RUN_EMPTY(idx1, "root // missing name",    "//does_not_exist");
-    RUN_Q(idx1, "root // @class (2 hits)",     "//@class",                18, 21);
-    RUN_Q(idx1, "root // nested @package",     "//@package",              19);
-    RUN_Q(idx1, "root // quoted @'package'",   "//@'package'",            19);
-    RUN_Q(idx1, "root // @class[@package]",    "//@class[@package]",      21);
-    RUN_Q(idx1, "root // *[@class]",           "//*[@class]",             9, 10);
-    RUN_Q(idx1, "root // *[@class and @a]",    "//*[@class and @a]",      10);
-    RUN_Q(idx1, "root // *[1] multi-depth",    "//*[1]",                  1, 22);
-    RUN_Q(idx1, "non-root /s4//@package",      "/s4//@package",           19);
-    RUN_Q(idx1, "non-root /s4//@a",            "/s4//@a",                 20);
-    RUN_Q(idx1, "non-root /s4//@class[@pkg]",  "/s4//@class[@package]",   21);
-    RUN_Q(idx1, "non-root /s4//@a[1]",         "/s4//@a[1]",              20);
-    RUN_EMPTY(idx1, "non-root /s4//@a[2]",     "/s4//@a[2]");
-    RUN_Q(idx1, "non-root /*[@class]//@pkg",   "/*[@class]//@package",    19);
-    RUN_Q(idx1, "non-root /*[@class]//@class", "/*[@class]//@class",      18, 21);
-    RUN_Q(idx1, "non-root /expr//*[1]",        "/expr//*[1]",             22);
-    RUN_EMPTY(idx1, "non-root /s3//@package",  "/s3//@package");
-
-    /* Comparison predicates — string (@@type), numeric, boolean */
-    RUN_Q(idx1, "cmp @@type = INTSXP",         "/*[@@type = 'INTSXP']",   3, 9);
-    RUN_Q(idx1, "cmp @@type == S4SXP",         "/*[@@type == \"S4SXP\"]", 10);
-    RUN_Q(idx1, "cmp @@type = CLOSXP",         "/*[@@type = 'CLOSXP']",   14, 15);
-    RUN_Q(idx1, "cmp // @@type = LANGSXP",     "//*[@@type = 'LANGSXP']", 22);
-    RUN_Q(idx1, "cmp non-root // @@type =",    "/s4//@a[@@type = 'INTSXP']",  20);
-    RUN_Q(idx1, "cmp non-root // @@type !=",   "/s4//@a[@@type != 'STRSXP']", 20);
-    RUN_EMPTY(idx1, "cmp @@type != same",      "/s4//@a[@@type != 'INTSXP']");
-    RUN_EMPTY(idx1, "cmp @@type valid 0 hits", "/*[@@type = 'DOTSXP']");
-    RUN_EMPTY(idx1, "cmp @@type unknown str",  "/*[@@type = 'NOT_A_TYPE']");
-    RUN_Q(idx1, "cmp @class @@type != INTSXP", "/s3/@class[@@type != 'INTSXP']", 18);
-    RUN_EMPTY(idx1, "cmp @class @@type != STR","/s3/@class[@@type != 'STRSXP']");
-
-    RUN_Q(idx1, "cmp @@length = 3",            "/*[@@length = 3]",        6, 16);
-    RUN_Q(idx1, "cmp @@length > 2",            "/*[@@length > 2]",        6, 16);
-    RUN_Q(idx1, "cmp @@length >= 2",           "/*[@@length >= 2]",       2, 3, 4, 6, 16, 17);
-    RUN_EMPTY(idx1, "cmp @@length < 0",        "/*[@@length < 0]");
-    RUN_Q(idx1, "cmp @@length <= 1 & INTSXP",  "/*[@@length <= 1 and @@type = 'INTSXP']", 9);
-    RUN_Q(idx1, "cmp @@n_kids > 0",            "/*[@@n_kids > 0]",        11);
-    RUN_Q(idx1, "cmp @@n_kids = 1",            "/*[@@n_kids = 1]",        11);
-    RUN_Q(idx1, "cmp @@n_attrib > 0",          "/*[@@n_attrib > 0]",      9, 10);
-    RUN_Q(idx1, "cmp @@n_attrib >= 2",         "/*[@@n_attrib >= 2]",     10);
-    RUN_Q(idx1, "cmp //@class @@n_attrib = 1", "//@class[@@n_attrib = 1]", 21);
-    RUN_Q(idx1, "cmp @@nbytes >= 100",         "/*[@@nbytes >= 100]",     8, 15);
-    RUN_Q(idx1, "cmp @@nbytes < 10",           "/*[@@nbytes < 10]",       1, 7, 10);
-
-    RUN_Q(idx1, "cmp @@is_obj = 1",            "/*[@@is_obj = 1]",        9, 10);
-    RUN_Q(idx1, "cmp @@is_s4 = 1",             "/*[@@is_s4 = 1]",         10);
-    RUN_Q(idx1, "cmp plain INTSXP (not obj)",  "/*[@@type = 'INTSXP' and @@is_obj = 0]", 3);
-    RUN_Q(idx1, "cmp S3 only (obj & !s4)",     "/*[@@is_obj = 1 and @@is_s4 = 0]",       9);
-    RUN_Q(idx1, "cmp S4 only (obj & s4!=0)",   "/*[@@is_obj = 1 and @@is_s4 != 0]",      10);
-
-    /* Non-terminal, compound (and/or precedence, mixed), and chained [][] comparisons */
-    RUN_Q(idx1, "non-term @@is_s4=1/@a",       "/*[@@is_s4 = 1]/@a",                     20);
-    RUN_Q(idx1, "non-term @@type/@class/@pkg", "/*[@@type = 'S4SXP']/@class/@package",   19);
-    RUN_Q(idx1, "non-term @@n_kids>0/*",       "/*[@@n_kids > 0]/*",                     22);
-    RUN_Q(idx1, "non-term S3/@class",          "/*[@@is_obj = 1 and @@is_s4 = 0]/@class", 18);
-    RUN_Q(idx1, "non-term + term cmp",         "/*[@@is_obj = 1]/@class[@@n_attrib = 1]", 21);
-    RUN_Q(idx1, "cmp or/and precedence (A|B&C)","/*[@@type = 'S4SXP' or @@type = 'INTSXP' and @@is_obj = 1]", 9, 10);
-    RUN_Q(idx1, "cmp and/or precedence (A&B|C)","/*[@@type = 'INTSXP' and @@is_obj = 0 or @@type = 'S4SXP']", 3, 10);
-    RUN_Q(idx1, "mixed exist and cmp",         "/*[@class and @@type = 'INTSXP']",       9);
-    RUN_Q(idx1, "mixed pos or cmp",            "/*[1 or @@type = 'S4SXP']",              1, 10);
-    RUN_Q(idx1, "mixed 3-term exist&cmp|cmp",  "/*[@class and @@n_attrib = 1 or @@n_kids > 0]", 9, 11);
-    RUN_Q(idx1, "chained [][] cmp",            "/*[@@type = 'INTSXP'][@@is_obj = 0]",    3);
-    RUN_Q(idx1, "chained [][] num cmp",        "/*[@@length >= 2][@@nbytes < 20]",       2, 3, 16, 17);
-    RUN_Q(idx1, "chained [][] non-term/@a",    "/*[@@is_obj = 1][@@n_attrib >= 2]/@a",   20);
-    RUN_Q(idx1, "chained [or][cmp]",           "/*[@@type = 'INTSXP' or @@type = 'S4SXP'][@@is_obj = 1]", 9, 10);
-
-    /* Class interning & rdsi_lookup_elt_class */
-    {
+    /* --- 2. C-only class interning & rdsi_lookup_elt_class checks --- */
+    rdsi_index_t *idx1 = get_fixture_index(cache, &n_cached, "test.rds");
+    if (idx1) {
         const char *exp_s3[] = { "k" };
         const char *exp_s4[] = { "S" };
         if (check_class_vec(idx1, "class_table /s3", 9, exp_s3, 1) == 0) passed++; else failed++;
@@ -284,188 +268,13 @@ int main(void) {
                    idx1->class_table.extent.n_used);
             failed++;
         }
+    } else {
+        failed++;
     }
 
-    /* @@class predicates (inherits / !inherits semantics) */
-    RUN_Q(idx1, "cmp @@class = 'k'",           "/*[@@class = 'k']",                       9);
-    RUN_Q(idx1, "cmp @@class = 'S'",           "/*[@@class = 'S']",                       10);
-    RUN_EMPTY(idx1, "cmp @@class = 'nope'",    "/*[@@class = 'nope']");
-    RUN_Q(idx1, "cmp @@class != 'k' (incl no)", "/*[@@class != 'k']",                     1,2,3,4,5,6,7,8,10,11,12,13,14,15,16,17);
-    RUN_Q(idx1, "cmp @class and @@class != 'k'","/*[@class and @@class != 'k']",           10);
-    RUN_Q(idx1, "cmp @@class or @@class",      "/*[@@class = 'k' or @@class = 'S']",      9, 10);
-    RUN_Q(idx1, "cmp non-term @@class/@a",     "/*[@@class = 'S']/@a",                    20);
-    RUN_Q(idx1, "cmp non-term @@class/@pkg",   "/*[@@class = 'S']/@class/@package",       19);
-    RUN_Q(idx1, "cmp root // @@class = 'k'",   "//*[@@class = 'k']",                      9);
-    RUN_Q(idx1, "cmp chained [@@class][type]", "/*[@@class = 'S'][@@type = 'S4SXP']",     10);
+    free_fixture_cache(cache, n_cached);
 
-    /* Chained positional brackets vs compound [pred and pos] */
-    RUN_Q(idx1, "chained [@class][1]",         "/*[@class][1]",                           9);
-    RUN_Q(idx1, "chained [@class][2]",         "/*[@class][2]",                           10);
-    RUN_EMPTY(idx1, "chained [@class][3]",     "/*[@class][3]");
-    RUN_Q(idx1, "chained [@class][1 or 2]",    "/*[@class][1 or 2]",                      9, 10);
-    RUN_Q(idx1, "chained [@class][2]/@pkg",    "/*[@class][2]/@class/@package",           19);
-    RUN_EMPTY(idx1, "compound [@class and 1]", "/*[@class and 1]");
-    RUN_Q(idx1, "compound [@class and 9]",     "/*[@class and 9]",                        9);
-    RUN_Q(idx1, "chained [INTSXP][1]",         "/*[@@type = 'INTSXP'][1]",                3);
-
-    /* Top-level path union (|) on test.rds */
-    RUN_Q(idx1, "union /int | /chr",           "/int | /chr",                             3, 6);
-    RUN_Q(idx1, "union /int|/dbl|/chr",        "/int|/dbl|/chr",                          3, 4, 6);
-    RUN_Q(idx1, "union dedup /int | /int",     "/int | /int",                             3);
-    RUN_Q(idx1, "union dedup overlap",         "/s3 | /*[@@class = 'k'] | /int",          9, 3);
-    RUN_Q(idx1, "union attrs & deep paths",    "/s4/@class/@package | /s3/@class",        19, 18);
-    RUN_Q(idx1, "union quoted names",          "/'int' | /\"chr\"",                       3, 6);
-    RUN_Q(idx1, "union // + pred + parent",    "//*[@@type = 'S4SXP'] | /s3/@class/..",   10, 9);
-    RUN_Q(idx1, "union empty branch + match",  "/nonexistent | /int",                     3);
-    RUN_EMPTY(idx1, "union both empty",        "/nope1 | /nope2");
-    RUN_ERR(idx1, "ERR: union empty mid",      "/int | | /chr");
-    RUN_ERR(idx1, "ERR: union leading space|", " | /int");
-    RUN_ERR(idx1, "ERR: union trailing | sp",  "/int | ");
-    RUN_Q(idx1, "root bare /",                 "/",                                       0);
-    RUN_Q(idx1, "root bare / with spaces",     " / ",                                     0);
-    RUN_Q(idx1, "union with bare /",           "/ | /int",                                0, 3);
-    RUN_ERR(idx1, "ERR: trailing / after step", "/int/");
-    RUN_ERR(idx1, "ERR: bare //",              "//");
-    RUN_Q(idx1, "step alt /(int|chr)",         "/(int|chr)",                              3, 6);
-    RUN_Q(idx1, "step alt spaces",             "/( int | chr )",                          3, 6);
-    RUN_Q(idx1, "step alt + pos [2]",          "/(int|chr)[2]",                           6);
-    RUN_Q(idx1, "step alt attrs",              "/s4/(@class|@a)",                         20, 21);
-    RUN_Q(idx1, "step alt + top union",        "/(int|chr) | /s3",                        3, 6, 9);
-    RUN_Q(idx1, "step alt quoted",             "/('int'|\"chr\")",                        3, 6);
-    RUN_ERR(idx1, "ERR: step alt empty ()",    "/()");
-    RUN_ERR(idx1, "ERR: step alt trailing |",  "/(int|)");
-    RUN_ERR(idx1, "ERR: step alt double ||",   "/(int||chr)");
-    RUN_ERR(idx1, "ERR: step alt nested ((",   "/((int|chr)|s3)");
-    /* Parity coverage: @*, alt combos, NO_NAME non-pos, PARENT preds, double // */
-    RUN_Q(idx1, "wildcard attr /s4/@*",        "/s4/@*",                                  20, 21);
-    RUN_Q(idx1, "wildcard attr /s4/@*[2]",     "/s4/@*[2]",                               21);
-    RUN_Q(idx1, "chained attr cmp+pos",        "/s4/@*[@@type = 'INTSXP'][1]",            20);
-    RUN_Q(idx1, "wildcard attr desc //@*",     "//@*",                                    23, 18, 20, 21, 19);
-    RUN_Q(idx1, "wildcard attr exist /*[@*]",  "/*[@*]",                                  9, 10);
-    RUN_Q(idx1, "desc + alt //(s3|s4)",        "//(s3|s4)",                               9, 10);
-    RUN_Q(idx1, "desc + alt //(@class|@a)",    "//(@class|@a)",                           18, 20, 21);
-    RUN_Q(idx1, "non-root desc + alt",         "/s4//(@package|@a)",                      20, 19);
-    RUN_Q(idx1, "non-term alt /(s3|s4)/@cls",  "/(s3|s4)/@class",                         18, 21);
-    RUN_Q(idx1, "non-term alt -> alt attrs",   "/(s3|s4)/(@class|@a)",                    18, 20, 21);
-    RUN_Q(idx1, "mixed child+attr alt",        "/(int|@names)",                           3, 23);
-    RUN_Q(idx1, "dup option alt /(int|int)",   "/(int|int)",                              3);
-    RUN_Q(idx1, "alt + exist pred",            "/(s3|s4)[@a]",                            10);
-    RUN_Q(idx1, "alt + chained cmp+pos",       "/(int|chr|s3)[@@type = 'INTSXP'][2]",     9);
-    RUN_Q(idx1, "NO_NAME non-pos /[@class]",   "/[@class]",                               9, 10);
-    RUN_Q(idx1, "NO_NAME desc //[S4SXP]",      "//[@@type = 'S4SXP']",                    10);
-    RUN_Q(idx1, "pred on PARENT //../[is_s4]", "//@class/..[@@is_s4 = 1]",                10);
-    RUN_Q(idx1, "pred on PARENT + /@class",    "//@class/..[@@is_s4 = 1]/@class",         21);
-    RUN_Q(idx1, "pred on PARENT /s4/@a/..",    "/s4/@a/..[@class]",                       10);
-    RUN_Q(idx1, "double // //s4//@package",    "//s4//@package",                          19);
-    RUN_Q(idx1, "double // cmp //@class",      "//*[@@is_obj = 1]//@class",               18, 21);
-    RUN_Q(idx1, "double // + alt",             "//(s3|s4)//(@class|@package)",            18, 21, 19);
-    RUN_Q(idx1, "double // //*//*",            "//*//*",                                  22);
-    RUN_Q(idx1, "double // //*//@*",           "//*//@*",                                 18, 20, 21, 19);
-    RUN_ERR(idx1, "ERR: union bad 2nd branch", "/int | /bad[");
-
-    /* Expected failures — disallowed fields, types, and operators */
-    RUN_ERR(idx1, "ERR: unknown @@ field",     "/*[@@bogus = 1]");
-    RUN_ERR(idx1, "ERR: @@class > operator",   "/*[@@class > 'k']");
-    RUN_ERR(idx1, "ERR: @@class num rhs",      "/*[@@class = 1]");
-    RUN_ERR(idx1, "ERR: @class comparison",    "/*[@class = 'foo']");
-    RUN_ERR(idx1, "ERR: single-@ @length cmp", "/*[@length = 2]");
-    RUN_ERR(idx1, "ERR: bare child cmp",       "/*[int = 2]");
-    RUN_ERR(idx1, "ERR: @@ as step name",      "/@@length");
-    RUN_ERR(idx1, "ERR: @@ existence pred",    "/*[@@type]");
-    RUN_ERR(idx1, "ERR: str > operator",       "/*[@@type > 'INTSXP']");
-    RUN_ERR(idx1, "ERR: str <= operator",      "/*[@@type <= 'STRSXP']");
-    RUN_ERR(idx1, "ERR: str field num rhs",    "/*[@@type = 13]");
-    RUN_ERR(idx1, "ERR: @@type empty str",     "/*[@@type = '']");
-    RUN_ERR(idx1, "ERR: num field str rhs",    "/*[@@length = 'foo']");
-    RUN_ERR(idx1, "ERR: bool > operator",      "/*[@@is_s4 > 0]");
-    RUN_ERR(idx1, "ERR: bool <= operator",     "/*[@@is_obj <= 1]");
-    RUN_ERR(idx1, "ERR: bool str rhs",         "/*[@@is_s4 = 'true']");
-
-    free_rdsi_index(idx1);
-    free_rdsi_input(s1);
-
-    /* --- 2. Queries on src/src_tests/data/grow_test.rds --- */
-    rdsi_input_t *s2 = create_rdsi_stream("src/src_tests/data/grow_test.rds", raw, 0);
-    rdsi_index_t *idx2 = build_rdsi_index(s2);
-    if (!idx2 || idx2->first_error.err_code != RDSI_SUCCESS) {
-        fprintf(stderr, "Failed to index src/src_tests/data/grow_test.rds\n");
-        return 1;
-    }
-
-    RUN_Q(idx2, "child exist /*[first]",       "/*[first]",               1);
-    RUN_Q(idx2, "exist + attr + step",         "/*[first]/second",        102);
-    RUN_Q(idx2, "exist and 35th attr",         "/*[first and @custom_attr_35]", 1);
-    RUN_Q(idx2, "step into 35th attr",         "/*[first]/@custom_attr_35", 138);
-    RUN_Q(idx2, "mixed pos or exist",          "/*[2 or first]",          1, 2);
-    RUN_Q(idx2, "100th named child",           "/element_name_100_pad",   100);
-
-    /* Descendent (//) — root and non-root on grow_test.rds */
-    RUN_Q(idx2, "root // deep child name",     "//second",                102);
-    RUN_Q(idx2, "dedup chained //*//second",   "//*//second",             102);
-    RUN_Q(idx2, "dedup chained //.//@names",   "//.//@names",             140, 139);
-    RUN_Q(idx2, "root // deep @attr",          "//@custom_attr_35",       138);
-    RUN_Q(idx2, "root // @names (2 depths)",   "//@names",                140, 139);
-    RUN_Q(idx2, "root // *[first]",            "//*[first]",              1);
-    RUN_Q(idx2, "root // *[first and @35]",    "//*[first and @custom_attr_35]", 1);
-    RUN_Q(idx2, "root // *[2] (2 depths)",     "//*[2]",                  2, 102);
-    RUN_Q(idx2, "root // [3] (2 depths)",      "//[3]",                   3, 103);
-    RUN_Q(idx2, "non-root /elt1//second",      "/element_name_001_pad//second", 102);
-    RUN_Q(idx2, "non-root /elt1//@attr35",     "/element_name_001_pad//@custom_attr_35", 138);
-    RUN_Q(idx2, "non-root /*[first]//third",   "/*[first]//third",        103);
-    RUN_Q(idx2, "non-root /*[first]//[2]",     "/*[first]//[2]",          102);
-    RUN_Q(idx2, "non-root /*[@35]//@names",    "/*[@custom_attr_35]//@names", 139);
-    RUN_Q(idx2, "non-root exist+attr+//+pos",  "/*[first and @custom_attr_35]//second[1]", 102);
-    RUN_EMPTY(idx2, "non-root leaf //second",  "/element_name_002_pad//second");
-
-    /* Comparison predicates on grow_test.rds */
-    RUN_Q(idx2, "cmp n_kids=3 & n_attrib=36",  "/*[@@n_kids = 3 and @@n_attrib = 36]", 1);
-    RUN_Q(idx2, "cmp non-root // + type&len",  "/*[first]//second[@@type = 'INTSXP' and @@length = 1]", 102);
-    RUN_Q(idx2, "cmp n_kids -> //@attr nbytes","/*[@@n_kids = 3]//@custom_attr_35[@@nbytes = 12]", 138);
-    RUN_Q(idx2, "cmp or n_kids=3 / n_attr>=36","/*[@@n_kids = 3 or @@n_attrib >= 36]", 1);
-    RUN_Q(idx2, "chained cmp+exist non-term",  "/*[@@n_kids = 3][first]/second[@@length = 1]", 102);
-    RUN_Q(idx2, "union grow child | attr",     "/*[first]/second | /*[first]/@custom_attr_35", 102, 138);
-    RUN_Q(idx2, "union grow // | 100th kid",   "/*[first]//second | /element_name_100_pad",    102, 100);
-
-    free_rdsi_index(idx2);
-    free_rdsi_input(s2);
-
-    /* --- 3. Queries on src/src_tests/data/test.RData --- */
-    rdsi_input_t *s3 = create_rdsi_stream("src/src_tests/data/test.RData", raw, 0);
-    rdsi_index_t *idx3 = build_rdsi_index(s3);
-    if (!idx3 || idx3->first_error.err_code != RDSI_SUCCESS) {
-        fprintf(stderr, "Failed to index src/src_tests/data/test.RData\n");
-        return 1;
-    }
-
-    RUN_Q(idx3, "RData /a",                    "/a",                      4);
-    RUN_Q(idx3, "RData /b",                    "/b",                      5);
-    RUN_Q(idx3, "RData /b/x",                  "/b/x",                    1);
-    RUN_Q(idx3, "RData /b/y",                  "/b/y",                    2);
-    RUN_Q(idx3, "RData wildcard /*",           "/*",                      4, 5);
-    RUN_Q(idx3, "RData // @@type = REALSXP",   "//*[@@type = 'REALSXP']", 1);
-    RUN_Q(idx3, "RData union /a | /b/y",       "/a | /b/y",               4, 2);
-
-    free_rdsi_index(idx3);
-    free_rdsi_input(s3);
-
-    /* --- 4. Queries on format v2 src/src_tests/data/test_v2.rds (incl. multi-class S3) --- */
-    rdsi_input_t *s4 = create_rdsi_stream("src/src_tests/data/test_v2.rds", raw, 0);
-    rdsi_index_t *idx4 = build_rdsi_index(s4);
-    if (!idx4 || idx4->first_error.err_code != RDSI_SUCCESS) {
-        fprintf(stderr, "Failed to index src/src_tests/data/test_v2.rds\n");
-        return 1;
-    }
-
-    RUN_Q(idx4, "v2 /nested/val",              "/nested/val",             8);
-    RUN_Q(idx4, "v2 @@class = 'v2cls'",        "/*[@@class = 'v2cls']",   4);
-    RUN_Q(idx4, "v2 @@class = 'basecls'",      "/*[@@class = 'basecls']", 4);
-    RUN_Q(idx4, "v2 @@class != 'basecls'",     "/*[@@class != 'basecls']", 1, 2, 3, 5);
-    RUN_Q(idx4, "v2 union deep | @@class",     "/nested/val | /*[@@class = 'v2cls']", 8, 4);
-
-    free_rdsi_index(idx4);
-    free_rdsi_input(s4);
-
-    /* --- 5. Unit tests for find_top_level_ors --- */
+    /* --- 3. Unit tests for find_top_level_ors --- */
     /* No top-level '|' */
     RUN_ORS_NONE("ors: root /",               "/");
     RUN_ORS_NONE("ors: plain path",           "/a/b/c");

@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
-# Generate duplicate-name test fixture under src/src_tests/data/.
+# Generate duplicate-name test fixture under tests/test_data/.
 
-data_dir <- "src/src_tests/data"
+data_dir <- "tests/test_data"
 dir.create(data_dir, recursive = TRUE, showWarnings = FALSE)
 
 out_path <- file.path(data_dir, "dup_names.rds")

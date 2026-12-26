@@ -1,5 +1,5 @@
 === Header ===
-file:               src/src_tests/data/str_dedup_test.rds
+file:               tests/test_data/str_dedup_test.rds
 serial_mode:        X
 serial_format_vers: 3
 encod_str:          UTF-8 (5 bytes)

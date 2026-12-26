@@ -441,12 +441,12 @@ int main(void) {
 
     /* 1. Validate real indexed files */
     const char *files[] = {
-        "src/src_tests/data/test.rds",
-        "src/src_tests/data/grow_test.rds",
-        "src/src_tests/data/str_dedup_test.rds",
-        "src/src_tests/data/test.RData",
-        "src/src_tests/data/test_v2.rds",
-        "src/src_tests/data/test_v2.RData"
+        "tests/test_data/test.rds",
+        "tests/test_data/grow_test.rds",
+        "tests/test_data/str_dedup_test.rds",
+        "tests/test_data/test.RData",
+        "tests/test_data/test_v2.rds",
+        "tests/test_data/test_v2.RData"
     };
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
         if (check_valid_file(files[i]) == 0) passed++;
@@ -454,7 +454,7 @@ int main(void) {
     }
 
     /* 2. Inject synthetic corruptions into a valid in-memory index (simulating bad .rdsi load) */
-    const char *base_path = "src/src_tests/data/test.rds";
+    const char *base_path = "tests/test_data/test.rds";
     uint64_t fsize = get_file_size(base_path);
     rdsi_input_t *stream = create_rdsi_stream(base_path, raw, 0);
     rdsi_index_t *idx = build_rdsi_index(stream);
