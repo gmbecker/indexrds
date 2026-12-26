@@ -320,13 +320,11 @@ rdsi_return_t write_rdsi_file(rdsi_index_t *index, FILE *fp);
 rdsi_return_t read_rdsi_file(FILE *fp, const char *target_filename, rdsi_index_t **index_out);
 
 rdsi_index_t * build_rdsi_index(rdsi_input_t *stream);
-void free_rdsi_index(rdsi_index_t *rdsi);
+void free_rdsi_index(rdsi_index_t *index);
 rdsi_return_t rdsi_index_freshness(const rdsi_index_t *index);
 rdsi_return_t rdsi_check_index_stream(const rdsi_index_t *index, const rdsi_input_t *stream);
 rdsi_return_t rdsi_check_freshness(const rdsi_index_t *index, const char *filename);
 
-rdsi_return_t build_zran_index(const char *gzfile, rdsi_seek_table_t *seek_table);
-rdsi_return_t build_bgzf_index(const char *bgzffile, rdsi_seek_table_t *seek_table);
 rdsi_return_t read_zran(void *rdsi_in, void *out, offset n);
 rdsi_return_t skip_zran(void *rdsi_in, offset n);
 rdsi_return_t seek_zran(void *rdsi_in, offset target);
@@ -339,7 +337,7 @@ rdsi_return_t read_i32(rdsi_input_t *stream, int32_t *out);
 rdsi_return_t read_u64(rdsi_input_t *stream, uint64_t *out);
 void decode_int32_block(void *buf, size_t n, serial_mode_t mode);
 void decode_int64_block(void *buf, size_t n, serial_mode_t mode);
-rdsi_return_t read_r_xlen_t(rdsi_input_t *stream, rdsi_index_t *rdsi, R_xlen_t *r_xlen_out);
+rdsi_return_t read_r_xlen_t(rdsi_input_t *stream, rdsi_index_t *index, R_xlen_t *r_xlen_out);
 
 offset rdsi_pool_reserve(rdsi_string_pool_t *pool, int64_t nbytes);
 rdsi_return_t rdsi_pool_append(rdsi_string_pool_t *pool, const void *src, int64_t nbytes, offset *offset_out);
@@ -492,13 +490,11 @@ typedef struct {
 } rdsipath_predicate_t;
 
 typedef struct rdsipath_step {
-  offset first_tok_offset;
   rdsipath_axis_t axis;
   offset first_name_offset;
   uint32_t n_names;
   uint32_t n_predicates;
   offset first_pred_offset;
-  offset parent_idx; // UINT64_t for no parent
 } rdsipath_step_t;
 
 typedef struct rdsipath {

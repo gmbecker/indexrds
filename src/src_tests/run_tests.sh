@@ -212,7 +212,7 @@ if [ "$pt_rc" -ne 0 ]; then
     [ "$pt_fails" -lt 1 ] && pt_fails=1
     record_fail "section 3: pathtest -v (rc=$pt_rc)" "$pt_fails"
 elif diff -u src/src_tests/data/pathtest.expected "$pt_out"; then
-    echo "[PASS] pathtest -v (54/54 cases + golden AST match)"
+    echo "[PASS] pathtest -v (93/93 cases + golden AST match)"
 else
     echo "[FAIL] pathtest -v output differs from src/src_tests/data/pathtest.expected"
     record_fail "section 3: pathtest golden diff" 1

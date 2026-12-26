@@ -157,5 +157,117 @@
 [PASS] ERR: dangling and             "/a[@@length > 5 and]"
 [PASS] ERR: unquoted str rhs         "/a[@@type = REALSXP]"
 [PASS] ERR: trailing garbage         "/a[1]foo"
+[PASS] step alt basic                "/(a|b)"
+    step[0]: axis=/ name=(BARE("a")|BARE("b")) preds=0
+[PASS] step alt 3-way + spaces       "/( a | b | c )/d"
+    step[0]: axis=/ name=(BARE("a")|BARE("b")|BARE("c")) preds=0
+    step[1]: axis=/ name=BARE("d") preds=0
+[PASS] step alt quoted + pipe        "/('a|b'|"c d")/e"
+    step[0]: axis=/ name=(QUOTED("a|b")|QUOTED("c d")) preds=0
+    step[1]: axis=/ name=BARE("e") preds=0
+[PASS] step alt attrs                "/s4/(@class|@a)"
+    step[0]: axis=/ name=BARE("s4") preds=0
+    step[1]: axis=/ name=(ATED("class")|ATED("a")) preds=0
+[PASS] step alt mixed child+attr     "/(a|@class)"
+    step[0]: axis=/ name=(BARE("a")|ATED("class")) preds=0
+[PASS] step alt + pred               "/(a|b)[2]"
+    step[0]: axis=/ name=(BARE("a")|BARE("b")) preds=1
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(2)
+[PASS] step alt single               "/(a)"
+    step[0]: axis=/ name=BARE("a") preds=0
+[PASS] ERR: empty alt parens         "/()"
+[PASS] ERR: alt trailing |           "/(a|)"
+[PASS] ERR: alt leading |            "/(|a)"
+[PASS] ERR: alt double ||            "/(a||b)"
+[PASS] ERR: alt unclosed (           "/(a|b"
+[PASS] ERR: alt @@ in parens         "/(@@length|a)"
+[PASS] ERR: alt nested ((            "/((a|b)|c)"
+[PASS] root bare /                   "/"
+    step[0]: axis=/ name=HERE preds=0
+[PASS] root bare / with spaces       " / "
+    step[0]: axis=/ name=HERE preds=0
+[PASS] wildcard attr /s4/@*          "/s4/@*"
+    step[0]: axis=/ name=BARE("s4") preds=0
+    step[1]: axis=/ name=WILDCARD preds=0
+[PASS] wildcard attr pos /s4/@*[2]   "/s4/@*[2]"
+    step[0]: axis=/ name=BARE("s4") preds=0
+    step[1]: axis=/ name=WILDCARD preds=1
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(2)
+[PASS] wildcard attr desc //@*       "//@*"
+    step[0]: axis=// name=WILDCARD preds=0
+[PASS] wildcard attr exist /*[@*]    "/*[@*]"
+    step[0]: axis=/ name=WILDCARD preds=1
+      pred[0]: chain=NONE lhs=WILDCARD("*") op=EXIST
+[PASS] chained attr cmp+pos          "/s4/@*[@@type = 'INTSXP'][1]"
+    step[0]: axis=/ name=BARE("s4") preds=0
+    step[1]: axis=/ name=WILDCARD preds=2
+      pred[0]: chain=NONE lhs=DBL_ATED("type") op== rhs=STR("INTSXP")
+      pred[1]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(1)
+[PASS] desc + alt //(@class|@a)      "//(@class|@a)"
+    step[0]: axis=// name=(ATED("class")|ATED("a")) preds=0
+[PASS] double // path                "//*[@@is_obj = 1]//@class"
+    step[0]: axis=// name=WILDCARD preds=1
+      pred[0]: chain=NONE lhs=DBL_ATED("is_obj") op== rhs=NUM(1)
+    step[1]: axis=// name=ATED("class") preds=0
+[PASS] double // + alt               "//(s3|s4)//(@class|@package)"
+    step[0]: axis=// name=(BARE("s3")|BARE("s4")) preds=0
+    step[1]: axis=// name=(ATED("class")|ATED("package")) preds=0
+[PASS] pred on PARENT                "//@class/..[@@is_s4 = 1]"
+    step[0]: axis=// name=ATED("class") preds=0
+    step[1]: axis=/ name=PARENT preds=1
+      pred[0]: chain=NONE lhs=DBL_ATED("is_s4") op== rhs=NUM(1)
+[PASS] pred on PARENT + step         "//@class/..[@@is_s4 = 1]/@class"
+    step[0]: axis=// name=ATED("class") preds=0
+    step[1]: axis=/ name=PARENT preds=1
+      pred[0]: chain=NONE lhs=DBL_ATED("is_s4") op== rhs=NUM(1)
+    step[2]: axis=/ name=ATED("class") preds=0
+[PASS] NO_NAME non-pos pred          "/[@class]"
+    step[0]: axis=/ name=NO_NAME preds=1
+      pred[0]: chain=NONE lhs=ATED("class") op=EXIST
+[PASS] alt + chained cmp+pos         "/(a|b|c)[@@type = 'INTSXP'][2]"
+    step[0]: axis=/ name=(BARE("a")|BARE("b")|BARE("c")) preds=2
+      pred[0]: chain=NONE lhs=DBL_ATED("type") op== rhs=STR("INTSXP")
+      pred[1]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(2)
+[PASS] HERE with pred                "/.[@names]"
+    step[0]: axis=/ name=HERE preds=1
+      pred[0]: chain=NONE lhs=ATED("names") op=EXIST
+[PASS] NO_NAME pos /[3]              "/[3]"
+    step[0]: axis=/ name=NO_NAME preds=1
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(3)
+[PASS] @@class cmp + or              "/*[@@class = 'k' or @@class != 'S']"
+    step[0]: axis=/ name=WILDCARD preds=2
+      pred[0]: chain=NONE lhs=DBL_ATED("class") op== rhs=STR("k")
+      pred[1]: chain=OR lhs=DBL_ATED("class") op=!= rhs=STR("S")
+[PASS] non-term chained [][]/step    "/*[@class][2]/@class/@package"
+    step[0]: axis=/ name=WILDCARD preds=2
+      pred[0]: chain=NONE lhs=ATED("class") op=EXIST
+      pred[1]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(2)
+    step[1]: axis=/ name=ATED("class") preds=0
+    step[2]: axis=/ name=ATED("package") preds=0
+[PASS] pos in or pred                "/*[@class][1 or 2]"
+    step[0]: axis=/ name=WILDCARD preds=3
+      pred[0]: chain=NONE lhs=ATED("class") op=EXIST
+      pred[1]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(1)
+      pred[2]: chain=OR lhs=NO_NAME op=POS rhs=NUM(2)
+[PASS] mixed pos or cmp              "/*[1 or @@type = 'S4SXP']"
+    step[0]: axis=/ name=WILDCARD preds=2
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(1)
+      pred[1]: chain=OR lhs=DBL_ATED("type") op== rhs=STR("S4SXP")
+[PASS] chained [or][cmp]             "/*[@@type = 'INTSXP' or @@type = 'S4SXP'][@@is_obj = 1]"
+    step[0]: axis=/ name=WILDCARD preds=3
+      pred[0]: chain=NONE lhs=DBL_ATED("type") op== rhs=STR("INTSXP")
+      pred[1]: chain=OR lhs=DBL_ATED("type") op== rhs=STR("S4SXP")
+      pred[2]: chain=NONE lhs=DBL_ATED("is_obj") op== rhs=NUM(1)
+[PASS] non-term / pred + //          "/*[@class]//@package"
+    step[0]: axis=/ name=WILDCARD preds=1
+      pred[0]: chain=NONE lhs=ATED("class") op=EXIST
+    step[1]: axis=// name=ATED("package") preds=0
+[PASS] consecutive step alts         "/(s3|s4)/(@class|@a)"
+    step[0]: axis=/ name=(BARE("s3")|BARE("s4")) preds=0
+    step[1]: axis=/ name=(ATED("class")|ATED("a")) preds=0
+[PASS] double // with HERE           "//.//@package"
+    step[0]: axis=// name=HERE preds=0
+    step[1]: axis=// name=ATED("package") preds=0
+[PASS] ERR: bare //                  "//"
 
-Summary: 54 passed, 0 failed (total 54)
+Summary: 93 passed, 0 failed (total 93)

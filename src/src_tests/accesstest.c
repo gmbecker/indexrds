@@ -326,6 +326,41 @@ int main(void) {
     RUN_Q(idx1, "union with bare /",           "/ | /int",                                0, 3);
     RUN_ERR(idx1, "ERR: trailing / after step", "/int/");
     RUN_ERR(idx1, "ERR: bare //",              "//");
+    RUN_Q(idx1, "step alt /(int|chr)",         "/(int|chr)",                              3, 6);
+    RUN_Q(idx1, "step alt spaces",             "/( int | chr )",                          3, 6);
+    RUN_Q(idx1, "step alt + pos [2]",          "/(int|chr)[2]",                           6);
+    RUN_Q(idx1, "step alt attrs",              "/s4/(@class|@a)",                         20, 21);
+    RUN_Q(idx1, "step alt + top union",        "/(int|chr) | /s3",                        3, 6, 9);
+    RUN_Q(idx1, "step alt quoted",             "/('int'|\"chr\")",                        3, 6);
+    RUN_ERR(idx1, "ERR: step alt empty ()",    "/()");
+    RUN_ERR(idx1, "ERR: step alt trailing |",  "/(int|)");
+    RUN_ERR(idx1, "ERR: step alt double ||",   "/(int||chr)");
+    RUN_ERR(idx1, "ERR: step alt nested ((",   "/((int|chr)|s3)");
+    /* Parity coverage: @*, alt combos, NO_NAME non-pos, PARENT preds, double // */
+    RUN_Q(idx1, "wildcard attr /s4/@*",        "/s4/@*",                                  20, 21);
+    RUN_Q(idx1, "wildcard attr /s4/@*[2]",     "/s4/@*[2]",                               21);
+    RUN_Q(idx1, "chained attr cmp+pos",        "/s4/@*[@@type = 'INTSXP'][1]",            20);
+    RUN_Q(idx1, "wildcard attr desc //@*",     "//@*",                                    23, 18, 20, 21, 19);
+    RUN_Q(idx1, "wildcard attr exist /*[@*]",  "/*[@*]",                                  9, 10);
+    RUN_Q(idx1, "desc + alt //(s3|s4)",        "//(s3|s4)",                               9, 10);
+    RUN_Q(idx1, "desc + alt //(@class|@a)",    "//(@class|@a)",                           18, 20, 21);
+    RUN_Q(idx1, "non-root desc + alt",         "/s4//(@package|@a)",                      20, 19);
+    RUN_Q(idx1, "non-term alt /(s3|s4)/@cls",  "/(s3|s4)/@class",                         18, 21);
+    RUN_Q(idx1, "non-term alt -> alt attrs",   "/(s3|s4)/(@class|@a)",                    18, 20, 21);
+    RUN_Q(idx1, "mixed child+attr alt",        "/(int|@names)",                           3, 23);
+    RUN_Q(idx1, "dup option alt /(int|int)",   "/(int|int)",                              3);
+    RUN_Q(idx1, "alt + exist pred",            "/(s3|s4)[@a]",                            10);
+    RUN_Q(idx1, "alt + chained cmp+pos",       "/(int|chr|s3)[@@type = 'INTSXP'][2]",     9);
+    RUN_Q(idx1, "NO_NAME non-pos /[@class]",   "/[@class]",                               9, 10);
+    RUN_Q(idx1, "NO_NAME desc //[S4SXP]",      "//[@@type = 'S4SXP']",                    10);
+    RUN_Q(idx1, "pred on PARENT //../[is_s4]", "//@class/..[@@is_s4 = 1]",                10);
+    RUN_Q(idx1, "pred on PARENT + /@class",    "//@class/..[@@is_s4 = 1]/@class",         21);
+    RUN_Q(idx1, "pred on PARENT /s4/@a/..",    "/s4/@a/..[@class]",                       10);
+    RUN_Q(idx1, "double // //s4//@package",    "//s4//@package",                          19);
+    RUN_Q(idx1, "double // cmp //@class",      "//*[@@is_obj = 1]//@class",               18, 21);
+    RUN_Q(idx1, "double // + alt",             "//(s3|s4)//(@class|@package)",            18, 21, 19);
+    RUN_Q(idx1, "double // //*//*",            "//*//*",                                  22);
+    RUN_Q(idx1, "double // //*//@*",           "//*//@*",                                 18, 20, 21, 19);
     RUN_ERR(idx1, "ERR: union bad 2nd branch", "/int | /bad[");
 
     /* Expected failures — disallowed fields, types, and operators */
@@ -490,7 +525,7 @@ int main(void) {
         }
     }
 
-#if 0 /* Enable once step-level (a|b) alternation is supported */
+    /* Step-level (a|b) alternation scanner tests */
     RUN_ORS_NONE("ors: paren alt only",       "/a/(b|c)/d");
     RUN_ORS_NONE("ors: multi paren alt",      "/a/(b|c|d)/(e|f)");
     RUN_ORS("ors: paren alt + top |",         "/a/(b|c)/d | /x/(y|z)",                   11);
@@ -500,7 +535,6 @@ int main(void) {
     RUN_ORS_ERR("ors ERR: unclosed (",        "/a/(b|c",       RDSI_INVALID_PATH);
     RUN_ORS_ERR("ors ERR: quote swallows )",  "/a/('b|c)",     RDSI_INVALID_PATH);
     RUN_ORS_ERR("ors ERR: || inside parens",  "/a/(b||c)",     RDSI_INVALID_PATH);
-#endif
 
     printf("Access summary: %d passed, %d failed (total %d)\n", passed, failed, passed + failed);
     return failed ? 1 : 0;

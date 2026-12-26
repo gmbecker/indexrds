@@ -14,15 +14,15 @@ static void finalize_rdsi_index(SEXP ptr) {
 }
 
 SEXP R_build_rdsi_index(SEXP file, SEXP zran_span) {
-  SEXP ptr;
-  rdsi_input_t *stream = create_rdsi_stream(
-      Rf_translateCharUTF8(STRING_ELT(file, 0)), raw,
-      (offset)Rf_asReal(zran_span));
-  ptr = PROTECT(
-      R_MakeExternalPtr(build_rdsi_index(stream), R_NilValue, R_NilValue));
+  const char *file_path = Rf_translateCharUTF8(STRING_ELT(file, 0));
+  rdsi_input_t *stream =
+      create_rdsi_stream(file_path, raw, (offset)Rf_asReal(zran_span));
+  if (!stream)
+    Rf_error("Error opening file for indexing: %s", file_path);
+  rdsi_index_t *built = build_rdsi_index(stream);
+  free_rdsi_input(stream);
+  SEXP ptr = PROTECT(R_MakeExternalPtr(built, R_NilValue, R_NilValue));
   R_RegisterCFinalizerEx(ptr, finalize_rdsi_index, TRUE);
-  if (stream)
-    free_rdsi_input(stream);
   rdsi_index_t *index = (rdsi_index_t *)R_ExternalPtrAddr(ptr);
   if (!index)
     Rf_error("Undetermined error attempting to build RDSI index");
@@ -173,56 +173,60 @@ static rdsi_index_t *rdsi_apply_sexp_rpath(SEXP indexsxp, SEXP rdsipathsxp,
   return index;
 }
 
-#define RDSIPATH_FREE_VARS                                                     \
-  do {                                                                         \
-    free(matches.elt_idxs);                                                    \
-    matches.elt_idxs = NULL;                                                   \
-    if (stream) {                                                              \
-      free_rdsi_input(stream);                                                 \
-      stream = NULL;                                                           \
-    }                                                                          \
-  } while (0)
+typedef struct {
+  rdsi_index_t *index;
+  rdsi_matchset_t matches;
+  rdsi_input_t *stream;
+  rdsi_extractor_t extractor;
+  offset start;
+  offset n_vec_elts;
+} rdsi_extract_ctx_t;
 
-SEXP R_rdsi_extract_subobjs(SEXP indexsxp, SEXP rdsipathsxp) {
-  rdsi_matchset_t matches = {0};
-  rdsi_return_t failure = RDSI_SUCCESS;
-  rdsi_index_t *index = rdsi_apply_sexp_rpath(indexsxp, rdsipathsxp, &matches);
-  if (matches.elts.n_used == 0) {
-    free(matches.elt_idxs);
+static void rdsi_extract_cleanup(void *data) {
+  rdsi_extract_ctx_t *ctx = (rdsi_extract_ctx_t *)data;
+  free_extractor(&ctx->extractor);
+  free(ctx->matches.elt_idxs);
+  ctx->matches.elt_idxs = NULL;
+  if (ctx->stream) {
+    free_rdsi_input(ctx->stream);
+    ctx->stream = NULL;
+  }
+}
+
+static SEXP extract_subobjs_body(void *data) {
+  rdsi_extract_ctx_t *ctx = (rdsi_extract_ctx_t *)data;
+  if (ctx->matches.elts.n_used == 0) {
     return Rf_allocVector(VECSXP, 0);
   }
-  rdsi_input_t *stream =
-      create_rdsi_stream(index->filename, index->header.seek_mode, 0);
-  if (!stream) {
-    free(matches.elt_idxs);
+  ctx->stream =
+      create_rdsi_stream(ctx->index->filename, ctx->index->header.seek_mode, 0);
+  if (!ctx->stream) {
     Rf_error("Error opening file for extraction");
   }
-  SEXP ans;
-  rdsi_extractor_t extractor = {0};
 
-  ans = PROTECT(Rf_allocVector(VECSXP, matches.elts.n_used));
-
+  SEXP ans = PROTECT(Rf_allocVector(VECSXP, ctx->matches.elts.n_used));
   struct R_inpstream_st rinpstream = {0};
-  for (uint32_t i = 0; i < matches.elts.n_used; i++) {
-    failure = init_extractor(index, stream, (uint32_t)matches.elt_idxs[i],
-                             &extractor);
+  for (uint32_t i = 0; i < ctx->matches.elts.n_used; i++) {
+    rdsi_return_t failure = init_extractor(
+        ctx->index, ctx->stream, (uint32_t)ctx->matches.elt_idxs[i],
+        &ctx->extractor);
     if (failure) {
-      free_extractor(&extractor);
-      free(matches.elt_idxs);
-      free_rdsi_input(stream);
-      UNPROTECT(1);
       Rf_error("init_extractor failed for match %u (rc=%d)", i, (int)failure);
     }
-    R_InitInPStream(&rinpstream, (R_pstream_data_t)&extractor,
+    R_InitInPStream(&rinpstream, (R_pstream_data_t)&ctx->extractor,
                     R_pstream_any_format, rdsi_inchar, rdsi_inbytes, NULL,
                     R_NilValue);
     SET_VECTOR_ELT(ans, (R_xlen_t)i, R_Unserialize(&rinpstream));
   }
-  free_extractor(&extractor);
-  free(matches.elt_idxs);
-  free_rdsi_input(stream);
   UNPROTECT(1);
   return ans;
+}
+
+SEXP R_rdsi_extract_subobjs(SEXP indexsxp, SEXP rdsipathsxp) {
+  rdsi_extract_ctx_t ctx = {0};
+  ctx.index = rdsi_apply_sexp_rpath(indexsxp, rdsipathsxp, &ctx.matches);
+  return R_ExecWithCleanup(extract_subobjs_body, &ctx, rdsi_extract_cleanup,
+                           &ctx);
 }
 
 static inline void *rdsi_atomic_dataptr(SEXP vec) {
@@ -243,74 +247,52 @@ static inline void *rdsi_atomic_dataptr(SEXP vec) {
   return ret;
 }
 
-SEXP R_rdsi_extract_atomic_data(SEXP indexsxp, SEXP rdsipathsxp, SEXP startsxp,
-                                SEXP n_vec_eltsxp) {
-  rdsi_matchset_t matches = {0};
-  rdsi_return_t failure = RDSI_SUCCESS;
-  rdsi_index_t *index = rdsi_apply_sexp_rpath(indexsxp, rdsipathsxp, &matches);
-  rdsi_input_t *stream = NULL;
-  double start_d = Rf_asReal(startsxp);
-  double n_vec_elts_d = Rf_asReal(n_vec_eltsxp);
-
-  // recreate the bound checking here to get nice R errors on failure.
-  if (!R_FINITE(start_d) || !R_FINITE(n_vec_elts_d) || start_d < 1 ||
-      n_vec_elts_d <= 0 || floor(start_d) != start_d ||
-      floor(n_vec_elts_d) != n_vec_elts_d) {
-    RDSIPATH_FREE_VARS;
-    Rf_error("Bad start and n_vec_elts args to rdsi_extract_atomic_data");
-    return R_NilValue; // not reached
-  }
-  offset start = (offset)start_d;
-  offset n_vec_elts = (offset)n_vec_elts_d;
-
-  if (matches.elts.n_used == 0) {
-    RDSIPATH_FREE_VARS;
+static SEXP extract_atomic_body(void *data) {
+  rdsi_extract_ctx_t *ctx = (rdsi_extract_ctx_t *)data;
+  if (ctx->matches.elts.n_used == 0) {
     return Rf_allocVector(VECSXP, 0);
   }
 
-  for (uint32_t i = 0; i < matches.elts.n_used; i++) {
-    offset elt_row_idx = matches.elt_idxs[i];
-    rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_row_idx];
+  for (uint32_t i = 0; i < ctx->matches.elts.n_used; i++) {
+    offset elt_row_idx = ctx->matches.elt_idxs[i];
+    rdsi_elt_row_t elt_row = ctx->index->elt_table.elt_table[elt_row_idx];
     int type = RDS_SXPTYPE(elt_row.packed_flags);
     uint32_t eltsize = rdsi_atomic_elt_size(type);
     if (eltsize == UINT32_MAX || !RDSI_ATOMIC_EXTRACTABLE(type)) {
-      RDSIPATH_FREE_VARS;
       Rf_error("rdsi_extract_atomic_data: match %u (SEXP type '%s') is not a "
                "supported atomic type.",
                i, Rf_type2char(type));
     }
-    if (elt_row.length <= 0 || start > (offset)elt_row.length ||
-        n_vec_elts > (offset)elt_row.length - (start - 1) ||
-        n_vec_elts > UINT64_MAX / eltsize) {
-      RDSIPATH_FREE_VARS;
+    if (elt_row.length <= 0 || ctx->start > (offset)elt_row.length ||
+        ctx->n_vec_elts > (offset)elt_row.length - (ctx->start - 1) ||
+        ctx->n_vec_elts > UINT64_MAX / eltsize) {
       Rf_error("Requested slice [start=%llu, n=%llu] out of bounds for match "
                "%u (length %lld)",
-               (unsigned long long)start, (unsigned long long)n_vec_elts, i,
+               (unsigned long long)ctx->start,
+               (unsigned long long)ctx->n_vec_elts, i,
                (long long)elt_row.length);
     }
   }
 
-  stream = create_rdsi_stream(index->filename, index->header.seek_mode, 0);
-  if (!stream) {
-    free(matches.elt_idxs);
+  ctx->stream =
+      create_rdsi_stream(ctx->index->filename, ctx->index->header.seek_mode, 0);
+  if (!ctx->stream) {
     Rf_error("Error opening file for extraction");
   }
 
-  SEXP ans = PROTECT(Rf_allocVector(VECSXP, matches.elts.n_used));
-  for (uint32_t i = 0; i < matches.elts.n_used; i++) {
-    offset elt_row_idx = matches.elt_idxs[i];
-    rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_row_idx];
+  SEXP ans = PROTECT(Rf_allocVector(VECSXP, ctx->matches.elts.n_used));
+  for (uint32_t i = 0; i < ctx->matches.elts.n_used; i++) {
+    offset elt_row_idx = ctx->matches.elt_idxs[i];
+    rdsi_elt_row_t elt_row = ctx->index->elt_table.elt_table[elt_row_idx];
     int type = RDS_SXPTYPE(elt_row.packed_flags);
     uint32_t eltsize = rdsi_atomic_elt_size(type);
-    offset nbytes = (offset)eltsize * n_vec_elts;
+    offset nbytes = (offset)eltsize * ctx->n_vec_elts;
 
-    SEXP elt = PROTECT(Rf_allocVector(type, (R_xlen_t)n_vec_elts));
-    failure = rdsi_extract_atomic_data(index, stream, elt_row_idx,
-                                       (offset)(start - 1), n_vec_elts,
-                                       rdsi_atomic_dataptr(elt), &nbytes);
+    SEXP elt = PROTECT(Rf_allocVector(type, (R_xlen_t)ctx->n_vec_elts));
+    rdsi_return_t failure = rdsi_extract_atomic_data(
+        ctx->index, ctx->stream, elt_row_idx, (offset)(ctx->start - 1),
+        ctx->n_vec_elts, rdsi_atomic_dataptr(elt), &nbytes);
     if (failure) {
-      RDSIPATH_FREE_VARS;
-      UNPROTECT(2);
       Rf_error("rdsi_extract_atomic_data failed for match %u (element index "
                "%llu, rc=%s)",
                i, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
@@ -318,9 +300,29 @@ SEXP R_rdsi_extract_atomic_data(SEXP indexsxp, SEXP rdsipathsxp, SEXP startsxp,
     SET_VECTOR_ELT(ans, (R_xlen_t)i, elt);
     UNPROTECT(1);
   }
-  RDSIPATH_FREE_VARS;
   UNPROTECT(1);
   return ans;
+}
+
+SEXP R_rdsi_extract_atomic_data(SEXP indexsxp, SEXP rdsipathsxp, SEXP startsxp,
+                                SEXP n_vec_eltsxp) {
+  double start_d = Rf_asReal(startsxp);
+  double n_vec_elts_d = Rf_asReal(n_vec_eltsxp);
+
+  // recreate the bound checking here to get nice R errors on failure.
+  if (!R_FINITE(start_d) || !R_FINITE(n_vec_elts_d) || start_d < 1 ||
+      n_vec_elts_d <= 0 || floor(start_d) != start_d ||
+      floor(n_vec_elts_d) != n_vec_elts_d) {
+    Rf_error("Bad start and n_vec_elts args to rdsi_extract_atomic_data");
+    return R_NilValue; // not reached
+  }
+
+  rdsi_extract_ctx_t ctx = {0};
+  ctx.start = (offset)start_d;
+  ctx.n_vec_elts = (offset)n_vec_elts_d;
+  ctx.index = rdsi_apply_sexp_rpath(indexsxp, rdsipathsxp, &ctx.matches);
+  return R_ExecWithCleanup(extract_atomic_body, &ctx, rdsi_extract_cleanup,
+                           &ctx);
 }
 
 SEXP R_rdsi_all_elt_paths(SEXP indexsxp, SEXP rdsipathsxp, SEXP max_depthsxp) {

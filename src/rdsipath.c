@@ -17,8 +17,7 @@ static rdsi_return_t consume_predicate(rdsipath_stream_t *stream, offset *next_p
                       rdsipath_chain_type_t chain_op,
                       rdsipath_chain_type_t *next_chain_op);
 
-static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset next_idx,
-                    offset parent_idx);
+static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset step_idx);
 
 // names can have . or _ in them in R
 bool is_name_char(char c) {
@@ -62,12 +61,10 @@ rdsipath_stream_t *rdsipath_stream_init(const char* path_str) {
 }
 
 rdsi_return_t rdsipath_parse(rdsipath_stream_t *stream) {
-  offset parent_idx = UINT64_MAX; // the index of the parent step, UINT64_MAX = no parent
   offset cur_idx = 0;
   RDSI_RET_ON_ERR(eat_spaces(stream, false));
   while (stream->curpos < stream->max_pos) {
-    RDSI_RET_ON_ERR(parse_path_step(stream, cur_idx, parent_idx));
-    parent_idx = cur_idx;
+    RDSI_RET_ON_ERR(parse_path_step(stream, cur_idx));
     cur_idx += 1;
   }
   (void) eat_spaces(stream, true);
@@ -148,9 +145,7 @@ static rdsi_return_t add_path_step(rdsipath_stream_t *stream, rdsipath_step_t ne
   return failure;
 }
 
-static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset next_idx,
-                    offset parent_idx) {
-  (void)next_idx;
+static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset step_idx) {
   offset curpos = stream->curpos;
   const char *next2 = stream->stream + curpos;
 
@@ -166,10 +161,9 @@ static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset next_idx,
   } else {
     return RDSI_FORMAT_ERR; // no axis
   }
-  new_step.parent_idx = parent_idx;
   stream->curpos = curpos;
   // eat spaces (bare "/" is valid for root as the first step)
-  bool root_end_ok = (parent_idx == UINT64_MAX && new_step.axis == CHILD);
+  bool root_end_ok = (step_idx == 0 && new_step.axis == CHILD);
   RDSI_RET_ON_ERR(eat_spaces(stream, root_end_ok));
 
   // might be updated by eat_spaces
@@ -209,13 +203,38 @@ static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset next_idx,
     stream->curpos = curpos;
   } else if (next_stream_char(stream) == '[') {
     step_name.type = RDSI_NO_NAME;
+  } else if (next2[0] == '(') {
+    stream->curpos += 1;
+    RDSI_RET_ON_ERR(eat_spaces(stream, false));
+    bool closed = false;
+    while (stream->curpos < stream->max_pos) {
+      rdsipath_name_t alt_name = {0};
+      offset alt_len = consume_name(stream, &alt_name);
+      if (alt_len == UINT64_MAX || alt_name.num_ats == 2) return RDSI_FORMAT_ERR;
+      RDSI_RET_ON_ERR(add_name_to_table(stream, alt_name));
+      RDSI_RET_ON_ERR(eat_spaces(stream, false));
+      char sep = next_stream_char(stream);
+      if (sep == '|') {
+        stream->curpos += 1;
+        RDSI_RET_ON_ERR(eat_spaces(stream, false));
+      } else if (sep == ')') {
+        stream->curpos += 1;
+        closed = true;
+        break;
+      } else {
+        return RDSI_FORMAT_ERR;
+      }
+    }
+    if (!closed) return RDSI_FORMAT_ERR;
   } else {
     // handles bare @, @", @@, @@", ending quote chars
     curpos = consume_name(stream, &step_name);
     // @@ names actually not allowed here (no /a/b/@@length)
     if (curpos == UINT64_MAX || step_name.num_ats == 2) return RDSI_FORMAT_ERR;
   }
-  RDSI_RET_ON_ERR(add_name_to_table(stream, step_name));
+  if (stream->names.n_used == (uint32_t)new_step.first_name_offset) {
+    RDSI_RET_ON_ERR(add_name_to_table(stream, step_name));
+  }
   new_step.n_names = stream->names.n_used - (uint32_t)new_step.first_name_offset;
 
   eat_spaces(stream, true); // always returns 0 when end_ok is true

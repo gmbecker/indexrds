@@ -368,7 +368,11 @@ setMethod("show", "indexRDS",
 ##'     extracted from the indexed serialization back into their
 ##'     original form (up to the fidelity of R's own deserialization).
 ##' @export
-rdsi_extract_objs <- function(index, rdsipath) {
+rdsi_extract_objs <- function(index, rdsipath = NULL) {
+  if (is.null(rdsipath) || !is.character(rdsipath) || length(rdsipath) != 1 || is.na(rdsipath)) {
+    stop("rdsipath must be a single non-NA string.")
+  }
+  index <- indexRDS(index)
   .Call(R_rdsi_extract_subobjs, index@index, rdsipath)
 }
 
@@ -436,13 +440,14 @@ rdsi_extract_atomic_data <- function(index, rdsipath, start, n) {
 ##'     starting element(s) themselves). Defaults to `NULL` (no limit); any
 ##'     non-`NULL` value must be a single non-negative integer value.
 ##'
-##' @returns A character vector of canonical `RDSIPath` expressions that uniquely
-##'     address each (sub)element described in `index`. Elements named within
-##'     their parent are addressed by name unless their name is empty, `NA`, or
-##'     contains both `'` and `"` simultaneously. Such elements, along with
-##'     unnamed ones, are addressed by position within their parent. Duplicate
-##'     names within the same parent container are disambiguated by occurrence
-##'     position (e.g., `/a[1]`, `/a[2]`).
+##' @returns For `rdsi_all_elt_paths`, a character vector of canonical
+##'     `RDSIPath` expressions that uniquely address each (sub)element
+##'     described in `index`. Elements named within their parent are addressed
+##'     by name unless their name is empty, `NA`, or contains both `'` and `"`
+##'     simultaneously. Such elements, along with unnamed ones, are addressed
+##'     by position within their parent. Duplicate names within the same parent
+##'     container are disambiguated by occurrence position (e.g., `/a[1]`,
+##'     `/a[2]`).
 ##' @export
 rdsi_all_elt_paths <- function(index, rdsipath = NULL, max_depth = NULL) {
   index <- indexRDS(index)
@@ -453,7 +458,7 @@ rdsi_all_elt_paths <- function(index, rdsipath = NULL, max_depth = NULL) {
   }
   if (!is.null(max_depth)) {
     if (!is.numeric(max_depth) || length(max_depth) != 1L || !is.finite(max_depth) ||
-        max_depth < 0 || floor(max_depth) != max_depth) {
+      max_depth < 0 || floor(max_depth) != max_depth) {
       stop("max_depth must be a single non-negative integer value, or NULL.")
     }
     storage.mode(max_depth) <- "double"
@@ -461,16 +466,18 @@ rdsi_all_elt_paths <- function(index, rdsipath = NULL, max_depth = NULL) {
   .Call(R_rdsi_all_elt_paths, index@index, rdsipath, max_depth)
 }
 
-#' @rdname rdsi_all_elt_paths
-#' @export
-#' @returns for `rdsi_path_exists`, `TRUE` if `rdsipath` addressed *at least one* element in `index`, otherwise `FALSE`.
+##' @rdname rdsi_all_elt_paths
+##' @returns For `rdsi_path_exists`, `TRUE` if `rdsipath` addresses *at least
+##'     one* element in `index`, otherwise `FALSE`.
+##' @export
 rdsi_path_exists <- function(rdsipath, index) {
   length(rdsi_all_elt_paths(index, rdsipath, max_depth = 0)) > 0L
 }
 
-#' @rdname rdsi_all_elt_paths
-#' @export
-#' @returns For `rdsi_normalize_path`, the canonical paths of all elements addressed by `rdsipath` (which may include `'*'` wildcard steps).
+##' @rdname rdsi_all_elt_paths
+##' @returns For `rdsi_normalize_path`, the canonical paths of all elements
+##'     addressed by `rdsipath` (which may include `'*'` wildcard steps).
+##' @export
 rdsi_normalize_path <- function(rdsipath, index) {
   rdsi_all_elt_paths(index, rdsipath, max_depth = 0)
 }

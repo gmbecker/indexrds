@@ -15,6 +15,7 @@
 ## Traversal (`src/accessrds.c`)
 - [x] Deduplicate cursors in `traverse_step` / `elt_full_subtree` using `calloc(n_elts, sizeof(bool))` `seen[]` for multi-cursor `DESCENDENT` (`//`) and `PARENT` (`..`).
 - [ ] (Maybe / perf) Replace `bool *seen` arrays in `apply_single_rdsipath` / `apply_rdsipath` with a packed `uint64_t` bitset (8× smaller RAM and `calloc`/`memset` footprint; keeps `seen` in L2 cache on 1M+ element indices).
+- [ ] (Maybe / perf) Replace the linear scan in `find_ref_event_idx` (`src/extractrds.c`) with a lower-bound binary search on `ref_event_table.events[].voffset` if profiling ever flags extraction planning on `REFSXP`-heavy files.
 - [ ] Fix chained positional brackets (e.g. `/*[@class][1]`): currently `step_through_cursor` loops over `scratch_cursors` on the outside and evaluates all `[...]` brackets inside `one_cursor_apply_preds` using each cursor's pre-filter `cursor_idx`, so a positional predicate in a 2nd+ bracket checks original position instead of post-filter survivor position.
   - **Fix (zero extra allocations)**: invert the loops — outer loop over `[...]` bracket groups (delimited by `chain_op == NO_CHAIN`), inner loop over surviving `scratch_cursors[0..scratch_ncursors-1]`, compacting `scratch_cursors` **in place** with a `kept` write index (`if (pass) { if (kept != i) scratch_cursors[kept] = scratch_cursors[i]; kept++; }`), then set `scratch_ncursors = kept` and `break` early if `scratch_ncursors == 0`. Also removes the `if (scratch_cursors[i].index == NULL) continue;` check when copying into `tv_out`.
 

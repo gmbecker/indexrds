@@ -408,8 +408,9 @@ static uint32_t rdsi_first_match(rdsi_index_t *index, uint32_t elt_idx, rdsipath
   bool need_name = (targ.type == RDSI_NAME);
   uint32_t ntocheck = ated ? cur_elt.n_attrib : cur_elt.n_kids;
   uint32_t base_idx = ated ? cur_elt.first_attr_elt_idx : cur_elt.first_elt_idx;
-  if (ntocheck == 0 || base_idx == RDSI_NO_IDX || 
-    !need_name || (!ated && cur_elt.first_names_idx == RDSI_NO_IDX)) return RDSI_NO_IDX;
+  if (ntocheck == 0 || base_idx == RDSI_NO_IDX) return RDSI_NO_IDX;
+  if (targ.type == RDSI_WILDCARD) return base_idx;
+  if (!need_name || (!ated && cur_elt.first_names_idx == RDSI_NO_IDX)) return RDSI_NO_IDX;
   for (uint32_t i = 0; i < ntocheck; i++) {
     if (rdsipath_name_match(index, elt_idx, i, targ, path)) {
       return base_idx + i;
