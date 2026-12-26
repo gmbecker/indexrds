@@ -21,9 +21,8 @@ static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset next_idx,
                     offset parent_idx);
 
 // names can have . or _ in them in R
-static inline bool is_name_char(char c, bool inquote) {
-  return isalnum((unsigned char)c) || c == '_' || c == '.' ||
-         (inquote && c == ' ');
+bool is_name_char(char c) {
+  return isalnum((unsigned char)c) || c == '_' || c == '.';
 }
 
 static inline char next_stream_char(rdsipath_stream_t *stream) { return stream->stream[stream->curpos]; }
@@ -91,9 +90,19 @@ static offset consume_name(rdsipath_stream_t *stream,
                       if (stream->curpos >= stream->max_pos) return UINT64_MAX;
   offset startpos;
   int numats = 0;
-  while (next_stream_char(stream) == '@') {
+  while (stream->curpos < stream->max_pos && next_stream_char(stream) == '@') {
     numats += 1;
     stream->curpos += 1;
+  }
+  if (numats == 1 && stream->curpos < stream->max_pos &&
+      next_stream_char(stream) == '*') {
+    out->start = stream->curpos;
+    out->len = 1;
+    out->num_ats = 1;
+    out->quote_char = 0;
+    out->type = RDSI_WILDCARD;
+    stream->curpos += 1;
+    return 1;
   }
   
   bool in_quote = false;
@@ -106,7 +115,7 @@ static offset consume_name(rdsipath_stream_t *stream,
   startpos = stream->curpos;
   while (stream->curpos < stream->max_pos && 
     ((in_quote && next_stream_char(stream) != qchar) ||
-         is_name_char(next_stream_char(stream), in_quote))) {
+         is_name_char(next_stream_char(stream)))) {
     stream->curpos += 1;
   }
   if (numats > 2) {
@@ -159,22 +168,28 @@ static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset next_idx,
   }
   new_step.parent_idx = parent_idx;
   stream->curpos = curpos;
-  // eat spaces
-  RDSI_RET_ON_ERR(eat_spaces(stream, false));
+  // eat spaces (bare "/" is valid for root as the first step)
+  bool root_end_ok = (parent_idx == UINT64_MAX && new_step.axis == CHILD);
+  RDSI_RET_ON_ERR(eat_spaces(stream, root_end_ok));
 
   // might be updated by eat_spaces
   curpos = stream->curpos;
 
-  if (stream->curpos >= stream->max_pos) {
-    // end of bytes without a full path step
-    return RDSI_FORMAT_ERR;
-  } else {
-    next2 = stream->stream + curpos;
-  }
-
-  // consume match if present (could be //[@length = 5])
   new_step.first_name_offset = stream->names.n_used;
   rdsipath_name_t step_name = {0};
+  if (stream->curpos >= stream->max_pos) {
+    if (!root_end_ok) {
+      // end of bytes without a full path step
+      return RDSI_FORMAT_ERR;
+    }
+    step_name.type = RDSI_HERE;
+    RDSI_RET_ON_ERR(add_name_to_table(stream, step_name));
+    new_step.n_names = 1;
+    return add_path_step(stream, new_step);
+  }
+  next2 = stream->stream + curpos;
+
+  // consume match if present (could be //[@length = 5])
   if (next2[0] == '*') {
     step_name.type = RDSI_WILDCARD;
     step_name.len = 1;
@@ -182,13 +197,13 @@ static rdsi_return_t parse_path_step(rdsipath_stream_t *stream, offset next_idx,
     curpos += 1;
     stream->curpos = curpos;
   } else if (strncmp(next2, "..", 2) == 0 &&
-             (curpos + 2 >= stream->max_pos || !is_name_char(next2[2], false))) {
+             (curpos + 2 >= stream->max_pos || !is_name_char(next2[2]))) {
     step_name.type = RDSI_PARENT;
     curpos += 2;
     stream->curpos = curpos;
     // don't match .secretvar name to HERE
   } else if (strncmp(next2, ".", 1) == 0 &&
-             (curpos + 1 >= stream->max_pos || !is_name_char(next2[1], false))) {
+             (curpos + 1 >= stream->max_pos || !is_name_char(next2[1]))) {
     step_name.type = RDSI_HERE;
     curpos += 1;
     stream->curpos = curpos;

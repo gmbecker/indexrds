@@ -362,73 +362,110 @@ static rdsi_return_t pool_depth_guides(rdsi_string_pool_t *out,
   return RDSI_SUCCESS;
 }
 
+char quote_char(const char *nm, int32_t len) {
+  if (len < 0 || !nm) return (char) -1;
+  if((len == 0) ||
+  (len == 1 && nm[0] == '.')  ||
+      (len == 2 && strncmp(nm, "..",2) == 0) ) return '\"';
+  bool seen_nonname = false;
+  bool seen_squote = false;
+  bool seen_dquote = false;
+  for (int32_t i =0; i < len; i++) {
+    if (!is_name_char(nm[i])) {
+      seen_nonname = true;
+      if (nm[i] == '\'') seen_squote = true;
+      else if (nm[i] == '\"') seen_dquote = true;
+    }
+  }
+  if (seen_nonname) {
+    if (seen_squote && seen_dquote) return (char) -1;
+    else if (seen_dquote) return '\'';
+    else return '"';
+  }
+  return (char) 0;
+}
+
 int format_elt_label(const rdsi_index_t *index, uint32_t elt_idx,
                      bool path_style, char *buf, size_t buf_cap) {
   rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
+  bool is_attr = (elt_row.attr_tag_ref_idx != RDSI_NO_IDX);
 
-  if (rdsi_valid_idx_1base(elt_row.attr_tag_ref_idx, index->ref_table.extent.n_used)) {
-    const char *prefix = path_style ? "/@" : "- @";
-    rdsi_pool_slice_t name = rdsi_lookup_attr_name(index, elt_idx);
-    if (name.ptr) {
-      return snprintf(buf, buf_cap, "%s%.*s", prefix, (int)name.len, name.ptr);
-    }
-    return snprintf(buf, buf_cap, "%s<unnamed>", prefix);
+  if (is_attr && !rdsi_valid_idx_1base(elt_row.attr_tag_ref_idx,
+                                       index->ref_table.extent.n_used))
+    return -1;
+  if (!is_attr && elt_row.parent_idx == RDSI_NO_IDX) {
+    if (!path_style) return snprintf(buf, buf_cap, "ROOT");
+    if (buf && buf_cap > 0) buf[0] = '\0';
+    return 0;
   }
-  if (rdsi_valid_idx_0base(elt_row.parent_idx, index->elt_table.extent.n_used)) {
-    const char *prefix = path_style ? "/" : "$ ";
+  if (!is_attr && elt_row.parent_idx >= index->elt_table.extent.n_used)
+    return -1;
+
+  uint32_t dup_name_pos = 0;
+  const char *prefix = is_attr ? (path_style ? "/@" : "- @")
+                               : (path_style ? "/" : "$ ");
+  rdsi_pool_slice_t name = is_attr ? rdsi_lookup_attr_name(index, elt_idx)
+                                   : rdsi_lookup_elt_name(index, elt_idx, &dup_name_pos);
+  char qchar = quote_char(name.ptr, name.len);
+  if (is_attr && !path_style && name.ptr && qchar == (char)-1) {
+    qchar = (char)0;
+  }
+
+  int ret = -1;
+  if (name.ptr && qchar != (char)-1) {
+    char qstr[2] = {qchar, '\0'};
+    char dedup[16];
+    if (dup_name_pos == 0 || !path_style) {
+      dedup[0] = '\0';
+    } else {
+      snprintf(dedup, sizeof(dedup), "[%u]", dup_name_pos);
+    }
+
+    ret = snprintf(buf, buf_cap, "%s%s%.*s%s%s", prefix, qstr,
+                   (int)name.len, name.ptr, qstr, dedup);
+  } else if (is_attr) {
+    // !name.ptr or qchar == -1 i.e., unnamed or error
+    // determining quote character.
+    if (!path_style) {
+      ret = snprintf(buf, buf_cap, "%s<unnamed>", prefix);
+    } else if (elt_row.parent_idx < index->elt_table.extent.n_used) {
+      rdsi_elt_row_t parent_row = index->elt_table.elt_table[elt_row.parent_idx];
+      if (parent_row.first_attr_elt_idx != RDSI_NO_IDX &&
+          elt_idx >= parent_row.first_attr_elt_idx) {
+        ret = snprintf(buf, buf_cap, "%s*[%u]", prefix,
+                       (elt_idx - parent_row.first_attr_elt_idx) + 1);
+      }
+    }
+  } else {
+    // grab parent elt and emit positional label.
     rdsi_elt_row_t parent_row = index->elt_table.elt_table[elt_row.parent_idx];
-    rdsi_pool_slice_t name = rdsi_lookup_elt_name(index, elt_idx);
-    if (name.ptr) {
-      return snprintf(buf, buf_cap, "%s%.*s", prefix, (int)name.len, name.ptr);
-    }
     if (parent_row.first_elt_idx != RDSI_NO_IDX) {
-      return snprintf(buf, buf_cap, "%s[%u]", prefix,
-                      (elt_idx - parent_row.first_elt_idx) + 1);
+      ret = snprintf(buf, buf_cap, "%s[%u]", prefix,
+                     (elt_idx - parent_row.first_elt_idx) + 1);
+    } else {
+      ret = snprintf(buf, buf_cap, "%s-", prefix);
     }
-    return snprintf(buf, buf_cap, "%s-", prefix);
   }
-  if (!path_style) {
-    return snprintf(buf, buf_cap, "ROOT");
-  }
-  if (buf && buf_cap > 0)
-    buf[0] = '\0';
-  return 0;
+
+  return ret;
 }
 
 static rdsi_return_t pool_elt_label(const rdsi_index_t *index, uint32_t elt_idx,
                                     bool path_style, rdsi_string_pool_t *out) {
-  rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
-  bool is_attr = (elt_row.attr_tag_ref_idx != RDSI_NO_IDX);
-  if (is_attr &&
-      !rdsi_valid_idx_1base(elt_row.attr_tag_ref_idx, index->ref_table.extent.n_used))
-    return RDSI_FORMAT_ERR;
-  if (!is_attr) {
-    if (elt_row.parent_idx == RDSI_NO_IDX)
-      return path_style ? RDSI_SUCCESS : pool_puts(out, "ROOT");
-    if (elt_row.parent_idx >= index->elt_table.extent.n_used)
-      return RDSI_FORMAT_ERR;
-  }
+  int need = format_elt_label(index, elt_idx, path_style, NULL, 0);
+  if (need < 0) return RDSI_FORMAT_ERR;
+  if (need == 0) return RDSI_SUCCESS;
 
-  const char *prefix =
-      is_attr ? (path_style ? "/@" : "- @") : (path_style ? "/" : "$ ");
-  RDSI_RET_ON_ERR(pool_puts(out, prefix));
-
-  rdsi_pool_slice_t name = is_attr ? rdsi_lookup_attr_name(index, elt_idx)
-                                   : rdsi_lookup_elt_name(index, elt_idx);
-  offset off;
-  if (name.ptr)
-    return rdsi_pool_append(out, name.ptr, (int64_t)name.len, &off);
-  if (is_attr)
-    return pool_puts(out, "<unnamed>");
-
-  rdsi_elt_row_t parent_row = index->elt_table.elt_table[elt_row.parent_idx];
-  if (parent_row.first_elt_idx != RDSI_NO_IDX) {
-    char pos_buf[24];
-    snprintf(pos_buf, sizeof(pos_buf), "[%u]",
-             (elt_idx - parent_row.first_elt_idx) + 1);
-    return pool_puts(out, pos_buf);
-  }
-  return pool_puts(out, "-");
+  rdsi_return_t failure;
+  RDSI_MAYBE_GROW_RAW(out->pool, out->pool_nbytes, out->max_pool_nbytes,
+                      (int64_t)need + 1, 16000000, failure);
+  RDSI_RET_ON_ERR(failure);
+  int wrote = format_elt_label(index, elt_idx, path_style,
+                               (char *)(out->pool + out->pool_nbytes),
+                               (size_t)need + 1);
+  if (wrote != need) return RDSI_FORMAT_ERR;
+  out->pool_nbytes += need;
+  return RDSI_SUCCESS;
 }
 
 static rdsi_return_t pool_elt_metadata(rdsi_elt_row_t elt_row,
@@ -561,9 +598,11 @@ static rdsi_return_t str_lite_print_header(const rdsi_index_t *index,
   return RDSI_SUCCESS;
 }
 
-static rdsi_return_t print_resolved_rdsipath(const rdsi_index_t *index,
-                                             uint32_t elt_idx,
-                                             rdsi_string_pool_t *out) {
+rdsi_return_t rdsi_resolve_elt_path(const rdsi_index_t *index, uint32_t elt_idx,
+                                    rdsi_string_pool_t *out) {
+  if (!index || !out || elt_idx >= index->elt_table.extent.n_used)
+    return RDSI_FORMAT_ERR;
+
   uint32_t *chain = NULL;
   rdsi_table_extent_t chain_ext = {0, 0};
   rdsi_return_t err = RDSI_SUCCESS;
@@ -578,13 +617,20 @@ static rdsi_return_t print_resolved_rdsipath(const rdsi_index_t *index,
 
   if (chain_ext.n_used <= 1) {
     free(chain);
-    return pool_puts(out, "/\n");
+    return pool_puts(out, "/");
   }
 
   for (uint32_t k = chain_ext.n_used - 1; k > 0; k--) {
     RDSI_FREE_RET_ON_ERR(chain, pool_elt_label(index, chain[k - 1], true, out));
   }
   free(chain);
+  return RDSI_SUCCESS;
+}
+
+static rdsi_return_t print_resolved_rdsipath(const rdsi_index_t *index,
+                                             uint32_t elt_idx,
+                                             rdsi_string_pool_t *out) {
+  RDSI_RET_ON_ERR(rdsi_resolve_elt_path(index, elt_idx, out));
   return pool_puts(out, "\n");
 }
 
@@ -607,11 +653,8 @@ rdsi_return_t str_lite_rdsipath(rdsi_index_t *index, const char *rdsipath,
                                 rdsi_string_pool_t *out) {
   if (!index || !out)
     return RDSI_FORMAT_ERR;
-  if (!rdsipath) {
-    return str_lite_index(index, 0, max_depth, max_kids, out);
-  }
   rdsi_matchset_t matches = {0};
-  RDSI_FREE_RET_ON_ERR(matches.elt_idxs, apply_rdsipath(index, rdsipath, &matches));
+  RDSI_FREE_RET_ON_ERR(matches.elt_idxs, rdsi_resolve_start_elts(index, rdsipath, &matches));
   bool is_fresh = false;
   RDSI_FREE_RET_ON_ERR(matches.elt_idxs, str_lite_print_header(index, out, &is_fresh));
   if (!is_fresh) {
@@ -624,8 +667,10 @@ rdsi_return_t str_lite_rdsipath(rdsi_index_t *index, const char *rdsipath,
     RDSI_FREE_RET_ON_ERR(matches.elt_idxs, pool_puts(out, "']\n"));
   } else {
     for (uint32_t i = 0; i < matches.elts.n_used; i++) {
-      RDSI_FREE_RET_ON_ERR(matches.elt_idxs, pool_puts(out, "----------------------------------------\n"));
-      RDSI_FREE_RET_ON_ERR(matches.elt_idxs, print_resolved_rdsipath(index, matches.elt_idxs[i], out));
+      if (rdsipath) {
+        RDSI_FREE_RET_ON_ERR(matches.elt_idxs, pool_puts(out, "----------------------------------------\n"));
+        RDSI_FREE_RET_ON_ERR(matches.elt_idxs, print_resolved_rdsipath(index, matches.elt_idxs[i], out));
+      }
       RDSI_FREE_RET_ON_ERR(matches.elt_idxs, str_lite_inner(index, matches.elt_idxs[i], max_depth, 0, max_kids, out));
     }
   }

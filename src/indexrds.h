@@ -240,7 +240,7 @@ typedef struct {
 typedef struct {
     offset str_offset; // of actual name content
     int32_t str_nbytes;
-    uint8_t _pad[4];
+    uint32_t dup_name_pos; // 0 if unique among siblings; 1..k for 1st..kth duplicate
 } rdsi_name_row_t;
 _Static_assert(sizeof(rdsi_name_row_t) == 16, "rdsi_name_row_t size mismatch");
 
@@ -525,6 +525,7 @@ void rdsipath_free_stream(rdsipath_stream_t *stream);
 rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
                              rdsi_matchset_t *ms_out);
 rdsi_return_t find_top_level_ors(const char *path, uint32_t *out, uint32_t *n_out);
+bool is_name_char(char c);
 
 typedef enum {
   REDIR_FILE_BYTES = 1,
@@ -559,7 +560,9 @@ rdsi_return_t rdsi_read_redir_stream(rdsi_extractor_t *extractor, uint8_t *out,
                                      size_t nbytes, size_t *n_read_out);
 rdsi_return_t rdsi_write_subobj_file(rdsi_extractor_t *extractor,
                                      const char *fname);
-rdsi_return_t rdsi_all_elt_paths(rdsi_index_t *index, rdsi_string_pool_t *pool_out);
+rdsi_return_t rdsi_resolve_start_elts(rdsi_index_t *index, const char *rdsipath, rdsi_matchset_t *matches_out);
+rdsi_return_t rdsi_resolve_elt_path(const rdsi_index_t *index, uint32_t elt_idx, rdsi_string_pool_t *out);
+rdsi_return_t rdsi_all_elt_paths(rdsi_index_t *index, const char *rdsipath, uint32_t max_depth, rdsi_string_pool_t *pool_out);
 int format_elt_label(const rdsi_index_t *index, uint32_t elt_idx,
                      bool path_style, char *buf, size_t buf_cap);
 rdsi_return_t str_lite_index(rdsi_index_t *index, uint32_t elt_idx,
@@ -598,7 +601,7 @@ rdsi_pool_slice_t rdsi_lookup_attr_name(const rdsi_index_t *index, uint32_t elt_
 
 // Caller must ensure index != NULL, elt_idx is valid (0-based), and
 // elt_row.parent_idx is valid (0-based) in index->elt_table.
-rdsi_pool_slice_t rdsi_lookup_elt_name(const rdsi_index_t *index, uint32_t elt_idx);
+rdsi_pool_slice_t rdsi_lookup_elt_name(const rdsi_index_t *index, uint32_t elt_idx, uint32_t *dup_pos_out);
 
 // Caller must ensure index != NULL and elt_idx is valid (0-based) in index->elt_table.
 // Returns pointer into index->class_table.name_table and writes element count to *n_out,

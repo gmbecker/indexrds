@@ -296,6 +296,166 @@ static int run_str_lite_tests(const char *grow_rds_path) {
     return fail ? 1 : 0;
 }
 
+static int check_dup_case(rdsi_index_t *index, uint32_t elt_idx,
+                          uint32_t exp_dup_pos, const char *exp_path_label,
+                          const char *exp_tree_label, const char *roundtrip_path,
+                          const char *label) {
+    uint32_t got_dup = 999;
+    rdsi_lookup_elt_name(index, elt_idx, &got_dup);
+    char path_buf[128] = {0};
+    char tree_buf[128] = {0};
+    int plen = format_elt_label(index, elt_idx, true, path_buf, sizeof(path_buf));
+    int tlen = format_elt_label(index, elt_idx, false, tree_buf, sizeof(tree_buf));
+
+    int bad = 0;
+    if (got_dup != exp_dup_pos) {
+        printf("[FAIL] dup_name %-28s dup_pos=%u (expected %u)\n", label, got_dup, exp_dup_pos);
+        bad = 1;
+    }
+    if (plen < 0 || strcmp(path_buf, exp_path_label) != 0) {
+        printf("[FAIL] dup_name %-28s path_label='%s' (expected '%s')\n", label, path_buf, exp_path_label);
+        bad = 1;
+    }
+    if (tlen < 0 || strcmp(tree_buf, exp_tree_label) != 0) {
+        printf("[FAIL] dup_name %-28s tree_label='%s' (expected '%s')\n", label, tree_buf, exp_tree_label);
+        bad = 1;
+    }
+    if (roundtrip_path) {
+        rdsi_matchset_t ms = {0};
+        rdsi_return_t rc = apply_rdsipath(index, roundtrip_path, &ms);
+        if (rc != RDSI_SUCCESS || ms.elts.n_used != 1 || ms.elt_idxs[0] != elt_idx) {
+            printf("[FAIL] dup_name %-28s roundtrip '%s' rc=%d n=%u got=%u (expected elt=%u)\n",
+                   label, roundtrip_path, (int)rc, ms.elts.n_used,
+                   ms.elts.n_used > 0 ? ms.elt_idxs[0] : RDSI_NO_IDX, elt_idx);
+            bad = 1;
+        }
+        free(ms.elt_idxs);
+    }
+    if (!bad) {
+        printf("[PASS] dup_name %-28s (dup=%u, path='%s', tree='%s')\n",
+               label, got_dup, path_buf, tree_buf);
+    }
+    return bad;
+}
+
+static int run_dup_name_tests(const char *rds_path) {
+    rdsi_input_t *stream = create_rdsi_stream(rds_path, raw, 0);
+    if (!stream) {
+        fprintf(stderr, "Failed to open %s\n", rds_path);
+        return 1;
+    }
+    rdsi_index_t *index = build_rdsi_index(stream);
+    if (!index || index->first_error.err_code != RDSI_SUCCESS) {
+        fprintf(stderr, "Failed to index %s\n", rds_path);
+        free_rdsi_index(index);
+        free_rdsi_input(stream);
+        return 1;
+    }
+
+    int fail = 0;
+    rdsi_elt_row_t root = index->elt_table.elt_table[0];
+    if (root.n_kids != 11 || root.first_names_idx == RDSI_NO_IDX) {
+        printf("[FAIL] dup_name root structure n_kids=%u first_names_idx=%u\n",
+               root.n_kids, root.first_names_idx);
+        free_rdsi_index(index);
+        free_rdsi_input(stream);
+        return 1;
+    }
+
+    // 1. Check raw dup_name_pos across all 11 top-level names ("" and NA are unnamed -> 0)
+    const uint32_t exp_top_dups[11] = {1, 0, 2, 3, 1, 2, 0, 0, 0, 0, 0};
+    int raw_bad = 0;
+    for (uint32_t i = 0; i < 11; i++) {
+        uint32_t got = index->name_table.name_table[root.first_names_idx + i].dup_name_pos;
+        if (got != exp_top_dups[i]) {
+            printf("[FAIL] dup_name top_raw[%u] dup_name_pos=%u (expected %u)\n",
+                   i, got, exp_top_dups[i]);
+            raw_bad = 1;
+            fail++;
+        }
+    }
+    if (!raw_bad) {
+        printf("[PASS] dup_name %-28s (11 top-level rows incl. \"\" dups & NA)\n", "top_raw[0..10]");
+    }
+
+    // 2. Plain duplicates, unique, and quoted duplicates + round-trip
+    fail += check_dup_case(index, root.first_elt_idx + 0, 1, "/a[1]", "$ a", "/a[1]", "plain dup #1");
+    fail += check_dup_case(index, root.first_elt_idx + 1, 0, "/b", "$ b", "/b", "plain unique");
+    fail += check_dup_case(index, root.first_elt_idx + 2, 2, "/a[2]", "$ a", "/a[2]", "plain dup #2");
+    fail += check_dup_case(index, root.first_elt_idx + 3, 3, "/a[3]", "$ a", "/a[3]", "plain dup #3");
+    fail += check_dup_case(index, root.first_elt_idx + 4, 1, "/\"a b\"[1]", "$ \"a b\"", "/\"a b\"[1]", "quoted dup #1");
+    fail += check_dup_case(index, root.first_elt_idx + 5, 2, "/\"a b\"[2]", "$ \"a b\"", "/\"a b\"[2]", "quoted dup #2");
+
+    // 3. Nested container scoping: sub/a must be unique (dup_name_pos == 0)
+    rdsi_elt_row_t sub = index->elt_table.elt_table[root.first_elt_idx + 6];
+    fail += check_dup_case(index, sub.first_elt_idx + 0, 0, "/a", "$ a", "/sub/a", "nested unique a");
+
+    // 4. Larger container (40 kids, exercises hash table growth)
+    rdsi_elt_row_t big = index->elt_table.elt_table[root.first_elt_idx + 10];
+    int big_bad = 0;
+    for (uint32_t i = 0; i < big.n_kids; i++) {
+        uint32_t exp = 0;
+        if (i == 1) exp = 1;
+        else if (i == 16) exp = 2;
+        else if (i == 38) exp = 3;
+        else if (i == 4) exp = 1;
+        else if (i == 24) exp = 2;
+        uint32_t got = index->name_table.name_table[big.first_names_idx + i].dup_name_pos;
+        if (got != exp) {
+            printf("[FAIL] dup_name big[%u] dup_name_pos=%u (expected %u)\n", i, got, exp);
+            big_bad = 1;
+            fail++;
+        }
+    }
+    if (!big_bad) {
+        printf("[PASS] dup_name %-28s (40-kid container hash growth)\n", "big[0..39]");
+    }
+    fail += check_dup_case(index, big.first_elt_idx + 16, 2, "/dup_big[2]", "$ dup_big",
+                           "/big/dup_big[2]", "big dup_big #2");
+    fail += check_dup_case(index, big.first_elt_idx + 24, 2, "/other_dup[2]", "$ other_dup",
+                           "/big/other_dup[2]", "big other_dup #2");
+
+    // 5. Unquotable attribute name (contains both ' and ") falls back to /@*[pos] and round-trips
+    rdsi_elt_row_t b_row = index->elt_table.elt_table[root.first_elt_idx + 1];
+    if (b_row.n_attrib != 2 || b_row.first_attr_elt_idx == RDSI_NO_IDX) {
+        printf("[FAIL] dup_name unquotable_attr setup n_attrib=%u\n", b_row.n_attrib);
+        fail++;
+    } else {
+        uint32_t weird_attr_idx = b_row.first_attr_elt_idx + 1;
+        char path_buf[128] = {0};
+        char tree_buf[128] = {0};
+        int plen = format_elt_label(index, weird_attr_idx, true, path_buf, sizeof(path_buf));
+        int tlen = format_elt_label(index, weird_attr_idx, false, tree_buf, sizeof(tree_buf));
+        int attr_bad = 0;
+        if (plen < 0 || strcmp(path_buf, "/@*[2]") != 0) {
+            printf("[FAIL] dup_name unquotable_attr path_label='%s' (expected '/@*[2]')\n", path_buf);
+            attr_bad = 1;
+        }
+        if (tlen < 0 || strcmp(tree_buf, "- @a'b\"c") != 0) {
+            printf("[FAIL] dup_name unquotable_attr tree_label='%s' (expected '- @a'b\"c')\n", tree_buf);
+            attr_bad = 1;
+        }
+        rdsi_matchset_t ms = {0};
+        rdsi_return_t rc = apply_rdsipath(index, "/b/@*[2]", &ms);
+        if (rc != RDSI_SUCCESS || ms.elts.n_used != 1 || ms.elt_idxs[0] != weird_attr_idx) {
+            printf("[FAIL] dup_name unquotable_attr roundtrip '/b/@*[2]' rc=%d n=%u got=%u (expected %u)\n",
+                   (int)rc, ms.elts.n_used, ms.elts.n_used > 0 ? ms.elt_idxs[0] : RDSI_NO_IDX, weird_attr_idx);
+            attr_bad = 1;
+        }
+        free(ms.elt_idxs);
+        if (!attr_bad) {
+            printf("[PASS] dup_name %-28s (path='%s', tree='%s', roundtrip '/b/@*[2]')\n",
+                   "unquotable_attr", path_buf, tree_buf);
+        } else {
+            fail++;
+        }
+    }
+
+    free_rdsi_index(index);
+    free_rdsi_input(stream);
+    return fail ? 1 : 0;
+}
+
 static int run_str_dump(const char *rds_path, uint32_t max_depth, uint32_t max_kids) {
     rdsi_input_t *stream = create_rdsi_stream(rds_path, raw, 0);
     if (!stream) {
@@ -323,6 +483,9 @@ static int run_str_dump(const char *rds_path, uint32_t max_depth, uint32_t max_k
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--str-tests") == 0) {
         return run_str_lite_tests(argv[2]);
+    }
+    if (argc == 3 && strcmp(argv[1], "--dup-name-tests") == 0) {
+        return run_dup_name_tests(argv[2]);
     }
     if (argc == 5 && strcmp(argv[1], "--str-dump") == 0) {
         uint32_t max_depth = (uint32_t)strtoul(argv[3], NULL, 10);

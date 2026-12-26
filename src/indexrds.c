@@ -1223,6 +1223,47 @@ static rdsi_return_t elt_row_add(rdsi_index_t *index, rdsi_elt_row_t *newrow, ui
 }
 
 
+static inline void record_dup_pair(rdsi_name_row_t *rows, uint32_t prev, uint32_t cur) {
+    if (rows[prev].dup_name_pos == 0) {
+        rows[prev].dup_name_pos = 1;
+        rows[cur].dup_name_pos = 2;
+    } else {
+        rows[cur].dup_name_pos = rows[prev].dup_name_pos + 1;
+    }
+}
+
+static rdsi_return_t mark_duplicate_names(rdsi_name_row_t *rows, uint32_t n) {
+    if (n <= 1) return RDSI_SUCCESS;
+
+    size_t cap = 16;
+    while (cap < (size_t)n * 2) cap *= 2;
+    uint32_t *ht = calloc(cap, sizeof(uint32_t));
+    if (!ht) return RDSI_MEM_ERR;
+
+    size_t mask = cap - 1;
+    for (uint32_t i = 0; i < n; i++) {
+        if (rows[i].str_nbytes <= 0) continue;
+        uint64_t h = (rows[i].str_offset ^ (rows[i].str_offset >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        h ^= h >> 27;
+        size_t slot = (size_t)(h & mask);
+        bool matched = false;
+        while (ht[slot] != 0) {
+            uint32_t prev = ht[slot] - 1;
+            if (rows[prev].str_offset == rows[i].str_offset &&
+                rows[prev].str_nbytes == rows[i].str_nbytes) {
+                record_dup_pair(rows, prev, i);
+                ht[slot] = i + 1;
+                matched = true;
+                break;
+            }
+            slot = (slot + 1) & mask;
+        }
+        if (!matched) ht[slot] = i + 1;
+    }
+    free(ht);
+    return RDSI_SUCCESS;
+}
+
 static rdsi_return_t name_reserve_rows(rdsi_name_table_t *table, uint32_t curstart, uint32_t newrows, uint32_t *start_idx_out) {
     uint64_t start = (curstart == RDSI_NO_IDX) ? (uint64_t) table->extent.n_used : (uint64_t) curstart;
     rdsi_return_t failure;
@@ -1255,7 +1296,8 @@ static rdsi_return_t read_strsxp_into_table(rdsi_input_t *stream, rdsi_index_t *
     // length (num of CHARSXPs)
     snprintf(errmsgbuff, sizeof(errmsgbuff), "Read Failure - %s length", label);
     RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_r_xlen_t(stream, index, &length), errmsgbuff);
-    if (length < 0 || length > (R_xlen_t) UINT32_MAX) {
+    if (length < 0 || dest_table->extent.n_used >= RDSI_NO_IDX ||
+        length >= (R_xlen_t) (RDSI_NO_IDX - dest_table->extent.n_used)) {
         snprintf(errmsgbuff, sizeof(errmsgbuff), "Bad Value - %s length out of range", label);
         return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, errmsgbuff);
     }
@@ -1263,7 +1305,7 @@ static rdsi_return_t read_strsxp_into_table(rdsi_input_t *stream, rdsi_index_t *
     RDSI_LOG_RET_ON_ERR(tmppos, stream, index,
                         name_reserve_rows(dest_table, RDSI_NO_IDX, (uint32_t) length, &start_idx),
                         errmsgbuff);
-    for (int32_t i = 0; i < length; i++) {
+    for (uint32_t i = 0; i < (uint32_t) length; i++) {
         snprintf(errmsgbuff, sizeof(errmsgbuff), "Read Failure - %s element packed flags", label);
         RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_u32(stream, &char_flags), errmsgbuff);
         if (RDS_SXPTYPE(char_flags) != CHARSXP) {
@@ -1277,7 +1319,7 @@ static rdsi_return_t read_strsxp_into_table(rdsi_input_t *stream, rdsi_index_t *
           str_pool_offset = read_into_string_pool(stream, index, cur_nbytes);
           if (str_pool_offset == UINT64_MAX) {
             snprintf(errmsgbuff, sizeof(errmsgbuff),
-                     "Indexing Failure - failed to add string entry %d to "
+                     "Indexing Failure - failed to add string entry %u to "
                      "%s table.",
                      i, label);
             return rdsi_ok_or_fail(tmppos, index, RDSI_MEM_ERR, errmsgbuff);
@@ -1297,6 +1339,12 @@ static rdsi_return_t read_strsxp_into_table(rdsi_input_t *stream, rdsi_index_t *
         }
 
         dest_table->name_table[start_idx + i] = cur_name;
+    }
+    if (dest_table == &index->name_table) {
+        snprintf(errmsgbuff, sizeof(errmsgbuff), "Indexing Failure - failed to mark duplicate %s entries.", label);
+        RDSI_LOG_RET_ON_ERR(tmppos, stream, index,
+                            mark_duplicate_names(dest_table->name_table + start_idx, (uint32_t) length),
+                            errmsgbuff);
     }
     if (body_end_out) *body_end_out = stream->position(stream);
     if (RDS_HASATTR(packed_flags)) {
@@ -1465,6 +1513,9 @@ static rdsi_return_t read_rdata_root_inner(rdsi_input_t *stream, rdsi_index_t *i
                                         "Indexing Failure - failed to reserve RData object names"));
         memcpy(index->name_table.name_table + first_names_idx,
                *scratch_names_p, nobjs * sizeof(rdsi_name_row_t));
+        RDSI_RET_ON_ERR(rdsi_ok_or_fail(root_row.body_end_voffset, index,
+                                        mark_duplicate_names(index->name_table.name_table + first_names_idx, nobjs),
+                                        "Indexing Failure - failed to mark duplicate RData object names"));
         index->name_table.extent.n_used += nobjs;
 
         root_row.length = (int64_t) nobjs;
@@ -2064,7 +2115,9 @@ rdsi_pool_slice_t rdsi_lookup_attr_name(const rdsi_index_t *index,
 }
 
 rdsi_pool_slice_t rdsi_lookup_elt_name(const rdsi_index_t *index,
-                                       uint32_t elt_idx) {
+                                       uint32_t elt_idx,
+                                       uint32_t *dup_pos_out) {
+    if (dup_pos_out) *dup_pos_out = 0;
     rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
     rdsi_elt_row_t parent_row = index->elt_table.elt_table[elt_row.parent_idx];
     if (parent_row.first_names_idx == RDSI_NO_IDX ||
@@ -2080,6 +2133,7 @@ rdsi_pool_slice_t rdsi_lookup_elt_name(const rdsi_index_t *index,
         !rdsi_valid_pool_slice(name_row.str_offset, name_row.str_nbytes,
                                index->string_pool.pool_nbytes))
         return (rdsi_pool_slice_t){NULL, 0};
+    if (dup_pos_out) *dup_pos_out = name_row.dup_name_pos;
     return (rdsi_pool_slice_t){
         (const char *)(index->string_pool.pool + name_row.str_offset),
         name_row.str_nbytes};

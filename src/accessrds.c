@@ -702,23 +702,76 @@ static rdsi_return_t pred_bool_comp(rdsi_index_t *index, uint32_t elt_idx, rdsip
     return pred_num_comp(index, elt_idx, pred, out);
 }
 
-//get the list of valid element aboslute rdripath addresses (no wildcares)
-static rdsi_return_t all_elt_paths_inner(rdsi_index_t *index, uint32_t cur_idx, rdsi_string_pool_t *path_pool, int64_t path_in_nbytes, char *path_scratch);
+rdsi_return_t rdsi_resolve_start_elts(rdsi_index_t *index, const char *rdsipath, rdsi_matchset_t *matches_out) {
+  if (!index || !matches_out) return RDSI_UNSUPPORTED_ERR;
+  if (!rdsipath) {
+    if (index->elt_table.extent.n_used == 0) return RDSI_FORMAT_ERR;
+    rdsi_return_t failure;
+    RDSI_TABLE_PUSH(matches_out->elt_idxs, matches_out->elts, 0, 16, failure);
+    return failure;
+  }
+  return apply_rdsipath(index, rdsipath, matches_out);
+}
 
-rdsi_return_t rdsi_all_elt_paths(rdsi_index_t *index, rdsi_string_pool_t *pool_out) {
-  if (!pool_out || !index) return RDSI_UNSUPPORTED_ERR;
-  if (index->elt_table.extent.n_used == 0) return RDSI_FORMAT_ERR;
-  offset out;
-  RDSI_RET_ON_ERR(rdsi_pool_append(pool_out, "/", 2, &out));
-  rdsi_elt_row_t root_row = index->elt_table.elt_table[0];
+//get the list of valid element aboslute rdripath addresses (no wildcares)
+static rdsi_return_t all_elt_paths_inner(rdsi_index_t *index, uint32_t cur_idx, rdsi_string_pool_t *path_pool, int64_t path_in_nbytes, char *path_scratch, uint32_t depth, uint32_t max_depth, bool *seen);
+
+static rdsi_return_t all_elt_paths_from_matches(rdsi_index_t *index, const rdsi_matchset_t *matches, uint32_t max_depth, bool *seen, rdsi_string_pool_t *prefix_pool, rdsi_string_pool_t *pool_out) {
   char scratch[4096]; // maximum allowed path length
-  for (uint32_t i = 0; i < root_row.n_kids; i++) {
-    RDSI_RET_ON_ERR(all_elt_paths_inner(index, root_row.first_elt_idx + i, pool_out, 0, scratch));
+  for (uint32_t m = 0; m < matches->elts.n_used; m++) {
+    uint32_t start_idx = (uint32_t)matches->elt_idxs[m];
+    if (!rdsi_valid_idx_0base(start_idx, index->elt_table.extent.n_used)) return RDSI_FORMAT_ERR;
+
+    prefix_pool->pool_nbytes = 0;
+    RDSI_RET_ON_ERR(rdsi_resolve_elt_path(index, start_idx, prefix_pool));
+    if (prefix_pool->pool_nbytes < 0 || prefix_pool->pool_nbytes >= (int64_t)sizeof(scratch)) return RDSI_FORMAT_ERR;
+
+    int64_t prefix_len = prefix_pool->pool_nbytes;
+    memcpy(scratch, prefix_pool->pool, (size_t)prefix_len);
+    scratch[prefix_len] = '\0';
+
+    if (!seen[start_idx]) {
+      seen[start_idx] = true;
+      offset out;
+      RDSI_RET_ON_ERR(rdsi_pool_append(pool_out, scratch, prefix_len + 1, &out));
+    }
+
+    if (max_depth > 0) {
+      rdsi_elt_row_t start_row = index->elt_table.elt_table[start_idx];
+      int64_t child_prefix_len = (start_idx == 0) ? 0 : prefix_len;
+      if (start_row.first_elt_idx != RDSI_NO_IDX) {
+        for (uint32_t i = 0; i < start_row.n_kids; i++) {
+          RDSI_RET_ON_ERR(all_elt_paths_inner(index, start_row.first_elt_idx + i, pool_out, child_prefix_len, scratch, 1, max_depth, seen));
+        }
+      }
+    }
   }
   return RDSI_SUCCESS;
 }
 
-static rdsi_return_t all_elt_paths_inner(rdsi_index_t *index, uint32_t cur_idx, rdsi_string_pool_t *path_pool, int64_t path_in_nbytes, char *path_scratch) {
+rdsi_return_t rdsi_all_elt_paths(rdsi_index_t *index, const char *rdsipath, uint32_t max_depth, rdsi_string_pool_t *pool_out) {
+  if (!pool_out || !index) return RDSI_UNSUPPORTED_ERR;
+  rdsi_matchset_t matches = {0};
+  RDSI_FREE_RET_ON_ERR(matches.elt_idxs, rdsi_resolve_start_elts(index, rdsipath, &matches));
+  if (matches.elts.n_used == 0) {
+    free(matches.elt_idxs);
+    return RDSI_SUCCESS;
+  }
+
+  bool *seen = calloc(index->elt_table.extent.n_used, sizeof(bool));
+  if (!seen) {
+    free(matches.elt_idxs);
+    return RDSI_MEM_ERR;
+  }
+  rdsi_string_pool_t prefix_pool = {0};
+  rdsi_return_t rc = all_elt_paths_from_matches(index, &matches, max_depth, seen, &prefix_pool, pool_out);
+  rdsi_pool_free(&prefix_pool);
+  free(seen);
+  free(matches.elt_idxs);
+  return rc;
+}
+
+static rdsi_return_t all_elt_paths_inner(rdsi_index_t *index, uint32_t cur_idx, rdsi_string_pool_t *path_pool, int64_t path_in_nbytes, char *path_scratch, uint32_t depth, uint32_t max_depth, bool *seen) {
   if (!rdsi_valid_idx_0base(cur_idx, index->elt_table.extent.n_used))  return RDSI_FORMAT_ERR;
   rdsi_elt_row_t elt_row = index->elt_table.elt_table[cur_idx];
 
@@ -730,12 +783,17 @@ static rdsi_return_t all_elt_paths_inner(rdsi_index_t *index, uint32_t cur_idx, 
                                 (size_t)(4096 - path_in_nbytes));
   if (fmtret < 0 || (int64_t)fmtret >= 4096 - path_in_nbytes)
     return RDSI_FORMAT_ERR;
-  offset out;
   int64_t next_len = path_in_nbytes + (int64_t)fmtret;
   path_scratch[next_len] = '\0';
-  RDSI_RET_ON_ERR(rdsi_pool_append(path_pool, path_scratch, next_len + 1, &out));
-  for (uint32_t i = 0; i < elt_row.n_kids; i++) {
-    RDSI_RET_ON_ERR(all_elt_paths_inner(index, elt_row.first_elt_idx + i, path_pool, next_len, path_scratch));
+  if (!seen[cur_idx]) {
+    seen[cur_idx] = true;
+    offset out;
+    RDSI_RET_ON_ERR(rdsi_pool_append(path_pool, path_scratch, next_len + 1, &out));
+  }
+  if (depth < max_depth && elt_row.first_elt_idx != RDSI_NO_IDX) {
+    for (uint32_t i = 0; i < elt_row.n_kids; i++) {
+      RDSI_RET_ON_ERR(all_elt_paths_inner(index, elt_row.first_elt_idx + i, path_pool, next_len, path_scratch, depth + 1, max_depth, seen));
+    }
   }
   return RDSI_SUCCESS;
 }

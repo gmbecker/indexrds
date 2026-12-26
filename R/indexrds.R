@@ -420,27 +420,82 @@ rdsi_extract_atomic_data <- function(index, rdsipath, start, n) {
   .Call(R_rdsi_extract_atomic_data, index@index, rdsipath, start, n)
 }
 
-rdsi_data_row_slice <- function(index, rdsipath, cols = NULL, start, n) {
-    index <- indexRDS(index) ## no-op if already an index
-    cls <- rdsi_extract_obj(paste0(rdsipath, "/@class"))
-    if (length(cls) == 0) {
-        stop("(sub)object at rdsipath ", rdsipath,
-             " does not appear to be a data.frame (no class attribute).")
+##' List All Element RDSIPath Expressions in an Index
+##'
+##' Returns the canonical absolute `RDSIPath` expression for every indexed
+##' element (excluding attributes) reachable from `rdsipath` up to `max_depth`
+##' levels deep in `index`.
+##'
+##' @param index (`indexRDS` or `character(1)`)\cr A loaded `indexRDS`
+##'     object, or a path to an `.rds` or `.RData` file.
+##' @param rdsipath (`character(1)` or `NULL`)\cr An optional `RDSIPath`
+##'     expression selecting the starting element(s), or `NULL` (the default)
+##'     to start from the root object.
+##' @param max_depth (`numeric(1)` or `NULL`)\cr Maximum parent->child depth to
+##'     descend from each starting element (`0` returns only the matched
+##'     starting element(s) themselves). Defaults to `NULL` (no limit); any
+##'     non-`NULL` value must be a single non-negative integer value.
+##'
+##' @returns A character vector of canonical `RDSIPath` expressions that uniquely
+##'     address each (sub)element described in `index`. Elements named within
+##'     their parent are addressed by name unless their name is empty, `NA`, or
+##'     contains both `'` and `"` simultaneously. Such elements, along with
+##'     unnamed ones, are addressed by position within their parent. Duplicate
+##'     names within the same parent container are disambiguated by occurrence
+##'     position (e.g., `/a[1]`, `/a[2]`).
+##' @export
+rdsi_all_elt_paths <- function(index, rdsipath = NULL, max_depth = NULL) {
+  index <- indexRDS(index)
+  if (!is.null(rdsipath)) {
+    if (!is.character(rdsipath) || length(rdsipath) != 1L || is.na(rdsipath)) {
+      stop("rdsipath must be a single non-NA character string, or NULL.")
     }
-    if (!any(cls == "data.frame")) {
-        stop("(sub)object at rdsipath ", rdsipath,
-             "'s class does not appear to inherit from data.frame")
+  }
+  if (!is.null(max_depth)) {
+    if (!is.numeric(max_depth) || length(max_depth) != 1L || !is.finite(max_depth) ||
+        max_depth < 0 || floor(max_depth) != max_depth) {
+      stop("max_depth must be a single non-negative integer value, or NULL.")
     }
-    nms <- rdsi_extract_objs(index, paste0(rdsipath), "/@names")
-    if (!is.null(cols) && !all(cols %in% nms)) {
-        stop("Some specified column(s) [",
-             paste(setdiff(cols, nms),
-                   collapse = ", "),
-             "] not present in data.frame at ",
-             rdsipath)
-
-
-    e
-
-
+    storage.mode(max_depth) <- "double"
+  }
+  .Call(R_rdsi_all_elt_paths, index@index, rdsipath, max_depth)
 }
+
+#' @rdname rdsi_all_elt_paths
+#' @export
+#' @returns for `rdsi_path_exists`, `TRUE` if `rdsipath` addressed *at least one* element in `index`, otherwise `FALSE`.
+rdsi_path_exists <- function(rdsipath, index) {
+  length(rdsi_all_elt_paths(index, rdsipath, max_depth = 0)) > 0L
+}
+
+#' @rdname rdsi_all_elt_paths
+#' @export
+#' @returns For `rdsi_normalize_path`, the canonical paths of all elements addressed by `rdsipath` (which may include `'*'` wildcard steps).
+rdsi_normalize_path <- function(rdsipath, index) {
+  rdsi_all_elt_paths(index, rdsipath, max_depth = 0)
+}
+
+# rdsi_data_row_slice <- function(index, rdsipath, cols = NULL, start, n) {
+#     index <- indexRDS(index) ## no-op if already an index
+#     cls <- rdsi_extract_obj(paste0(rdsipath, "/@class"))
+#     if (length(cls) == 0) {
+#         stop("(sub)object at rdsipath ", rdsipath,
+#              " does not appear to be a data.frame (no class attribute).")
+#     }
+#     if (!any(cls == "data.frame")) {
+#         stop("(sub)object at rdsipath ", rdsipath,
+#              "'s class does not appear to inherit from data.frame")
+#     }
+#     nms <- rdsi_extract_objs(index, paste0(rdsipath), "/@names")
+#     if (!is.null(cols) && !all(cols %in% nms)) {
+#         stop("Some specified column(s) [",
+#              paste(setdiff(cols, nms),
+#                    collapse = ", "),
+#              "] not present in data.frame at ",
+#              rdsipath)
+
+
+#     e
+
+
+# }

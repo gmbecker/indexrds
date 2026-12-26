@@ -271,6 +271,9 @@ check_str_golden src/src_tests/data/grow_test.rds  1 0 src/src_tests/data/str_gr
 run_test_block "section 7: extracttest --str-tests" \
     ./src/src_tests/bin/extracttest --str-tests src/src_tests/data/grow_test.rds
 
+run_test_block "section 7: extracttest --dup-name-tests" \
+    ./src/src_tests/bin/extracttest --dup-name-tests src/src_tests/data/dup_names.rds
+
 echo ""
 echo "=== 8. .rdsi file persistence round-trip & corruption tests ==="
 run_test_block "section 8: rdsifiletest" ./src/src_tests/bin/rdsifiletest

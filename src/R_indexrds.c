@@ -323,6 +323,60 @@ SEXP R_rdsi_extract_atomic_data(SEXP indexsxp, SEXP rdsipathsxp, SEXP startsxp,
   return ans;
 }
 
+SEXP R_rdsi_all_elt_paths(SEXP indexsxp, SEXP rdsipathsxp, SEXP max_depthsxp) {
+  rdsi_index_t *index = (rdsi_index_t *)R_ExternalPtrAddr(indexsxp);
+  if (!index)
+    Rf_error("Got NULL RDSI index from external ptr");
+
+  const char *rdsipath =
+      (rdsipathsxp != R_NilValue)
+          ? Rf_translateCharUTF8(STRING_ELT(rdsipathsxp, 0))
+          : NULL;
+
+  uint32_t max_depth = UINT32_MAX;
+  if (max_depthsxp != R_NilValue) {
+    double md = Rf_asReal(max_depthsxp);
+    if (!R_FINITE(md) || md < 0 || floor(md) != md || md > (double)UINT32_MAX) {
+      Rf_error("max_depth must be a non-negative integer value, or NULL");
+    }
+    max_depth = (uint32_t)md;
+  }
+
+  rdsi_string_pool_t pool = {0};
+  rdsi_return_t rc = rdsi_all_elt_paths(index, rdsipath, max_depth, &pool);
+  if (rc != RDSI_SUCCESS) {
+    rdsi_pool_free(&pool);
+    if (rdsipath) {
+      Rf_error("Error applying RDSI-Path expression: %s (%s)", rdsipath,
+               rdsi_strerror(rc));
+    }
+    Rf_error("rdsi_all_elt_paths failed (%s)", rdsi_strerror(rc));
+  }
+
+  R_xlen_t n_paths = 0;
+  for (int64_t pos = 0; pos < pool.pool_nbytes; pos++) {
+    if (pool.pool[pos] == '\0')
+      n_paths++;
+  }
+
+  SEXP ans = PROTECT(Rf_allocVector(STRSXP, n_paths));
+  R_xlen_t k = 0;
+  int64_t start = 0;
+  for (int64_t pos = 0; pos < pool.pool_nbytes; pos++) {
+    if (pool.pool[pos] == '\0') {
+      SET_STRING_ELT(ans, k,
+                     Rf_mkCharLenCE((const char *)(pool.pool + start),
+                                    (int)(pos - start), CE_UTF8));
+      k++;
+      start = pos + 1;
+    }
+  }
+
+  rdsi_pool_free(&pool);
+  UNPROTECT(1);
+  return ans;
+}
+
 static const R_CallMethodDef CallEntries[] = {
     {"R_build_rdsi_index", (DL_FUNC)&R_build_rdsi_index, 2},
     {"R_read_rdsi_file", (DL_FUNC)&R_read_rdsi_file, 2},
@@ -331,6 +385,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"R_print_rdsi_index", (DL_FUNC)&R_print_rdsi_index, 4},
     {"R_rdsi_extract_subobjs", (DL_FUNC)&R_rdsi_extract_subobjs, 2},
     {"R_rdsi_extract_atomic_data", (DL_FUNC)&R_rdsi_extract_atomic_data, 4},
+    {"R_rdsi_all_elt_paths", (DL_FUNC)&R_rdsi_all_elt_paths, 3},
     {NULL, NULL, 0}};
 
 attribute_visible void R_init_indexrds(DllInfo *dll) {

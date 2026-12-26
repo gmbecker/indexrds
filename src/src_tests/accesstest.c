@@ -321,6 +321,11 @@ int main(void) {
     RUN_ERR(idx1, "ERR: union empty mid",      "/int | | /chr");
     RUN_ERR(idx1, "ERR: union leading space|", " | /int");
     RUN_ERR(idx1, "ERR: union trailing | sp",  "/int | ");
+    RUN_Q(idx1, "root bare /",                 "/",                                       0);
+    RUN_Q(idx1, "root bare / with spaces",     " / ",                                     0);
+    RUN_Q(idx1, "union with bare /",           "/ | /int",                                0, 3);
+    RUN_ERR(idx1, "ERR: trailing / after step", "/int/");
+    RUN_ERR(idx1, "ERR: bare //",              "//");
     RUN_ERR(idx1, "ERR: union bad 2nd branch", "/int | /bad[");
 
     /* Expected failures — disallowed fields, types, and operators */
