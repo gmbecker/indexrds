@@ -7,22 +7,34 @@
 rdsi_extract_atomic_data(index, rdsipath, start, n)
 }
 \arguments{
-\item{index}{(\code{indexRDS} or \code{character(1)})\cr A loaded \code{indexRDS} object, or
-a path to an \code{.rdsi}, \code{.rds}, or \code{.RData} file.}
+\item{index}{(\code{indexRDS} or \code{character(1)})\cr A loaded \code{indexRDS}
+object, or a path to an \code{.rdsi}, \code{.rds}, or \code{.RData} file.}
 
-\item{rdsipath}{(\code{character(1)})\cr An \code{RDSIPath} expression matching one or
-more extractable atomic vectors (\code{INTSXP}, \code{LGLSXP}, or \code{REALSXP}).}
+\item{rdsipath}{(\code{character(1)})\cr An \code{RDSIPath} expression
+matching one or more extractable atomic vectors (\code{INTSXP},
+\code{LGLSXP}, or \code{REALSXP}).}
 
 \item{start}{(\code{numeric(1)})\cr 1-based starting element index (\verb{>= 1}).}
 
-\item{n}{(\code{numeric(1)})\cr Number of contiguous elements to read (\verb{>= 1}).}
+\item{n}{(\code{numeric(1)})\cr Number of contiguous elements to read
+(\verb{>= 1}).}
 }
 \value{
 A list of atomic vector slices, one per matched element (empty list
 if \code{rdsipath} matches nothing).
 }
 \description{
-Reads a contiguous slice \verb{[start, start + n - 1]} directly from one or more
-fixed-width atomic vectors (\code{INTSXP}, \code{LGLSXP}, or \code{REALSXP}) matched by
-\code{rdsipath} without deserializing the full vector or file.
+Reads a contiguous slice \verb{[start, start + n - 1]} directly from
+one or more fixed-width atomic vectors (\code{INTSXP}, \code{LGLSXP}, or
+\code{REALSXP}) matched by \code{rdsipath} without deserializing the full
+vector or file.
+}
+\note{
+Attributes are not carried over from the original vector
+object.
+}
+\seealso{
+\code{vignette("rdsipath", package = "indexrds")} for illustrative
+\code{RDSIPath} expressions and common pitfalls; \code{\link[=rdsi_extract_objs]{rdsi_extract_objs()}} for
+the \code{RDSIPath} syntax specification.
 }

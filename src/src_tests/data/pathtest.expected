@@ -183,6 +183,24 @@
     step[0]: axis=/ name=WILDCARD preds=2
       pred[0]: chain=NONE lhs=DBL_ATED("class") op== rhs=STR("k")
       pred[1]: chain=OR lhs=DBL_ATED("class") op=!= rhs=STR("S")
+[PASS] extract bare_vec.rds /.       "/."
+    step[0]: axis=/ name=HERE preds=0
+[PASS] dup /a[1]                     "/a[1]"
+    step[0]: axis=/ name=BARE("a") preds=1
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(1)
+[PASS] dup /a[2]                     "/a[2]"
+    step[0]: axis=/ name=BARE("a") preds=1
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(2)
+[PASS] dup /a[3]                     "/a[3]"
+    step[0]: axis=/ name=BARE("a") preds=1
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(3)
+[PASS] dup quoted "a b"[2]           "/"a b"[2]"
+    step[0]: axis=/ name=QUOTED("a b") preds=1
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(2)
+[PASS] unquotable /b/@*[2]           "/b/@*[2]"
+    step[0]: axis=/ name=BARE("b") preds=0
+    step[1]: axis=/ name=WILDCARD preds=1
+      pred[0]: chain=NONE lhs=NO_NAME op=POS rhs=NUM(2)
 [PASS] child exist /*[first]         "/*[first]"
     step[0]: axis=/ name=WILDCARD preds=1
       pred[0]: chain=NONE lhs=BARE("first") op=EXIST
@@ -282,6 +300,63 @@
       pred[1]: chain=NONE lhs=BARE("first") op=EXIST
     step[1]: axis=/ name=BARE("second") preds=1
       pred[0]: chain=NONE lhs=DBL_ATED("length") op== rhs=NUM(1)
+[PASS] extract grow_test.rds /.      "/."
+    step[0]: axis=/ name=HERE preds=0
+[PASS] extract grow_test.rds /element_name_001_pad  "/element_name_001_pad"
+    step[0]: axis=/ name=BARE("element_name_001_pad") preds=0
+[PASS] extract lm_test.rds /coefficients  "/coefficients"
+    step[0]: axis=/ name=BARE("coefficients") preds=0
+[PASS] extract lm_test.rds /call     "/call"
+    step[0]: axis=/ name=BARE("call") preds=0
+[PASS] extract lm_test.rds /rank     "/rank"
+    step[0]: axis=/ name=BARE("rank") preds=0
+[PASS] extract lm_test.rds /df.residual  "/df.residual"
+    step[0]: axis=/ name=BARE("df.residual") preds=0
+[PASS] extract multi_bgzf.rds /head_val  "/head_val"
+    step[0]: axis=/ name=BARE("head_val") preds=0
+[PASS] extract multi_bgzf.rds /mid_chr  "/mid_chr"
+    step[0]: axis=/ name=BARE("mid_chr") preds=0
+[PASS] extract multi_bgzf.rds /tail_val  "/tail_val"
+    step[0]: axis=/ name=BARE("tail_val") preds=0
+[PASS] extract multi_bgzf.rds /tail_val/@note  "/tail_val/@note"
+    step[0]: axis=/ name=BARE("tail_val") preds=0
+    step[1]: axis=/ name=ATED("note") preds=0
+[PASS] extract multi_bgzf.rds /big_int1  "/big_int1"
+    step[0]: axis=/ name=BARE("big_int1") preds=0
+[PASS] extract multi_bgzf.rds /big_int2  "/big_int2"
+    step[0]: axis=/ name=BARE("big_int2") preds=0
+[PASS] extract str_dedup_test.rds /rep_chr  "/rep_chr"
+    step[0]: axis=/ name=BARE("rep_chr") preds=0
+[PASS] extract str_dedup_test.rds /branch_a/shared_a  "/branch_a/shared_a"
+    step[0]: axis=/ name=BARE("branch_a") preds=0
+    step[1]: axis=/ name=BARE("shared_a") preds=0
+[PASS] extract str_dedup_test.rds /branch_a/shared_a/@overlap_attr  "/branch_a/shared_a/@overlap_attr"
+    step[0]: axis=/ name=BARE("branch_a") preds=0
+    step[1]: axis=/ name=BARE("shared_a") preds=0
+    step[2]: axis=/ name=ATED("overlap_attr") preds=0
+[PASS] extract str_dedup_test.rds /branch_a/shared_a/@tag_collide  "/branch_a/shared_a/@tag_collide"
+    step[0]: axis=/ name=BARE("branch_a") preds=0
+    step[1]: axis=/ name=BARE("shared_a") preds=0
+    step[2]: axis=/ name=ATED("tag_collide") preds=0
+[PASS] extract str_dedup_test.rds /branch_a/tag_collide  "/branch_a/tag_collide"
+    step[0]: axis=/ name=BARE("branch_a") preds=0
+    step[1]: axis=/ name=BARE("tag_collide") preds=0
+[PASS] extract str_dedup_test.rds /branch_b/shared_a  "/branch_b/shared_a"
+    step[0]: axis=/ name=BARE("branch_b") preds=0
+    step[1]: axis=/ name=BARE("shared_a") preds=0
+[PASS] extract str_dedup_test.rds /branch_b/shared_b/@overlap_attr  "/branch_b/shared_b/@overlap_attr"
+    step[0]: axis=/ name=BARE("branch_b") preds=0
+    step[1]: axis=/ name=BARE("shared_b") preds=0
+    step[2]: axis=/ name=ATED("overlap_attr") preds=0
+[PASS] extract str_dedup_test.rds /branch_b/overlap_attr  "/branch_b/overlap_attr"
+    step[0]: axis=/ name=BARE("branch_b") preds=0
+    step[1]: axis=/ name=BARE("overlap_attr") preds=0
+[PASS] extract str_dedup_test.rds /grow_keys_dup/k25  "/grow_keys_dup/k25"
+    step[0]: axis=/ name=BARE("grow_keys_dup") preds=0
+    step[1]: axis=/ name=BARE("k25") preds=0
+[PASS] extract str_dedup_test.rds /grow_keys_dup/k50  "/grow_keys_dup/k50"
+    step[0]: axis=/ name=BARE("grow_keys_dup") preds=0
+    step[1]: axis=/ name=BARE("k50") preds=0
 [PASS] eq single-quoted str          "//*[@@type = 'REALSXP']"
     step[0]: axis=// name=WILDCARD preds=1
       pred[0]: chain=NONE lhs=DBL_ATED("type") op== rhs=STR("REALSXP")
@@ -816,6 +891,60 @@
 [PASS] ERR: bool str rhs             "/*[@@is_s4 = 'true']"
     step[0]: axis=/ name=WILDCARD preds=1
       pred[0]: chain=NONE lhs=DBL_ATED("is_s4") op== rhs=STR("true")
+[PASS] extract test.rds /nil         "/nil"
+    step[0]: axis=/ name=BARE("nil") preds=0
+[PASS] extract test.rds /lgl         "/lgl"
+    step[0]: axis=/ name=BARE("lgl") preds=0
+[PASS] extract test.rds /dbl         "/dbl"
+    step[0]: axis=/ name=BARE("dbl") preds=0
+[PASS] extract test.rds /cplx        "/cplx"
+    step[0]: axis=/ name=BARE("cplx") preds=0
+[PASS] extract test.rds /chr         "/chr"
+    step[0]: axis=/ name=BARE("chr") preds=0
+[PASS] extract test.rds /raw         "/raw"
+    step[0]: axis=/ name=BARE("raw") preds=0
+[PASS] extract test.rds /alt         "/alt"
+    step[0]: axis=/ name=BARE("alt") preds=0
+[PASS] extract test.rds /s3          "/s3"
+    step[0]: axis=/ name=BARE("s3") preds=0
+[PASS] extract test.rds /s4/@class   "/s4/@class"
+    step[0]: axis=/ name=BARE("s4") preds=0
+    step[1]: axis=/ name=ATED("class") preds=0
+[PASS] extract test.rds /expr        "/expr"
+    step[0]: axis=/ name=BARE("expr") preds=0
+[PASS] extract test.rds /ns          "/ns"
+    step[0]: axis=/ name=BARE("ns") preds=0
+[PASS] extract test.rds /prim        "/prim"
+    step[0]: axis=/ name=BARE("prim") preds=0
+[PASS] extract test.rds /spec        "/spec"
+    step[0]: axis=/ name=BARE("spec") preds=0
+[PASS] extract test.rds /env         "/env"
+    step[0]: axis=/ name=BARE("env") preds=0
+[PASS] extract test.rds /fn          "/fn"
+    step[0]: axis=/ name=BARE("fn") preds=0
+[PASS] extract test.rds /bc          "/bc"
+    step[0]: axis=/ name=BARE("bc") preds=0
+[PASS] extract test_bgzf.rds /int    "/int"
+    step[0]: axis=/ name=BARE("int") preds=0
+[PASS] extract test_bgzf.rds /s4/@class/@package  "/s4/@class/@package"
+    step[0]: axis=/ name=BARE("s4") preds=0
+    step[1]: axis=/ name=ATED("class") preds=0
+    step[2]: axis=/ name=ATED("package") preds=0
+[PASS] extract test_bgzf.rds /chr    "/chr"
+    step[0]: axis=/ name=BARE("chr") preds=0
+[PASS] extract test_gz.rds /int      "/int"
+    step[0]: axis=/ name=BARE("int") preds=0
+[PASS] extract test_gz.rds /s4/@class/@package  "/s4/@class/@package"
+    step[0]: axis=/ name=BARE("s4") preds=0
+    step[1]: axis=/ name=ATED("class") preds=0
+    step[2]: axis=/ name=ATED("package") preds=0
+[PASS] extract test_gz.rds /chr      "/chr"
+    step[0]: axis=/ name=BARE("chr") preds=0
+[PASS] extract test_v2.RData /x      "/x"
+    step[0]: axis=/ name=BARE("x") preds=0
+[PASS] extract test_v2.RData /y/msg  "/y/msg"
+    step[0]: axis=/ name=BARE("y") preds=0
+    step[1]: axis=/ name=BARE("msg") preds=0
 [PASS] v2 /nested/val                "/nested/val"
     step[0]: axis=/ name=BARE("nested") preds=0
     step[1]: axis=/ name=BARE("val") preds=0
@@ -828,5 +957,22 @@
 [PASS] v2 @@class != 'basecls'       "/*[@@class != 'basecls']"
     step[0]: axis=/ name=WILDCARD preds=1
       pred[0]: chain=NONE lhs=DBL_ATED("class") op=!= rhs=STR("basecls")
+[PASS] extract test_v2.rds /int      "/int"
+    step[0]: axis=/ name=BARE("int") preds=0
+[PASS] extract test_v2.rds /s3       "/s3"
+    step[0]: axis=/ name=BARE("s3") preds=0
+[PASS] extract zran_multi_gz.rds /head_val  "/head_val"
+    step[0]: axis=/ name=BARE("head_val") preds=0
+[PASS] extract zran_multi_gz.rds /mid_chr  "/mid_chr"
+    step[0]: axis=/ name=BARE("mid_chr") preds=0
+[PASS] extract zran_multi_gz.rds /tail_val  "/tail_val"
+    step[0]: axis=/ name=BARE("tail_val") preds=0
+[PASS] extract zran_multi_gz.rds /tail_val/@note  "/tail_val/@note"
+    step[0]: axis=/ name=BARE("tail_val") preds=0
+    step[1]: axis=/ name=ATED("note") preds=0
+[PASS] extract zran_multi_gz.rds /big_int1  "/big_int1"
+    step[0]: axis=/ name=BARE("big_int1") preds=0
+[PASS] extract zran_multi_gz.rds /big_int2  "/big_int2"
+    step[0]: axis=/ name=BARE("big_int2") preds=0
 
-Summary: 268 passed, 0 failed (total 268)
+Summary: 328 passed, 0 failed (total 328)

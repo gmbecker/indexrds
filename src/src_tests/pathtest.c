@@ -103,6 +103,7 @@ int main(int argc, char **argv) {
     char *cols[16];
     int ncols;
 
+    tsv_skip_header(fp, line, sizeof(line));
     while ((ncols = tsv_next_row(fp, line, sizeof(line), cols, 16)) > 0) {
         if (ncols < 5) {
             printf("[FAIL] malformed TSV row (ncols=%d)\n", ncols);

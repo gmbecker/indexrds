@@ -391,15 +391,14 @@ SEXP R_rdsipath_check_parse(SEXP pathsxp) {
   uint32_t n_preds = s->preds.n_used;
   rdsipath_free_stream(s);
 
-  if (rc != RDSI_SUCCESS || curpos != max_pos) {
-    Rf_error("Error parsing RDSI-Path '%s' at pos %llu/%llu (%s)", path_str,
-             (unsigned long long)curpos, (unsigned long long)max_pos,
-             rdsi_strerror(rc));
-  }
-
   SEXP ans = PROTECT(Rf_allocVector(INTSXP, 2));
-  INTEGER(ans)[0] = (int)n_steps;
-  INTEGER(ans)[1] = (int)n_preds;
+  if (rc != RDSI_SUCCESS || curpos != max_pos) {
+    INTEGER(ans)[0] = NA_INTEGER;
+    INTEGER(ans)[1] = NA_INTEGER;
+  } else {
+    INTEGER(ans)[0] = (int)n_steps;
+    INTEGER(ans)[1] = (int)n_preds;
+  }
   SEXP nms = PROTECT(Rf_allocVector(STRSXP, 2));
   SET_STRING_ELT(nms, 0, Rf_mkChar("steps"));
   SET_STRING_ELT(nms, 1, Rf_mkChar("preds"));

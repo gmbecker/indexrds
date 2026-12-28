@@ -1,288 +1,348 @@
-# label	path	parse_ok	exp_steps	exp_preds	fixture	access_ok	exp_elts	r_expr	cmp_mode
-simple child path	/a/b/c	1	3	0	-	-	-	-	-
-R dot/underscore names	/df/Sepal.Length/.hidden/..1	1	4	0	-	-	-	-	-
-descendant + wildcard	//results/*	1	2	0	-	-	-	-	-
-parent and here	/a/b/.././c	1	5	0	-	-	-	-	-
-quoted names + empty	/'my list'/"col 1"/""	1	3	0	-	-	-	-	-
-quoted special chars	/'a-b'/"x:y/z"/'100% (ok)'	1	3	0	-	-	-	-	-
-quoted opposite quote	/"don't"/'say "hi"'	1	2	0	-	-	-	-	-
-quoted pipe & brackets	/'a|b'/"c[1]"/@'d(e)'	1	3	0	-	-	-	-	-
-quoted special exist pred	/*['a-b' and @"x:y"]	1	1	2	-	-	-	-	-
-at-ed bare and quoted	/tbl/@children/@'my slot'	1	3	0	-	-	-	-	-
-positional + chained []	/a[2]/b[1][10]	1	2	3	-	-	-	-	-
-existence predicates	//df[col3]['my col'][@class][@'my attr']	1	1	4	-	-	-	-	-
-R attr named @length	/a/@length[1]	1	2	1	-	-	-	-	-
-R attr @length exist	/a[@length]	1	1	1	-	-	-	-	-
-eq-eq double-quoted str	//*[@@type == "INTSXP"]	1	1	1	-	-	-	-	-
-neq int	//*[@@length != 0]	1	1	1	-	-	-	-	-
-gt / gte / lt / lte	//*[@@length > 10][@@length >= 10][@@length < 50][@@length <= 50]	1	1	4	-	-	-	-	-
-and chain	//*[@@type = 'REALSXP' and @@length > 100]	1	1	2	-	-	-	-	-
-or + and chain	//df[col3 or @@length <= 10 and @@type != 'NILSXP']	1	1	3	-	-	-	-	-
-predicate-only step	//[@@length = 5]	1	1	1	-	-	-	-	-
-whitespace tolerance	/ a / b [ @@length >= 10 and @@type = 'VECSXP' ]	1	2	2	-	-	-	-	-
-negative int rhs	//*[@@length = -42]	1	1	1	-	-	-	-	-
-int64 rhs > 2^32	//*[@@length > 5000000000]	1	1	1	-	-	-	-	-
-all comparable @@ fields	//*[@@n_kids >= 1 and @@n_attrib > 0 and @@nbytes <= 1024 and @@is_obj = 1 and @@is_s4 == 0]	1	1	5	-	-	-	-	-
-compact cmp at eof	/a[@@n_kids=1]	1	1	1	-	-	-	-	-
-quoted comparable @@	/a[@@'n_attrib' >= 2]	1	1	1	-	-	-	-	-
-step_table growth (10)	/s1/s2/s3/s4/s5/s6/s7/s8/s9/s10	1	10	0	-	-	-	-	-
-pred_table growth (10)	/a[1][2][3][4][5][6][7][8][9][10]	1	1	10	-	-	-	-	-
-ERR: @@ as child name	/a/@@length	0	-	-	-	-	-	-	-
-ERR: @@ child + pos pred	/a/@@length[1]	0	-	-	-	-	-	-	-
-ERR: @@ existence pred	//*[@@type]	0	-	-	-	-	-	-	-
-ERR: unknown @@ field	//*[@@val = -42]	0	-	-	-	-	-	-	-
-ERR: triple @@@ field	//*[@@@length = 1]	0	-	-	-	-	-	-	-
-ERR: single-@ @length cmp	//*[@length = 5]	0	-	-	-	-	-	-	-
-ERR: non-comparable @val	//*[@val = -42]	0	-	-	-	-	-	-	-
-ERR: non-comparable @class	//*[@class = 'data.frame']	0	-	-	-	-	-	-	-
-ERR: non-cmp quoted @attr	//*[@'my attr' = 1]	0	-	-	-	-	-	-	-
-ERR: non-@ child cmp	//*[col1 = 5]	0	-	-	-	-	-	-	-
-ERR: non-@ quoted child cmp	//*['my col' = 5]	0	-	-	-	-	-	-	-
-ERR: no leading axis	a/b	0	-	-	-	-	-	-	-
-ERR: trailing slash	/a/	0	-	-	-	-	-	-	-
-ERR: unclosed quote	/'foo	0	-	-	-	-	-	-	-
-ERR: mismatched quote	/"foo'	0	-	-	-	-	-	-	-
-ERR: bare trailing @	/@	0	-	-	-	-	-	-	-
-ERR: empty @ before [	/@[1]	0	-	-	-	-	-	-	-
-ERR: unclosed bracket	/a[1	0	-	-	-	-	-	-	-
-ERR: empty bracket	/a[]	0	-	-	-	-	-	-	-
-ERR: missing rhs	/a[@@length =]	0	-	-	-	-	-	-	-
-ERR: bad operator	/a[@@length ~= 5]	0	-	-	-	-	-	-	-
-ERR: unclosed rhs quote	/a[@@type = 'REALSXP]	0	-	-	-	-	-	-	-
-ERR: dangling and	/a[@@length > 5 and]	0	-	-	-	-	-	-	-
-ERR: unquoted str rhs	/a[@@type = REALSXP]	0	-	-	-	-	-	-	-
-ERR: trailing garbage	/a[1]foo	0	-	-	-	-	-	-	-
-step alt basic	/(a|b)	1	1	0	-	-	-	-	-
-step alt 3-way + spaces	/( a | b | c )/d	1	2	0	-	-	-	-	-
-step alt quoted + pipe	/('a|b'|"c d")/e	1	2	0	-	-	-	-	-
-step alt mixed child+attr	/(a|@class)	1	1	0	-	-	-	-	-
-step alt + pred	/(a|b)[2]	1	1	1	-	-	-	-	-
-step alt single	/(a)	1	1	0	-	-	-	-	-
-ERR: alt trailing |	/(a|)	0	-	-	-	-	-	-	-
-ERR: alt leading |	/(|a)	0	-	-	-	-	-	-	-
-ERR: alt double ||	/(a||b)	0	-	-	-	-	-	-	-
-ERR: alt unclosed (	/(a|b	0	-	-	-	-	-	-	-
-ERR: alt @@ in parens	/(@@length|a)	0	-	-	-	-	-	-	-
-ERR: alt nested ((	/((a|b)|c)	0	-	-	-	-	-	-	-
-alt + chained cmp+pos	/(a|b|c)[@@type = 'INTSXP'][2]	1	1	2	-	-	-	-	-
-@@class cmp + or	/*[@@class = 'k' or @@class != 'S']	1	1	2	-	-	-	-	-
-child exist /*[first]	/*[first]	1	1	1	grow_test.rds	1	1	-	-
-exist + attr + step	/*[first]/second	1	2	1	grow_test.rds	1	102	-	-
-exist and 35th attr	/*[first and @custom_attr_35]	1	1	2	grow_test.rds	1	1	-	-
-step into 35th attr	/*[first]/@custom_attr_35	1	2	1	grow_test.rds	1	138	-	-
-mixed pos or exist	/*[2 or first]	1	1	2	grow_test.rds	1	1,2	-	-
-100th named child	/element_name_100_pad	1	1	0	grow_test.rds	1	100	-	-
-root // deep child name	//second	1	1	0	grow_test.rds	1	102	-	-
-dedup chained //*//second	//*//second	1	2	0	grow_test.rds	1	102	-	-
-dedup chained //.//@names	//.//@names	1	2	0	grow_test.rds	1	140,139	-	-
-root // deep @attr	//@custom_attr_35	1	1	0	grow_test.rds	1	138	-	-
-root // @names (2 depths)	//@names	1	1	0	grow_test.rds	1	140,139	-	-
-root // *[first]	//*[first]	1	1	1	grow_test.rds	1	1	-	-
-root // *[first and @35]	//*[first and @custom_attr_35]	1	1	2	grow_test.rds	1	1	-	-
-root // *[2] (2 depths)	//*[2]	1	1	1	grow_test.rds	1	2,102	-	-
-root // [3] (2 depths)	//[3]	1	1	1	grow_test.rds	1	3,103	-	-
-non-root /elt1//second	/element_name_001_pad//second	1	2	0	grow_test.rds	1	102	-	-
-non-root /elt1//@attr35	/element_name_001_pad//@custom_attr_35	1	2	0	grow_test.rds	1	138	-	-
-non-root /*[first]//third	/*[first]//third	1	2	1	grow_test.rds	1	103	-	-
-non-root /*[first]//[2]	/*[first]//[2]	1	2	2	grow_test.rds	1	102	-	-
-non-root /*[@35]//@names	/*[@custom_attr_35]//@names	1	2	1	grow_test.rds	1	139	-	-
-non-root exist+attr+//+pos	/*[first and @custom_attr_35]//second[1]	1	2	3	grow_test.rds	1	102	-	-
-non-root leaf //second	/element_name_002_pad//second	1	2	0	grow_test.rds	1	empty	-	-
-cmp n_kids=3 & n_attrib=36	/*[@@n_kids = 3 and @@n_attrib = 36]	1	1	2	grow_test.rds	1	1	-	-
-cmp non-root // + type&len	/*[first]//second[@@type = 'INTSXP' and @@length = 1]	1	2	3	grow_test.rds	1	102	-	-
-cmp n_kids -> //@attr nbytes	/*[@@n_kids = 3]//@custom_attr_35[@@nbytes = 12]	1	2	2	grow_test.rds	1	138	-	-
-cmp or n_kids=3 / n_attr>=36	/*[@@n_kids = 3 or @@n_attrib >= 36]	1	1	2	grow_test.rds	1	1	-	-
-chained cmp+exist non-term	/*[@@n_kids = 3][first]/second[@@length = 1]	1	2	3	grow_test.rds	1	102	-	-
-union grow child | attr	/*[first]/second | /*[first]/@custom_attr_35	-	-	-	grow_test.rds	1	102,138	-	-
-union grow // | 100th kid	/*[first]//second | /element_name_100_pad	-	-	-	grow_test.rds	1	102,100	-	-
-eq single-quoted str	//*[@@type = 'REALSXP']	1	1	1	test.RData	1	1	-	-
-RData /a	/a	1	1	0	test.RData	1	4	-	-
-RData /b	/b	1	1	0	test.RData	1	5	-	-
-RData /b/x	/b/x	1	2	0	test.RData	1	1	-	-
-RData /b/y	/b/y	1	2	0	test.RData	1	2	-	-
-RData wildcard /*	/*	1	1	0	test.RData	1	4,5	-	-
-RData union /a | /b/y	/a | /b/y	-	-	-	test.RData	1	4,2	-	-
-step alt attrs	/s4/(@class|@a)	1	2	0	test.rds	1	20,21	-	-
-ERR: empty alt parens	/()	0	-	-	test.rds	0	-	-	-
-root bare /	/	1	1	0	test.rds	1	0	-	-
-root bare / with spaces	 / 	1	1	0	test.rds	1	0	-	-
-wildcard attr /s4/@*	/s4/@*	1	2	0	test.rds	1	20,21	-	-
-wildcard attr pos /s4/@*[2]	/s4/@*[2]	1	2	1	test.rds	1	21	-	-
-wildcard attr desc //@*	//@*	1	1	0	test.rds	1	23,18,20,21,19	-	-
-wildcard attr exist /*[@*]	/*[@*]	1	1	1	test.rds	1	9,10	-	-
-chained attr cmp+pos	/s4/@*[@@type = 'INTSXP'][1]	1	2	2	test.rds	1	20	-	-
-desc + alt //(@class|@a)	//(@class|@a)	1	1	0	test.rds	1	18,20,21	-	-
-double // path	//*[@@is_obj = 1]//@class	1	2	1	test.rds	1	18,21	-	-
-double // + alt	//(s3|s4)//(@class|@package)	1	2	0	test.rds	1	18,21,19	-	-
-pred on PARENT	//@class/..[@@is_s4 = 1]	1	2	1	test.rds	1	10	-	-
-pred on PARENT + step	//@class/..[@@is_s4 = 1]/@class	1	3	1	test.rds	1	21	-	-
-NO_NAME non-pos pred	/[@class]	1	1	1	test.rds	1	9,10	-	-
-HERE with pred	/.[@names]	1	1	1	test.rds	1	0	-	-
-NO_NAME pos /[3]	/[3]	1	1	1	test.rds	1	3	-	-
-non-term chained [][]/step	/*[@class][2]/@class/@package	1	3	2	test.rds	1	19	-	-
-pos in or pred	/*[@class][1 or 2]	1	1	3	test.rds	1	9,10	-	-
-mixed pos or cmp	/*[1 or @@type = 'S4SXP']	1	1	2	test.rds	1	1,10	-	-
-chained [or][cmp]	/*[@@type = 'INTSXP' or @@type = 'S4SXP'][@@is_obj = 1]	1	1	3	test.rds	1	9,10	-	-
-non-term / pred + //	/*[@class]//@package	1	2	1	test.rds	1	19	-	-
-consecutive step alts	/(s3|s4)/(@class|@a)	1	2	0	test.rds	1	18,20,21	-	-
-double // with HERE	//.//@package	1	2	0	test.rds	1	19	-	-
-ERR: bare //	//	0	-	-	test.rds	0	-	-	-
-bare child /int	/int	1	1	0	test.rds	1	3	-	-
-bare child /s4	/s4	1	1	0	test.rds	1	10	-	-
-missing child	/does_not_exist	1	1	0	test.rds	1	empty	-	-
-single-quoted child	/'s3'	1	1	0	test.rds	1	9	-	-
-double-quoted child	/"expr"	1	1	0	test.rds	1	11	-	-
-wildcard /*	/*	1	1	0	test.rds	1	1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17	-	-
-root @names	/@names	1	1	0	test.rds	1	23	-	-
-s3 @class	/s3/@class	1	2	0	test.rds	1	18	-	-
-s4 @a	/s4/@a	1	2	0	test.rds	1	20	-	-
-s4 quoted @'class'	/s4/@'class'	1	2	0	test.rds	1	21	-	-
-chained @class/@package	/s4/@class/@package	1	3	0	test.rds	1	19	-	-
-missing attribute	/s4/@nope	1	2	0	test.rds	1	empty	-	-
-root HERE /.	/.	1	1	0	test.rds	1	0	-	-
-mid-path HERE	/s4/./@a	1	3	0	test.rds	1	20	-	-
-PARENT from attr	/s4/@a/..	1	3	0	test.rds	1	10	-	-
-double PARENT	/s4/@class/@package/../..	1	5	0	test.rds	1	10	-	-
-dedup PARENT /*/..	/*/..	1	2	0	test.rds	1	0	-	-
-PARENT of root	/..	1	1	0	test.rds	1	empty	-	-
-pos /*[1]	/*[1]	1	1	1	test.rds	1	1	-	-
-pos /*[10]	/*[10]	1	1	1	test.rds	1	10	-	-
-pos out of bounds	/*[99]	1	1	1	test.rds	1	empty	-	-
-attr pos /s4/@a[1]	/s4/@a[1]	1	2	1	test.rds	1	20	-	-
-attr pos /s4/@a[2]	/s4/@a[2]	1	2	1	test.rds	1	empty	-	-
-exist [@class]	/*[@class]	1	1	1	test.rds	1	9,10	-	-
-exist [@a]	/*[@a]	1	1	1	test.rds	1	10	-	-
-and [@class and @a]	/*[@class and @a]	1	1	2	test.rds	1	10	-	-
-or [@a or @class]	/*[@a or @class]	1	1	2	test.rds	1	9,10	-	-
-chained [@class][@a]	/*[@class][@a]	1	1	2	test.rds	1	10	-	-
-HERE failing pred	/.[@nonexistent]	1	1	1	test.rds	1	empty	-	-
-root // bare name	//s4	1	1	0	test.rds	1	10	-	-
-root // quoted name	//'s3'	1	1	0	test.rds	1	9	-	-
-root // missing name	//does_not_exist	1	1	0	test.rds	1	empty	-	-
-root // @class (2 hits)	//@class	1	1	0	test.rds	1	18,21	-	-
-root // nested @package	//@package	1	1	0	test.rds	1	19	-	-
-root // quoted @'package'	//@'package'	1	1	0	test.rds	1	19	-	-
-root // @class[@package]	//@class[@package]	1	1	1	test.rds	1	21	-	-
-root // *[@class]	//*[@class]	1	1	1	test.rds	1	9,10	-	-
-root // *[@class and @a]	//*[@class and @a]	1	1	2	test.rds	1	10	-	-
-root // *[1] multi-depth	//*[1]	1	1	1	test.rds	1	1,22	-	-
-non-root /s4//@package	/s4//@package	1	2	0	test.rds	1	19	-	-
-non-root /s4//@a	/s4//@a	1	2	0	test.rds	1	20	-	-
-non-root /s4//@class[@pkg]	/s4//@class[@package]	1	2	1	test.rds	1	21	-	-
-non-root /s4//@a[1]	/s4//@a[1]	1	2	1	test.rds	1	20	-	-
-non-root /s4//@a[2]	/s4//@a[2]	1	2	1	test.rds	1	empty	-	-
-non-root /*[@class]//@class	/*[@class]//@class	1	2	1	test.rds	1	18,21	-	-
-non-root /expr//*[1]	/expr//*[1]	1	2	1	test.rds	1	22	-	-
-non-root /s3//@package	/s3//@package	1	2	0	test.rds	1	empty	-	-
-cmp @@type = INTSXP	/*[@@type = 'INTSXP']	1	1	1	test.rds	1	3,9	-	-
-cmp @@type == S4SXP	/*[@@type == "S4SXP"]	1	1	1	test.rds	1	10	-	-
-cmp @@type = CLOSXP	/*[@@type = 'CLOSXP']	1	1	1	test.rds	1	14,15	-	-
-cmp // @@type = LANGSXP	//*[@@type = 'LANGSXP']	1	1	1	test.rds	1	22	-	-
-cmp non-root // @@type =	/s4//@a[@@type = 'INTSXP']	1	2	1	test.rds	1	20	-	-
-cmp non-root // @@type !=	/s4//@a[@@type != 'STRSXP']	1	2	1	test.rds	1	20	-	-
-cmp @@type != same	/s4//@a[@@type != 'INTSXP']	1	2	1	test.rds	1	empty	-	-
-cmp @@type valid 0 hits	/*[@@type = 'DOTSXP']	1	1	1	test.rds	1	empty	-	-
-cmp @@type unknown str	/*[@@type = 'NOT_A_TYPE']	1	1	1	test.rds	1	empty	-	-
-cmp @class @@type != INTSXP	/s3/@class[@@type != 'INTSXP']	1	2	1	test.rds	1	18	-	-
-cmp @class @@type != STR	/s3/@class[@@type != 'STRSXP']	1	2	1	test.rds	1	empty	-	-
-cmp @@length = 3	/*[@@length = 3]	1	1	1	test.rds	1	6,16	-	-
-cmp @@length > 2	/*[@@length > 2]	1	1	1	test.rds	1	6,16	-	-
-cmp @@length >= 2	/*[@@length >= 2]	1	1	1	test.rds	1	2,3,4,6,16,17	-	-
-cmp @@length < 0	/*[@@length < 0]	1	1	1	test.rds	1	empty	-	-
-cmp @@length <= 1 & INTSXP	/*[@@length <= 1 and @@type = 'INTSXP']	1	1	2	test.rds	1	9	-	-
-cmp @@n_kids > 0	/*[@@n_kids > 0]	1	1	1	test.rds	1	11	-	-
-cmp @@n_kids = 1	/*[@@n_kids = 1]	1	1	1	test.rds	1	11	-	-
-cmp @@n_attrib > 0	/*[@@n_attrib > 0]	1	1	1	test.rds	1	9,10	-	-
-cmp @@n_attrib >= 2	/*[@@n_attrib >= 2]	1	1	1	test.rds	1	10	-	-
-cmp //@class @@n_attrib = 1	//@class[@@n_attrib = 1]	1	1	1	test.rds	1	21	-	-
-cmp @@nbytes >= 100	/*[@@nbytes >= 100]	1	1	1	test.rds	1	8,15	-	-
-cmp @@nbytes < 10	/*[@@nbytes < 10]	1	1	1	test.rds	1	1,7,10	-	-
-cmp @@is_obj = 1	/*[@@is_obj = 1]	1	1	1	test.rds	1	9,10	-	-
-cmp @@is_s4 = 1	/*[@@is_s4 = 1]	1	1	1	test.rds	1	10	-	-
-cmp plain INTSXP (not obj)	/*[@@type = 'INTSXP' and @@is_obj = 0]	1	1	2	test.rds	1	3	-	-
-cmp S3 only (obj & !s4)	/*[@@is_obj = 1 and @@is_s4 = 0]	1	1	2	test.rds	1	9	-	-
-cmp S4 only (obj & s4!=0)	/*[@@is_obj = 1 and @@is_s4 != 0]	1	1	2	test.rds	1	10	-	-
-non-term @@is_s4=1/@a	/*[@@is_s4 = 1]/@a	1	2	1	test.rds	1	20	-	-
-non-term @@type/@class/@pkg	/*[@@type = 'S4SXP']/@class/@package	1	3	1	test.rds	1	19	-	-
-non-term @@n_kids>0/*	/*[@@n_kids > 0]/*	1	2	1	test.rds	1	22	-	-
-non-term S3/@class	/*[@@is_obj = 1 and @@is_s4 = 0]/@class	1	2	2	test.rds	1	18	-	-
-non-term + term cmp	/*[@@is_obj = 1]/@class[@@n_attrib = 1]	1	2	2	test.rds	1	21	-	-
-cmp or/and precedence (A|B&C)	/*[@@type = 'S4SXP' or @@type = 'INTSXP' and @@is_obj = 1]	1	1	3	test.rds	1	9,10	-	-
-cmp and/or precedence (A&B|C)	/*[@@type = 'INTSXP' and @@is_obj = 0 or @@type = 'S4SXP']	1	1	3	test.rds	1	3,10	-	-
-mixed exist and cmp	/*[@class and @@type = 'INTSXP']	1	1	2	test.rds	1	9	-	-
-mixed 3-term exist&cmp|cmp	/*[@class and @@n_attrib = 1 or @@n_kids > 0]	1	1	3	test.rds	1	9,11	-	-
-chained [][] cmp	/*[@@type = 'INTSXP'][@@is_obj = 0]	1	1	2	test.rds	1	3	-	-
-chained [][] num cmp	/*[@@length >= 2][@@nbytes < 20]	1	1	2	test.rds	1	2,3,16,17	-	-
-chained [][] non-term/@a	/*[@@is_obj = 1][@@n_attrib >= 2]/@a	1	2	2	test.rds	1	20	-	-
-cmp @@class = 'k'	/*[@@class = 'k']	1	1	1	test.rds	1	9	-	-
-cmp @@class = 'S'	/*[@@class = 'S']	1	1	1	test.rds	1	10	-	-
-cmp @@class = 'nope'	/*[@@class = 'nope']	1	1	1	test.rds	1	empty	-	-
-cmp @@class != 'k' (incl no)	/*[@@class != 'k']	1	1	1	test.rds	1	1,2,3,4,5,6,7,8,10,11,12,13,14,15,16,17	-	-
-cmp @class and @@class != 'k'	/*[@class and @@class != 'k']	1	1	2	test.rds	1	10	-	-
-cmp @@class or @@class	/*[@@class = 'k' or @@class = 'S']	1	1	2	test.rds	1	9,10	-	-
-cmp non-term @@class/@a	/*[@@class = 'S']/@a	1	2	1	test.rds	1	20	-	-
-cmp non-term @@class/@pkg	/*[@@class = 'S']/@class/@package	1	3	1	test.rds	1	19	-	-
-cmp root // @@class = 'k'	//*[@@class = 'k']	1	1	1	test.rds	1	9	-	-
-cmp chained [@@class][type]	/*[@@class = 'S'][@@type = 'S4SXP']	1	1	2	test.rds	1	10	-	-
-chained [@class][1]	/*[@class][1]	1	1	2	test.rds	1	9	-	-
-chained [@class][2]	/*[@class][2]	1	1	2	test.rds	1	10	-	-
-chained [@class][3]	/*[@class][3]	1	1	2	test.rds	1	empty	-	-
-compound [@class and 1]	/*[@class and 1]	1	1	2	test.rds	1	empty	-	-
-compound [@class and 9]	/*[@class and 9]	1	1	2	test.rds	1	9	-	-
-chained [INTSXP][1]	/*[@@type = 'INTSXP'][1]	1	1	2	test.rds	1	3	-	-
-union /int | /chr	/int | /chr	-	-	-	test.rds	1	3,6	-	-
-union /int|/dbl|/chr	/int|/dbl|/chr	-	-	-	test.rds	1	3,4,6	-	-
-union dedup /int | /int	/int | /int	-	-	-	test.rds	1	3	-	-
-union dedup overlap	/s3 | /*[@@class = 'k'] | /int	-	-	-	test.rds	1	9,3	-	-
-union attrs & deep paths	/s4/@class/@package | /s3/@class	-	-	-	test.rds	1	19,18	-	-
-union quoted names	/'int' | /"chr"	-	-	-	test.rds	1	3,6	-	-
-union // + pred + parent	//*[@@type = 'S4SXP'] | /s3/@class/..	-	-	-	test.rds	1	10,9	-	-
-union empty branch + match	/nonexistent | /int	-	-	-	test.rds	1	3	-	-
-union both empty	/nope1 | /nope2	-	-	-	test.rds	1	empty	-	-
-ERR: union empty mid	/int | | /chr	-	-	-	test.rds	0	-	-	-
-ERR: union leading space|	 | /int	-	-	-	test.rds	0	-	-	-
-ERR: union trailing | sp	/int | 	-	-	-	test.rds	0	-	-	-
-union with bare /	/ | /int	-	-	-	test.rds	1	0,3	-	-
-ERR: trailing / after step	/int/	0	-	-	test.rds	0	-	-	-
-step alt /(int|chr)	/(int|chr)	1	1	0	test.rds	1	3,6	-	-
-step alt spaces	/( int | chr )	1	1	0	test.rds	1	3,6	-	-
-step alt + pos [2]	/(int|chr)[2]	1	1	1	test.rds	1	6	-	-
-step alt + top union	/(int|chr) | /s3	-	-	-	test.rds	1	3,6,9	-	-
-step alt quoted	/('int'|"chr")	1	1	0	test.rds	1	3,6	-	-
-ERR: step alt trailing |	/(int|)	0	-	-	test.rds	0	-	-	-
-ERR: step alt double ||	/(int||chr)	0	-	-	test.rds	0	-	-	-
-ERR: step alt nested ((	/((int|chr)|s3)	0	-	-	test.rds	0	-	-	-
-desc + alt //(s3|s4)	//(s3|s4)	1	1	0	test.rds	1	9,10	-	-
-non-root desc + alt	/s4//(@package|@a)	1	2	0	test.rds	1	20,19	-	-
-non-term alt /(s3|s4)/@cls	/(s3|s4)/@class	1	2	0	test.rds	1	18,21	-	-
-mixed child+attr alt	/(int|@names)	1	1	0	test.rds	1	3,23	-	-
-dup option alt /(int|int)	/(int|int)	1	1	0	test.rds	1	3	-	-
-alt + exist pred	/(s3|s4)[@a]	1	1	1	test.rds	1	10	-	-
-alt + chained cmp+pos	/(int|chr|s3)[@@type = 'INTSXP'][2]	1	1	2	test.rds	1	9	-	-
-NO_NAME desc //[S4SXP]	//[@@type = 'S4SXP']	1	1	1	test.rds	1	10	-	-
-pred on PARENT /s4/@a/..	/s4/@a/..[@class]	1	3	1	test.rds	1	10	-	-
-double // //s4//@package	//s4//@package	1	2	0	test.rds	1	19	-	-
-double // //*//*	//*//*	1	2	0	test.rds	1	22	-	-
-double // //*//@*	//*//@*	1	2	0	test.rds	1	18,20,21,19	-	-
-ERR: union bad 2nd branch	/int | /bad[	-	-	-	test.rds	0	-	-	-
-ERR: unknown @@ field	/*[@@bogus = 1]	0	-	-	test.rds	0	-	-	-
-ERR: @@class > operator	/*[@@class > 'k']	1	1	1	test.rds	0	-	-	-
-ERR: @@class num rhs	/*[@@class = 1]	1	1	1	test.rds	0	-	-	-
-ERR: @class comparison	/*[@class = 'foo']	0	-	-	test.rds	0	-	-	-
-ERR: single-@ @length cmp	/*[@length = 2]	0	-	-	test.rds	0	-	-	-
-ERR: bare child cmp	/*[int = 2]	0	-	-	test.rds	0	-	-	-
-ERR: @@ as step name	/@@length	0	-	-	test.rds	0	-	-	-
-ERR: @@ existence pred	/*[@@type]	0	-	-	test.rds	0	-	-	-
-ERR: str > operator	/*[@@type > 'INTSXP']	1	1	1	test.rds	0	-	-	-
-ERR: str <= operator	/*[@@type <= 'STRSXP']	1	1	1	test.rds	0	-	-	-
-ERR: str field num rhs	/*[@@type = 13]	1	1	1	test.rds	0	-	-	-
-ERR: @@type empty str	/*[@@type = '']	1	1	1	test.rds	0	-	-	-
-ERR: num field str rhs	/*[@@length = 'foo']	1	1	1	test.rds	0	-	-	-
-ERR: bool > operator	/*[@@is_s4 > 0]	1	1	1	test.rds	0	-	-	-
-ERR: bool <= operator	/*[@@is_obj <= 1]	1	1	1	test.rds	0	-	-	-
-ERR: bool str rhs	/*[@@is_s4 = 'true']	1	1	1	test.rds	0	-	-	-
-v2 /nested/val	/nested/val	1	2	0	test_v2.rds	1	8	-	-
-v2 @@class = 'v2cls'	/*[@@class = 'v2cls']	1	1	1	test_v2.rds	1	4	-	-
-v2 @@class = 'basecls'	/*[@@class = 'basecls']	1	1	1	test_v2.rds	1	4	-	-
-v2 @@class != 'basecls'	/*[@@class != 'basecls']	1	1	1	test_v2.rds	1	1,2,3,5	-	-
-v2 union deep | @@class	/nested/val | /*[@@class = 'v2cls']	-	-	-	test_v2.rds	1	8,4	-	-
+label	path	parse_ok	exp_steps	exp_preds	fixture	access_ok	exp_elts	r_expr	cmp_mode	atomic_start	atomic_n
+simple child path	/a/b/c	1	3	0	-	-	-	-	-	-	-
+R dot/underscore names	/df/Sepal.Length/.hidden/..1	1	4	0	-	-	-	-	-	-	-
+descendant + wildcard	//results/*	1	2	0	-	-	-	-	-	-	-
+parent and here	/a/b/.././c	1	5	0	-	-	-	-	-	-	-
+quoted names + empty	/'my list'/"col 1"/""	1	3	0	-	-	-	-	-	-	-
+quoted special chars	/'a-b'/"x:y/z"/'100% (ok)'	1	3	0	-	-	-	-	-	-	-
+quoted opposite quote	/"don't"/'say "hi"'	1	2	0	-	-	-	-	-	-	-
+quoted pipe & brackets	/'a|b'/"c[1]"/@'d(e)'	1	3	0	-	-	-	-	-	-	-
+quoted special exist pred	/*['a-b' and @"x:y"]	1	1	2	-	-	-	-	-	-	-
+at-ed bare and quoted	/tbl/@children/@'my slot'	1	3	0	-	-	-	-	-	-	-
+positional + chained []	/a[2]/b[1][10]	1	2	3	-	-	-	-	-	-	-
+existence predicates	//df[col3]['my col'][@class][@'my attr']	1	1	4	-	-	-	-	-	-	-
+R attr named @length	/a/@length[1]	1	2	1	-	-	-	-	-	-	-
+R attr @length exist	/a[@length]	1	1	1	-	-	-	-	-	-	-
+eq-eq double-quoted str	//*[@@type == "INTSXP"]	1	1	1	-	-	-	-	-	-	-
+neq int	//*[@@length != 0]	1	1	1	-	-	-	-	-	-	-
+gt / gte / lt / lte	//*[@@length > 10][@@length >= 10][@@length < 50][@@length <= 50]	1	1	4	-	-	-	-	-	-	-
+and chain	//*[@@type = 'REALSXP' and @@length > 100]	1	1	2	-	-	-	-	-	-	-
+or + and chain	//df[col3 or @@length <= 10 and @@type != 'NILSXP']	1	1	3	-	-	-	-	-	-	-
+predicate-only step	//[@@length = 5]	1	1	1	-	-	-	-	-	-	-
+whitespace tolerance	/ a / b [ @@length >= 10 and @@type = 'VECSXP' ]	1	2	2	-	-	-	-	-	-	-
+negative int rhs	//*[@@length = -42]	1	1	1	-	-	-	-	-	-	-
+int64 rhs > 2^32	//*[@@length > 5000000000]	1	1	1	-	-	-	-	-	-	-
+all comparable @@ fields	//*[@@n_kids >= 1 and @@n_attrib > 0 and @@nbytes <= 1024 and @@is_obj = 1 and @@is_s4 == 0]	1	1	5	-	-	-	-	-	-	-
+compact cmp at eof	/a[@@n_kids=1]	1	1	1	-	-	-	-	-	-	-
+quoted comparable @@	/a[@@'n_attrib' >= 2]	1	1	1	-	-	-	-	-	-	-
+step_table growth (10)	/s1/s2/s3/s4/s5/s6/s7/s8/s9/s10	1	10	0	-	-	-	-	-	-	-
+pred_table growth (10)	/a[1][2][3][4][5][6][7][8][9][10]	1	1	10	-	-	-	-	-	-	-
+ERR: @@ as child name	/a/@@length	0	-	-	-	-	-	-	-	-	-
+ERR: @@ child + pos pred	/a/@@length[1]	0	-	-	-	-	-	-	-	-	-
+ERR: @@ existence pred	//*[@@type]	0	-	-	-	-	-	-	-	-	-
+ERR: unknown @@ field	//*[@@val = -42]	0	-	-	-	-	-	-	-	-	-
+ERR: triple @@@ field	//*[@@@length = 1]	0	-	-	-	-	-	-	-	-	-
+ERR: single-@ @length cmp	//*[@length = 5]	0	-	-	-	-	-	-	-	-	-
+ERR: non-comparable @val	//*[@val = -42]	0	-	-	-	-	-	-	-	-	-
+ERR: non-comparable @class	//*[@class = 'data.frame']	0	-	-	-	-	-	-	-	-	-
+ERR: non-cmp quoted @attr	//*[@'my attr' = 1]	0	-	-	-	-	-	-	-	-	-
+ERR: non-@ child cmp	//*[col1 = 5]	0	-	-	-	-	-	-	-	-	-
+ERR: non-@ quoted child cmp	//*['my col' = 5]	0	-	-	-	-	-	-	-	-	-
+ERR: no leading axis	a/b	0	-	-	-	-	-	-	-	-	-
+ERR: trailing slash	/a/	0	-	-	-	-	-	-	-	-	-
+ERR: unclosed quote	/'foo	0	-	-	-	-	-	-	-	-	-
+ERR: mismatched quote	/"foo'	0	-	-	-	-	-	-	-	-	-
+ERR: bare trailing @	/@	0	-	-	-	-	-	-	-	-	-
+ERR: empty @ before [	/@[1]	0	-	-	-	-	-	-	-	-	-
+ERR: unclosed bracket	/a[1	0	-	-	-	-	-	-	-	-	-
+ERR: empty bracket	/a[]	0	-	-	-	-	-	-	-	-	-
+ERR: missing rhs	/a[@@length =]	0	-	-	-	-	-	-	-	-	-
+ERR: bad operator	/a[@@length ~= 5]	0	-	-	-	-	-	-	-	-	-
+ERR: unclosed rhs quote	/a[@@type = 'REALSXP]	0	-	-	-	-	-	-	-	-	-
+ERR: dangling and	/a[@@length > 5 and]	0	-	-	-	-	-	-	-	-	-
+ERR: unquoted str rhs	/a[@@type = REALSXP]	0	-	-	-	-	-	-	-	-	-
+ERR: trailing garbage	/a[1]foo	0	-	-	-	-	-	-	-	-	-
+step alt basic	/(a|b)	1	1	0	-	-	-	-	-	-	-
+step alt 3-way + spaces	/( a | b | c )/d	1	2	0	-	-	-	-	-	-	-
+step alt quoted + pipe	/('a|b'|"c d")/e	1	2	0	-	-	-	-	-	-	-
+step alt mixed child+attr	/(a|@class)	1	1	0	-	-	-	-	-	-	-
+step alt + pred	/(a|b)[2]	1	1	1	-	-	-	-	-	-	-
+step alt single	/(a)	1	1	0	-	-	-	-	-	-	-
+ERR: alt trailing |	/(a|)	0	-	-	-	-	-	-	-	-	-
+ERR: alt leading |	/(|a)	0	-	-	-	-	-	-	-	-	-
+ERR: alt double ||	/(a||b)	0	-	-	-	-	-	-	-	-	-
+ERR: alt unclosed (	/(a|b	0	-	-	-	-	-	-	-	-	-
+ERR: alt @@ in parens	/(@@length|a)	0	-	-	-	-	-	-	-	-	-
+ERR: alt nested ((	/((a|b)|c)	0	-	-	-	-	-	-	-	-	-
+alt + chained cmp+pos	/(a|b|c)[@@type = 'INTSXP'][2]	1	1	2	-	-	-	-	-	-	-
+@@class cmp + or	/*[@@class = 'k' or @@class != 'S']	1	1	2	-	-	-	-	-	-	-
+extract bare_vec.rds /.	/.	1	1	0	bare_vec.rds	1	0	orig	identical	3	7
+dup /a[1]	/a[1]	1	1	1	dup_names.rds	1	1	orig[[1L]]	identical	-	-
+dup /a[2]	/a[2]	1	1	1	dup_names.rds	1	3	orig[[3L]]	identical	-	-
+dup /a[3]	/a[3]	1	1	1	dup_names.rds	1	4	orig[[4L]]	identical	-	-
+dup quoted "a b"[2]	/"a b"[2]	1	1	1	dup_names.rds	1	6	orig[[6L]]	identical	-	-
+unquotable /b/@*[2]	/b/@*[2]	1	2	1	dup_names.rds	1	13	attr(orig[[2L]], "a'b\"c")	identical	-	-
+child exist /*[first]	/*[first]	1	1	1	grow_test.rds	1	1	-	-	-	-
+exist + attr + step	/*[first]/second	1	2	1	grow_test.rds	1	102	orig$element_name_001_pad$second	identical	-	-
+exist and 35th attr	/*[first and @custom_attr_35]	1	1	2	grow_test.rds	1	1	-	-	-	-
+step into 35th attr	/*[first]/@custom_attr_35	1	2	1	grow_test.rds	1	138	attr(orig$element_name_001_pad, "custom_attr_35")	identical	-	-
+mixed pos or exist	/*[2 or first]	1	1	2	grow_test.rds	1	1,2	-	-	-	-
+100th named child	/element_name_100_pad	1	1	0	grow_test.rds	1	100	orig$element_name_100_pad	identical	-	-
+root // deep child name	//second	1	1	0	grow_test.rds	1	102	-	-	-	-
+dedup chained //*//second	//*//second	1	2	0	grow_test.rds	1	102	-	-	-	-
+dedup chained //.//@names	//.//@names	1	2	0	grow_test.rds	1	140,139	-	-	-	-
+root // deep @attr	//@custom_attr_35	1	1	0	grow_test.rds	1	138	-	-	-	-
+root // @names (2 depths)	//@names	1	1	0	grow_test.rds	1	140,139	-	-	-	-
+root // *[first]	//*[first]	1	1	1	grow_test.rds	1	1	-	-	-	-
+root // *[first and @35]	//*[first and @custom_attr_35]	1	1	2	grow_test.rds	1	1	-	-	-	-
+root // *[2] (2 depths)	//*[2]	1	1	1	grow_test.rds	1	2,102	-	-	-	-
+root // [3] (2 depths)	//[3]	1	1	1	grow_test.rds	1	3,103	-	-	-	-
+non-root /elt1//second	/element_name_001_pad//second	1	2	0	grow_test.rds	1	102	-	-	-	-
+non-root /elt1//@attr35	/element_name_001_pad//@custom_attr_35	1	2	0	grow_test.rds	1	138	-	-	-	-
+non-root /*[first]//third	/*[first]//third	1	2	1	grow_test.rds	1	103	-	-	-	-
+non-root /*[first]//[2]	/*[first]//[2]	1	2	2	grow_test.rds	1	102	-	-	-	-
+non-root /*[@35]//@names	/*[@custom_attr_35]//@names	1	2	1	grow_test.rds	1	139	-	-	-	-
+non-root exist+attr+//+pos	/*[first and @custom_attr_35]//second[1]	1	2	3	grow_test.rds	1	102	-	-	-	-
+non-root leaf //second	/element_name_002_pad//second	1	2	0	grow_test.rds	1	empty	-	-	-	-
+cmp n_kids=3 & n_attrib=36	/*[@@n_kids = 3 and @@n_attrib = 36]	1	1	2	grow_test.rds	1	1	-	-	-	-
+cmp non-root // + type&len	/*[first]//second[@@type = 'INTSXP' and @@length = 1]	1	2	3	grow_test.rds	1	102	-	-	-	-
+cmp n_kids -> //@attr nbytes	/*[@@n_kids = 3]//@custom_attr_35[@@nbytes = 12]	1	2	2	grow_test.rds	1	138	-	-	-	-
+cmp or n_kids=3 / n_attr>=36	/*[@@n_kids = 3 or @@n_attrib >= 36]	1	1	2	grow_test.rds	1	1	-	-	-	-
+chained cmp+exist non-term	/*[@@n_kids = 3][first]/second[@@length = 1]	1	2	3	grow_test.rds	1	102	-	-	-	-
+union grow child | attr	/*[first]/second | /*[first]/@custom_attr_35	-	-	-	grow_test.rds	1	102,138	-	-	-	-
+union grow // | 100th kid	/*[first]//second | /element_name_100_pad	-	-	-	grow_test.rds	1	102,100	-	-	-	-
+extract grow_test.rds /.	/.	1	1	0	grow_test.rds	1	0	orig	identical	-	-
+extract grow_test.rds /element_name_001_pad	/element_name_001_pad	1	1	0	grow_test.rds	1	1	orig$element_name_001_pad	identical	-	-
+extract lm_test.rds /coefficients	/coefficients	1	1	0	lm_test.rds	1	1	orig$coefficients	identical	-	-
+extract lm_test.rds /call	/call	1	1	0	lm_test.rds	1	10	orig$call	identical	-	-
+extract lm_test.rds /rank	/rank	1	1	0	lm_test.rds	1	4	orig$rank	identical	-	-
+extract lm_test.rds /df.residual	/df.residual	1	1	0	lm_test.rds	1	8	orig$df.residual	identical	-	-
+extract multi_bgzf.rds /head_val	/head_val	1	1	0	multi_bgzf.rds	1	1	orig$head_val	identical	-	-
+extract multi_bgzf.rds /mid_chr	/mid_chr	1	1	0	multi_bgzf.rds	1	3	orig$mid_chr	identical	-	-
+extract multi_bgzf.rds /tail_val	/tail_val	1	1	0	multi_bgzf.rds	1	5	orig$tail_val	identical	-	-
+extract multi_bgzf.rds /tail_val/@note	/tail_val/@note	1	2	0	multi_bgzf.rds	1	6	attr(orig$tail_val, "note")	identical	-	-
+extract multi_bgzf.rds /big_int1	/big_int1	1	1	0	multi_bgzf.rds	1	2	orig$big_int1	identical	50000	600000
+extract multi_bgzf.rds /big_int2	/big_int2	1	1	0	multi_bgzf.rds	1	4	orig$big_int2	identical	100000	550000
+extract str_dedup_test.rds /rep_chr	/rep_chr	1	1	0	str_dedup_test.rds	1	1	orig$rep_chr	identical	-	-
+extract str_dedup_test.rds /branch_a/shared_a	/branch_a/shared_a	1	2	0	str_dedup_test.rds	1	6	orig$branch_a$shared_a	identical	-	-
+extract str_dedup_test.rds /branch_a/shared_a/@overlap_attr	/branch_a/shared_a/@overlap_attr	1	3	0	str_dedup_test.rds	1	9	attr(orig$branch_a$shared_a, "overlap_attr")	identical	-	-
+extract str_dedup_test.rds /branch_a/shared_a/@tag_collide	/branch_a/shared_a/@tag_collide	1	3	0	str_dedup_test.rds	1	11	attr(orig$branch_a$shared_a, "tag_collide")	identical	-	-
+extract str_dedup_test.rds /branch_a/tag_collide	/branch_a/tag_collide	1	2	0	str_dedup_test.rds	1	8	orig$branch_a$tag_collide	identical	-	-
+extract str_dedup_test.rds /branch_b/shared_a	/branch_b/shared_a	1	2	0	str_dedup_test.rds	1	13	orig$branch_b$shared_a	identical	-	-
+extract str_dedup_test.rds /branch_b/shared_b/@overlap_attr	/branch_b/shared_b/@overlap_attr	1	3	0	str_dedup_test.rds	1	16	attr(orig$branch_b$shared_b, "overlap_attr")	identical	-	-
+extract str_dedup_test.rds /branch_b/overlap_attr	/branch_b/overlap_attr	1	2	0	str_dedup_test.rds	1	15	orig$branch_b$overlap_attr	identical	-	-
+extract str_dedup_test.rds /grow_keys_dup/k25	/grow_keys_dup/k25	1	2	0	str_dedup_test.rds	1	71	orig$grow_keys_dup$k25	identical	-	-
+extract str_dedup_test.rds /grow_keys_dup/k50	/grow_keys_dup/k50	1	2	0	str_dedup_test.rds	1	72	orig$grow_keys_dup$k50	identical	-	-
+eq single-quoted str	//*[@@type = 'REALSXP']	1	1	1	test.RData	1	1	-	-	-	-
+RData /a	/a	1	1	0	test.RData	1	4	orig$a	identical	-	-
+RData /b	/b	1	1	0	test.RData	1	5	orig$b	identical	-	-
+RData /b/x	/b/x	1	2	0	test.RData	1	1	orig$b$x	identical	-	-
+RData /b/y	/b/y	1	2	0	test.RData	1	2	-	-	-	-
+RData wildcard /*	/*	1	1	0	test.RData	1	4,5	-	-	-	-
+RData union /a | /b/y	/a | /b/y	-	-	-	test.RData	1	4,2	-	-	-	-
+step alt attrs	/s4/(@class|@a)	1	2	0	test.rds	1	20,21	-	-	-	-
+ERR: empty alt parens	/()	0	-	-	test.rds	0	-	-	-	-	-
+root bare /	/	1	1	0	test.rds	1	0	-	-	-	-
+root bare / with spaces	 / 	1	1	0	test.rds	1	0	-	-	-	-
+wildcard attr /s4/@*	/s4/@*	1	2	0	test.rds	1	20,21	-	-	-	-
+wildcard attr pos /s4/@*[2]	/s4/@*[2]	1	2	1	test.rds	1	21	-	-	-	-
+wildcard attr desc //@*	//@*	1	1	0	test.rds	1	23,18,20,21,19	-	-	-	-
+wildcard attr exist /*[@*]	/*[@*]	1	1	1	test.rds	1	9,10	-	-	-	-
+chained attr cmp+pos	/s4/@*[@@type = 'INTSXP'][1]	1	2	2	test.rds	1	20	-	-	-	-
+desc + alt //(@class|@a)	//(@class|@a)	1	1	0	test.rds	1	18,20,21	-	-	-	-
+double // path	//*[@@is_obj = 1]//@class	1	2	1	test.rds	1	18,21	-	-	-	-
+double // + alt	//(s3|s4)//(@class|@package)	1	2	0	test.rds	1	18,21,19	-	-	-	-
+pred on PARENT	//@class/..[@@is_s4 = 1]	1	2	1	test.rds	1	10	-	-	-	-
+pred on PARENT + step	//@class/..[@@is_s4 = 1]/@class	1	3	1	test.rds	1	21	-	-	-	-
+NO_NAME non-pos pred	/[@class]	1	1	1	test.rds	1	9,10	-	-	-	-
+HERE with pred	/.[@names]	1	1	1	test.rds	1	0	-	-	-	-
+NO_NAME pos /[3]	/[3]	1	1	1	test.rds	1	3	-	-	-	-
+non-term chained [][]/step	/*[@class][2]/@class/@package	1	3	2	test.rds	1	19	-	-	-	-
+pos in or pred	/*[@class][1 or 2]	1	1	3	test.rds	1	9,10	-	-	-	-
+mixed pos or cmp	/*[1 or @@type = 'S4SXP']	1	1	2	test.rds	1	1,10	-	-	-	-
+chained [or][cmp]	/*[@@type = 'INTSXP' or @@type = 'S4SXP'][@@is_obj = 1]	1	1	3	test.rds	1	9,10	-	-	-	-
+non-term / pred + //	/*[@class]//@package	1	2	1	test.rds	1	19	-	-	-	-
+consecutive step alts	/(s3|s4)/(@class|@a)	1	2	0	test.rds	1	18,20,21	-	-	-	-
+double // with HERE	//.//@package	1	2	0	test.rds	1	19	-	-	-	-
+ERR: bare //	//	0	-	-	test.rds	0	-	-	-	-	-
+bare child /int	/int	1	1	0	test.rds	1	3	orig$int	identical	-	-
+bare child /s4	/s4	1	1	0	test.rds	1	10	orig$s4	identical	-	-
+missing child	/does_not_exist	1	1	0	test.rds	1	empty	-	-	-	-
+single-quoted child	/'s3'	1	1	0	test.rds	1	9	-	-	-	-
+double-quoted child	/"expr"	1	1	0	test.rds	1	11	-	-	-	-
+wildcard /*	/*	1	1	0	test.rds	1	1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17	-	-	-	-
+root @names	/@names	1	1	0	test.rds	1	23	-	-	-	-
+s3 @class	/s3/@class	1	2	0	test.rds	1	18	attr(orig$s3, "class")	identical	-	-
+s4 @a	/s4/@a	1	2	0	test.rds	1	20	attr(orig$s4, "a")	identical	-	-
+s4 quoted @'class'	/s4/@'class'	1	2	0	test.rds	1	21	-	-	-	-
+chained @class/@package	/s4/@class/@package	1	3	0	test.rds	1	19	attr(attr(orig$s4, "class"), "package")	identical	-	-
+missing attribute	/s4/@nope	1	2	0	test.rds	1	empty	-	-	-	-
+root HERE /.	/.	1	1	0	test.rds	1	0	-	-	-	-
+mid-path HERE	/s4/./@a	1	3	0	test.rds	1	20	-	-	-	-
+PARENT from attr	/s4/@a/..	1	3	0	test.rds	1	10	-	-	-	-
+double PARENT	/s4/@class/@package/../..	1	5	0	test.rds	1	10	-	-	-	-
+dedup PARENT /*/..	/*/..	1	2	0	test.rds	1	0	-	-	-	-
+PARENT of root	/..	1	1	0	test.rds	1	empty	-	-	-	-
+pos /*[1]	/*[1]	1	1	1	test.rds	1	1	-	-	-	-
+pos /*[10]	/*[10]	1	1	1	test.rds	1	10	-	-	-	-
+pos out of bounds	/*[99]	1	1	1	test.rds	1	empty	-	-	-	-
+attr pos /s4/@a[1]	/s4/@a[1]	1	2	1	test.rds	1	20	-	-	-	-
+attr pos /s4/@a[2]	/s4/@a[2]	1	2	1	test.rds	1	empty	-	-	-	-
+exist [@class]	/*[@class]	1	1	1	test.rds	1	9,10	-	-	-	-
+exist [@a]	/*[@a]	1	1	1	test.rds	1	10	-	-	-	-
+and [@class and @a]	/*[@class and @a]	1	1	2	test.rds	1	10	-	-	-	-
+or [@a or @class]	/*[@a or @class]	1	1	2	test.rds	1	9,10	-	-	-	-
+chained [@class][@a]	/*[@class][@a]	1	1	2	test.rds	1	10	-	-	-	-
+HERE failing pred	/.[@nonexistent]	1	1	1	test.rds	1	empty	-	-	-	-
+root // bare name	//s4	1	1	0	test.rds	1	10	-	-	-	-
+root // quoted name	//'s3'	1	1	0	test.rds	1	9	-	-	-	-
+root // missing name	//does_not_exist	1	1	0	test.rds	1	empty	-	-	-	-
+root // @class (2 hits)	//@class	1	1	0	test.rds	1	18,21	-	-	-	-
+root // nested @package	//@package	1	1	0	test.rds	1	19	-	-	-	-
+root // quoted @'package'	//@'package'	1	1	0	test.rds	1	19	-	-	-	-
+root // @class[@package]	//@class[@package]	1	1	1	test.rds	1	21	-	-	-	-
+root // *[@class]	//*[@class]	1	1	1	test.rds	1	9,10	-	-	-	-
+root // *[@class and @a]	//*[@class and @a]	1	1	2	test.rds	1	10	-	-	-	-
+root // *[1] multi-depth	//*[1]	1	1	1	test.rds	1	1,22	-	-	-	-
+non-root /s4//@package	/s4//@package	1	2	0	test.rds	1	19	-	-	-	-
+non-root /s4//@a	/s4//@a	1	2	0	test.rds	1	20	-	-	-	-
+non-root /s4//@class[@pkg]	/s4//@class[@package]	1	2	1	test.rds	1	21	-	-	-	-
+non-root /s4//@a[1]	/s4//@a[1]	1	2	1	test.rds	1	20	-	-	-	-
+non-root /s4//@a[2]	/s4//@a[2]	1	2	1	test.rds	1	empty	-	-	-	-
+non-root /*[@class]//@class	/*[@class]//@class	1	2	1	test.rds	1	18,21	-	-	-	-
+non-root /expr//*[1]	/expr//*[1]	1	2	1	test.rds	1	22	-	-	-	-
+non-root /s3//@package	/s3//@package	1	2	0	test.rds	1	empty	-	-	-	-
+cmp @@type = INTSXP	/*[@@type = 'INTSXP']	1	1	1	test.rds	1	3,9	-	-	-	-
+cmp @@type == S4SXP	/*[@@type == "S4SXP"]	1	1	1	test.rds	1	10	-	-	-	-
+cmp @@type = CLOSXP	/*[@@type = 'CLOSXP']	1	1	1	test.rds	1	14,15	-	-	-	-
+cmp // @@type = LANGSXP	//*[@@type = 'LANGSXP']	1	1	1	test.rds	1	22	-	-	-	-
+cmp non-root // @@type =	/s4//@a[@@type = 'INTSXP']	1	2	1	test.rds	1	20	-	-	-	-
+cmp non-root // @@type !=	/s4//@a[@@type != 'STRSXP']	1	2	1	test.rds	1	20	-	-	-	-
+cmp @@type != same	/s4//@a[@@type != 'INTSXP']	1	2	1	test.rds	1	empty	-	-	-	-
+cmp @@type valid 0 hits	/*[@@type = 'DOTSXP']	1	1	1	test.rds	1	empty	-	-	-	-
+cmp @@type unknown str	/*[@@type = 'NOT_A_TYPE']	1	1	1	test.rds	1	empty	-	-	-	-
+cmp @class @@type != INTSXP	/s3/@class[@@type != 'INTSXP']	1	2	1	test.rds	1	18	-	-	-	-
+cmp @class @@type != STR	/s3/@class[@@type != 'STRSXP']	1	2	1	test.rds	1	empty	-	-	-	-
+cmp @@length = 3	/*[@@length = 3]	1	1	1	test.rds	1	6,16	-	-	-	-
+cmp @@length > 2	/*[@@length > 2]	1	1	1	test.rds	1	6,16	-	-	-	-
+cmp @@length >= 2	/*[@@length >= 2]	1	1	1	test.rds	1	2,3,4,6,16,17	-	-	-	-
+cmp @@length < 0	/*[@@length < 0]	1	1	1	test.rds	1	empty	-	-	-	-
+cmp @@length <= 1 & INTSXP	/*[@@length <= 1 and @@type = 'INTSXP']	1	1	2	test.rds	1	9	-	-	-	-
+cmp @@n_kids > 0	/*[@@n_kids > 0]	1	1	1	test.rds	1	11	-	-	-	-
+cmp @@n_kids = 1	/*[@@n_kids = 1]	1	1	1	test.rds	1	11	-	-	-	-
+cmp @@n_attrib > 0	/*[@@n_attrib > 0]	1	1	1	test.rds	1	9,10	-	-	-	-
+cmp @@n_attrib >= 2	/*[@@n_attrib >= 2]	1	1	1	test.rds	1	10	-	-	-	-
+cmp //@class @@n_attrib = 1	//@class[@@n_attrib = 1]	1	1	1	test.rds	1	21	-	-	-	-
+cmp @@nbytes >= 100	/*[@@nbytes >= 100]	1	1	1	test.rds	1	8,15	-	-	-	-
+cmp @@nbytes < 10	/*[@@nbytes < 10]	1	1	1	test.rds	1	1,7,10	-	-	-	-
+cmp @@is_obj = 1	/*[@@is_obj = 1]	1	1	1	test.rds	1	9,10	-	-	-	-
+cmp @@is_s4 = 1	/*[@@is_s4 = 1]	1	1	1	test.rds	1	10	-	-	-	-
+cmp plain INTSXP (not obj)	/*[@@type = 'INTSXP' and @@is_obj = 0]	1	1	2	test.rds	1	3	-	-	-	-
+cmp S3 only (obj & !s4)	/*[@@is_obj = 1 and @@is_s4 = 0]	1	1	2	test.rds	1	9	-	-	-	-
+cmp S4 only (obj & s4!=0)	/*[@@is_obj = 1 and @@is_s4 != 0]	1	1	2	test.rds	1	10	-	-	-	-
+non-term @@is_s4=1/@a	/*[@@is_s4 = 1]/@a	1	2	1	test.rds	1	20	-	-	-	-
+non-term @@type/@class/@pkg	/*[@@type = 'S4SXP']/@class/@package	1	3	1	test.rds	1	19	-	-	-	-
+non-term @@n_kids>0/*	/*[@@n_kids > 0]/*	1	2	1	test.rds	1	22	-	-	-	-
+non-term S3/@class	/*[@@is_obj = 1 and @@is_s4 = 0]/@class	1	2	2	test.rds	1	18	-	-	-	-
+non-term + term cmp	/*[@@is_obj = 1]/@class[@@n_attrib = 1]	1	2	2	test.rds	1	21	-	-	-	-
+cmp or/and precedence (A|B&C)	/*[@@type = 'S4SXP' or @@type = 'INTSXP' and @@is_obj = 1]	1	1	3	test.rds	1	9,10	-	-	-	-
+cmp and/or precedence (A&B|C)	/*[@@type = 'INTSXP' and @@is_obj = 0 or @@type = 'S4SXP']	1	1	3	test.rds	1	3,10	-	-	-	-
+mixed exist and cmp	/*[@class and @@type = 'INTSXP']	1	1	2	test.rds	1	9	-	-	-	-
+mixed 3-term exist&cmp|cmp	/*[@class and @@n_attrib = 1 or @@n_kids > 0]	1	1	3	test.rds	1	9,11	-	-	-	-
+chained [][] cmp	/*[@@type = 'INTSXP'][@@is_obj = 0]	1	1	2	test.rds	1	3	-	-	-	-
+chained [][] num cmp	/*[@@length >= 2][@@nbytes < 20]	1	1	2	test.rds	1	2,3,16,17	-	-	-	-
+chained [][] non-term/@a	/*[@@is_obj = 1][@@n_attrib >= 2]/@a	1	2	2	test.rds	1	20	-	-	-	-
+cmp @@class = 'k'	/*[@@class = 'k']	1	1	1	test.rds	1	9	-	-	-	-
+cmp @@class = 'S'	/*[@@class = 'S']	1	1	1	test.rds	1	10	-	-	-	-
+cmp @@class = 'nope'	/*[@@class = 'nope']	1	1	1	test.rds	1	empty	-	-	-	-
+cmp @@class != 'k' (incl no)	/*[@@class != 'k']	1	1	1	test.rds	1	1,2,3,4,5,6,7,8,10,11,12,13,14,15,16,17	-	-	-	-
+cmp @class and @@class != 'k'	/*[@class and @@class != 'k']	1	1	2	test.rds	1	10	-	-	-	-
+cmp @@class or @@class	/*[@@class = 'k' or @@class = 'S']	1	1	2	test.rds	1	9,10	-	-	-	-
+cmp non-term @@class/@a	/*[@@class = 'S']/@a	1	2	1	test.rds	1	20	-	-	-	-
+cmp non-term @@class/@pkg	/*[@@class = 'S']/@class/@package	1	3	1	test.rds	1	19	-	-	-	-
+cmp root // @@class = 'k'	//*[@@class = 'k']	1	1	1	test.rds	1	9	-	-	-	-
+cmp chained [@@class][type]	/*[@@class = 'S'][@@type = 'S4SXP']	1	1	2	test.rds	1	10	-	-	-	-
+chained [@class][1]	/*[@class][1]	1	1	2	test.rds	1	9	-	-	-	-
+chained [@class][2]	/*[@class][2]	1	1	2	test.rds	1	10	-	-	-	-
+chained [@class][3]	/*[@class][3]	1	1	2	test.rds	1	empty	-	-	-	-
+compound [@class and 1]	/*[@class and 1]	1	1	2	test.rds	1	empty	-	-	-	-
+compound [@class and 9]	/*[@class and 9]	1	1	2	test.rds	1	9	-	-	-	-
+chained [INTSXP][1]	/*[@@type = 'INTSXP'][1]	1	1	2	test.rds	1	3	-	-	-	-
+union /int | /chr	/int | /chr	-	-	-	test.rds	1	3,6	-	-	-	-
+union /int|/dbl|/chr	/int|/dbl|/chr	-	-	-	test.rds	1	3,4,6	-	-	-	-
+union dedup /int | /int	/int | /int	-	-	-	test.rds	1	3	-	-	-	-
+union dedup overlap	/s3 | /*[@@class = 'k'] | /int	-	-	-	test.rds	1	9,3	-	-	-	-
+union attrs & deep paths	/s4/@class/@package | /s3/@class	-	-	-	test.rds	1	19,18	-	-	-	-
+union quoted names	/'int' | /"chr"	-	-	-	test.rds	1	3,6	-	-	-	-
+union // + pred + parent	//*[@@type = 'S4SXP'] | /s3/@class/..	-	-	-	test.rds	1	10,9	-	-	-	-
+union empty branch + match	/nonexistent | /int	-	-	-	test.rds	1	3	-	-	-	-
+union both empty	/nope1 | /nope2	-	-	-	test.rds	1	empty	-	-	-	-
+ERR: union empty mid	/int | | /chr	-	-	-	test.rds	0	-	-	-	-	-
+ERR: union leading space|	 | /int	-	-	-	test.rds	0	-	-	-	-	-
+ERR: union trailing | sp	/int | 	-	-	-	test.rds	0	-	-	-	-	-
+union with bare /	/ | /int	-	-	-	test.rds	1	0,3	-	-	-	-
+ERR: trailing / after step	/int/	0	-	-	test.rds	0	-	-	-	-	-
+step alt /(int|chr)	/(int|chr)	1	1	0	test.rds	1	3,6	-	-	-	-
+step alt spaces	/( int | chr )	1	1	0	test.rds	1	3,6	-	-	-	-
+step alt + pos [2]	/(int|chr)[2]	1	1	1	test.rds	1	6	-	-	-	-
+step alt + top union	/(int|chr) | /s3	-	-	-	test.rds	1	3,6,9	-	-	-	-
+step alt quoted	/('int'|"chr")	1	1	0	test.rds	1	3,6	-	-	-	-
+ERR: step alt trailing |	/(int|)	0	-	-	test.rds	0	-	-	-	-	-
+ERR: step alt double ||	/(int||chr)	0	-	-	test.rds	0	-	-	-	-	-
+ERR: step alt nested ((	/((int|chr)|s3)	0	-	-	test.rds	0	-	-	-	-	-
+desc + alt //(s3|s4)	//(s3|s4)	1	1	0	test.rds	1	9,10	-	-	-	-
+non-root desc + alt	/s4//(@package|@a)	1	2	0	test.rds	1	20,19	-	-	-	-
+non-term alt /(s3|s4)/@cls	/(s3|s4)/@class	1	2	0	test.rds	1	18,21	-	-	-	-
+mixed child+attr alt	/(int|@names)	1	1	0	test.rds	1	3,23	-	-	-	-
+dup option alt /(int|int)	/(int|int)	1	1	0	test.rds	1	3	-	-	-	-
+alt + exist pred	/(s3|s4)[@a]	1	1	1	test.rds	1	10	-	-	-	-
+alt + chained cmp+pos	/(int|chr|s3)[@@type = 'INTSXP'][2]	1	1	2	test.rds	1	9	-	-	-	-
+NO_NAME desc //[S4SXP]	//[@@type = 'S4SXP']	1	1	1	test.rds	1	10	-	-	-	-
+pred on PARENT /s4/@a/..	/s4/@a/..[@class]	1	3	1	test.rds	1	10	-	-	-	-
+double // //s4//@package	//s4//@package	1	2	0	test.rds	1	19	-	-	-	-
+double // //*//*	//*//*	1	2	0	test.rds	1	22	-	-	-	-
+double // //*//@*	//*//@*	1	2	0	test.rds	1	18,20,21,19	-	-	-	-
+ERR: union bad 2nd branch	/int | /bad[	-	-	-	test.rds	0	-	-	-	-	-
+ERR: unknown @@ field	/*[@@bogus = 1]	0	-	-	test.rds	0	-	-	-	-	-
+ERR: @@class > operator	/*[@@class > 'k']	1	1	1	test.rds	0	-	-	-	-	-
+ERR: @@class num rhs	/*[@@class = 1]	1	1	1	test.rds	0	-	-	-	-	-
+ERR: @class comparison	/*[@class = 'foo']	0	-	-	test.rds	0	-	-	-	-	-
+ERR: single-@ @length cmp	/*[@length = 2]	0	-	-	test.rds	0	-	-	-	-	-
+ERR: bare child cmp	/*[int = 2]	0	-	-	test.rds	0	-	-	-	-	-
+ERR: @@ as step name	/@@length	0	-	-	test.rds	0	-	-	-	-	-
+ERR: @@ existence pred	/*[@@type]	0	-	-	test.rds	0	-	-	-	-	-
+ERR: str > operator	/*[@@type > 'INTSXP']	1	1	1	test.rds	0	-	-	-	-	-
+ERR: str <= operator	/*[@@type <= 'STRSXP']	1	1	1	test.rds	0	-	-	-	-	-
+ERR: str field num rhs	/*[@@type = 13]	1	1	1	test.rds	0	-	-	-	-	-
+ERR: @@type empty str	/*[@@type = '']	1	1	1	test.rds	0	-	-	-	-	-
+ERR: num field str rhs	/*[@@length = 'foo']	1	1	1	test.rds	0	-	-	-	-	-
+ERR: bool > operator	/*[@@is_s4 > 0]	1	1	1	test.rds	0	-	-	-	-	-
+ERR: bool <= operator	/*[@@is_obj <= 1]	1	1	1	test.rds	0	-	-	-	-	-
+ERR: bool str rhs	/*[@@is_s4 = 'true']	1	1	1	test.rds	0	-	-	-	-	-
+extract test.rds /nil	/nil	1	1	0	test.rds	1	1	orig$nil	identical	-	-
+extract test.rds /lgl	/lgl	1	1	0	test.rds	1	2	orig$lgl	identical	-	-
+extract test.rds /dbl	/dbl	1	1	0	test.rds	1	4	orig$dbl	identical	-	-
+extract test.rds /cplx	/cplx	1	1	0	test.rds	1	5	orig$cplx	identical	-	-
+extract test.rds /chr	/chr	1	1	0	test.rds	1	6	orig$chr	identical	-	-
+extract test.rds /raw	/raw	1	1	0	test.rds	1	7	orig$raw	identical	-	-
+extract test.rds /alt	/alt	1	1	0	test.rds	1	8	orig$alt	identical	-	-
+extract test.rds /s3	/s3	1	1	0	test.rds	1	9	orig$s3	identical	-	-
+extract test.rds /s4/@class	/s4/@class	1	2	0	test.rds	1	21	attr(orig$s4, "class")	identical	-	-
+extract test.rds /expr	/expr	1	1	0	test.rds	1	11	orig$expr	identical	-	-
+extract test.rds /ns	/ns	1	1	0	test.rds	1	13	orig$ns	identical	-	-
+extract test.rds /prim	/prim	1	1	0	test.rds	1	16	orig$prim	identical	-	-
+extract test.rds /spec	/spec	1	1	0	test.rds	1	17	orig$spec	identical	-	-
+extract test.rds /env	/env	1	1	0	test.rds	1	12	orig$env	env	-	-
+extract test.rds /fn	/fn	1	1	0	test.rds	1	14	orig$fn	fn	-	-
+extract test.rds /bc	/bc	1	1	0	test.rds	1	15	orig$bc	fn	-	-
+extract test_bgzf.rds /int	/int	1	1	0	test_bgzf.rds	1	3	orig$int	identical	-	-
+extract test_bgzf.rds /s4/@class/@package	/s4/@class/@package	1	3	0	test_bgzf.rds	1	19	attr(attr(orig$s4, "class"), "package")	identical	-	-
+extract test_bgzf.rds /chr	/chr	1	1	0	test_bgzf.rds	1	6	orig$chr	identical	-	-
+extract test_gz.rds /int	/int	1	1	0	test_gz.rds	1	3	orig$int	identical	-	-
+extract test_gz.rds /s4/@class/@package	/s4/@class/@package	1	3	0	test_gz.rds	1	19	attr(attr(orig$s4, "class"), "package")	identical	-	-
+extract test_gz.rds /chr	/chr	1	1	0	test_gz.rds	1	6	orig$chr	identical	-	-
+extract test_v2.RData /x	/x	1	1	0	test_v2.RData	1	3	orig$x	identical	-	-
+extract test_v2.RData /y/msg	/y/msg	1	2	0	test_v2.RData	1	1	orig$y$msg	identical	-	-
+v2 /nested/val	/nested/val	1	2	0	test_v2.rds	1	8	orig$nested$val	identical	-	-
+v2 @@class = 'v2cls'	/*[@@class = 'v2cls']	1	1	1	test_v2.rds	1	4	-	-	-	-
+v2 @@class = 'basecls'	/*[@@class = 'basecls']	1	1	1	test_v2.rds	1	4	-	-	-	-
+v2 @@class != 'basecls'	/*[@@class != 'basecls']	1	1	1	test_v2.rds	1	1,2,3,5	-	-	-	-
+v2 union deep | @@class	/nested/val | /*[@@class = 'v2cls']	-	-	-	test_v2.rds	1	8,4	-	-	-	-
+extract test_v2.rds /int	/int	1	1	0	test_v2.rds	1	1	orig$int	identical	-	-
+extract test_v2.rds /s3	/s3	1	1	0	test_v2.rds	1	4	orig$s3	identical	-	-
+extract zran_multi_gz.rds /head_val	/head_val	1	1	0	zran_multi_gz.rds	1	1	orig$head_val	identical	-	-
+extract zran_multi_gz.rds /mid_chr	/mid_chr	1	1	0	zran_multi_gz.rds	1	3	orig$mid_chr	identical	-	-
+extract zran_multi_gz.rds /tail_val	/tail_val	1	1	0	zran_multi_gz.rds	1	5	orig$tail_val	identical	-	-
+extract zran_multi_gz.rds /tail_val/@note	/tail_val/@note	1	2	0	zran_multi_gz.rds	1	6	attr(orig$tail_val, "note")	identical	-	-
+extract zran_multi_gz.rds /big_int1	/big_int1	1	1	0	zran_multi_gz.rds	1	2	orig$big_int1	identical	50000	600000
+extract zran_multi_gz.rds /big_int2	/big_int2	1	1	0	zran_multi_gz.rds	1	4	orig$big_int2	identical	100000	550000

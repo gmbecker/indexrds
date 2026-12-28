@@ -12,9 +12,10 @@ indexRDS(
 )
 }
 \arguments{
-\item{file}{(\code{character(1)}, \code{indexRDS}, or \code{NULL})\cr typically the path to an
-\code{.rds} or \code{.RData} file, an existing \code{indexRDS} object, or \code{NULL} when
-\code{index_file} follows \verb{<file>.rds.rdsi} / \verb{<file>.rdata.rdsi} naming.}
+\item{file}{(\code{character(1)}, \code{indexRDS}, or \code{NULL})\cr typically
+the path to an \code{.rds} or \code{.RData} file, an existing \code{indexRDS}
+object, or \code{NULL} when \code{index_file} follows \verb{<file>.rds.rdsi}
+/ \verb{<file>.rdata.rdsi} naming.}
 
 \item{index_file}{(\code{character(1)} or \code{NULL})\cr if non-null, the
 path to an existing \code{.rdsi} file.}
@@ -26,8 +27,8 @@ replaced by the newly generated index.}
 
 \item{zran_span}{(\code{numeric(1)})\cr If newly indexing a non-bgzf
 zipped serialization, the span size to use; ignored
-otherwise. See Details. Defaults to \code{NA} which uses the C-level
-default of 1MB.}
+otherwise. See Details. Defaults to \code{NA} which uses the
+C-level default of 1MB.}
 }
 \value{
 an \code{indexRDS} object.
@@ -36,18 +37,21 @@ an \code{indexRDS} object.
 Generate or Load an RDSI index
 }
 \details{
-If \code{file} is already an \code{indexRDS} object, a freshness check on the index is
-performed and if passed, \code{file} is immediately returned.
+If \code{file} is already an \code{indexRDS} object, a freshness check on
+the index is performed and if passed, \code{file} is immediately
+returned.
 
-If \code{index_file} is specified (and the file exists), the index is loaded with
-freshness-checking. If the index is viable it is immediately returned.
+If \code{index_file} is specified (and the file exists), the index is
+loaded with freshness-checking. If the index is viable it is
+immediately returned.
 
 Otherwise, constructs an RDSI index for \code{file} and returns an
-\code{indexRDS} object suitable for interrogating and extracting elements/data
-from \code{file}.
+\code{indexRDS} object suitable for interrogating and extracting
+elements/data from \code{file}.
 
-When \code{file} is a non-bgzf compressed serialization, \code{zran_span} is used to
-tune the index-size vs lookup performance tradeoff of ZRAN indexing (See
-the performance vignette for more detail). The default of 1MB (when
-span is \code{NA_real_}) should be reasonable for general use.
+When \code{file} is a non-bgzf compressed serialization, \code{zran_span} is
+used to tune the index-size vs lookup performance tradeoff of ZRAN
+indexing (See the performance vignette for more detail). The
+default of 1MB (when span is \code{NA_real_}) should be reasonable for
+general use.
 }

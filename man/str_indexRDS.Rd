@@ -44,3 +44,8 @@ summary in the terminal as a side-effect.
 \description{
 Create \code{str}-style Summary of \code{RDS}/\code{RData} File Contents
 }
+\seealso{
+\code{vignette("rdsipath", package = "indexrds")} for illustrative
+\code{RDSIPath} expressions and common pitfalls; \code{\link[=rdsi_extract_objs]{rdsi_extract_objs()}} for
+the \code{RDSIPath} syntax specification.
+}

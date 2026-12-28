@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../indexrds.h"
+#include "tsv_reader.h"
 
 static uint64_t plan_total_bytes(const rdsi_redirect_plan_t *plan) {
     uint64_t total = 0;
@@ -480,7 +481,111 @@ static int run_str_dump(const char *rds_path, uint32_t max_depth, uint32_t max_k
     return (rc == RDSI_SUCCESS) ? 0 : 1;
 }
 
+static int run_chunk_tests(const char *tsv_path, const char *out_path) {
+    FILE *fp = fopen(tsv_path, "r");
+    if (!fp) {
+        fprintf(stderr, "Failed to open %s\n", tsv_path);
+        return 1;
+    }
+
+    static const size_t small_chunks[] = {1, 3, 5, 7, 4096};
+    int passed = 0, failed = 0, case_idx = 0;
+    char cur_fx[256] = "";
+    rdsi_input_t *stream = NULL;
+    rdsi_index_t *index = NULL;
+
+    char line[4096];
+    char *cols[16];
+    int ncols;
+    tsv_skip_header(fp, line, sizeof(line));
+
+    while ((ncols = tsv_next_row(fp, line, sizeof(line), cols, 16)) > 0) {
+        if (ncols < 10 || strcmp(cols[5], "-") == 0 || strcmp(cols[8], "-") == 0) {
+            continue;
+        }
+        const char *fx = cols[5];
+        const char *path_str = cols[1];
+
+        if (strcmp(fx, cur_fx) != 0) {
+            free_rdsi_index(index);
+            free_rdsi_input(stream);
+            index = NULL;
+            stream = NULL;
+            char full_path[512];
+            snprintf(full_path, sizeof(full_path), "tests/test_data/%s", fx);
+            stream = create_rdsi_stream(full_path, raw, 0);
+            if (!stream) {
+                printf("[FAIL] extract %-32s open failed (%s)\n", path_str, full_path);
+                failed++;
+                continue;
+            }
+            index = build_rdsi_index(stream);
+            if (!index || index->first_error.err_code != RDSI_SUCCESS) {
+                printf("[FAIL] extract %-32s index failed (%s)\n", path_str, full_path);
+                failed++;
+                continue;
+            }
+            snprintf(cur_fx, sizeof(cur_fx), "%s", fx);
+        }
+
+        rdsi_matchset_t ms = {0};
+        rdsi_return_t rc = apply_rdsipath(index, path_str, &ms);
+        if (rc != RDSI_SUCCESS || ms.elts.n_used != 1) {
+            printf("[FAIL] extract %-32s apply_rdsipath rc=%d n=%" PRIu32 "\n",
+                   path_str, (int)rc, ms.elts.n_used);
+            free(ms.elt_idxs);
+            failed++;
+            continue;
+        }
+
+        uint32_t elt_idx = ms.elt_idxs[0];
+        rdsi_elt_row_t row = index->elt_table.elt_table[elt_idx];
+        uint64_t approx_sz = row.body_end_voffset - row.start_voffset;
+        size_t chunk_sz = (approx_sz > 65536)
+                              ? 4096
+                              : small_chunks[case_idx % (int)(sizeof(small_chunks) / sizeof(small_chunks[0]))];
+        case_idx++;
+
+        rdsi_extractor_t ext = {0};
+        int bad = 0;
+        rc = init_extractor(index, stream, elt_idx, &ext);
+        if (rc != RDSI_SUCCESS) bad = 1;
+        if (!bad && rdsi_write_subobj_file(&ext, out_path) != RDSI_SUCCESS) bad = 1;
+        if (!bad) bad = verify_indexed_rds(out_path);
+        if (!bad) {
+            rc = init_extractor(index, stream, elt_idx, &ext);
+            if (rc != RDSI_SUCCESS) bad = 1;
+            else bad = verify_chunked_matches_file(&ext, out_path, chunk_sz);
+        }
+        free_extractor(&ext);
+        free(ms.elt_idxs);
+
+        if (!bad) {
+            printf("[PASS] extract %-18s %-30s (chunk=%zu)\n", fx, path_str, chunk_sz);
+            passed++;
+        } else {
+            printf("[FAIL] extract %-18s %-30s (chunk=%zu)\n", fx, path_str, chunk_sz);
+            failed++;
+        }
+    }
+
+    fclose(fp);
+    remove(out_path);
+    free_rdsi_index(index);
+    free_rdsi_input(stream);
+    if (passed + failed == 0) {
+        printf("[FAIL] no extraction cases loaded from %s\n", tsv_path);
+        return 1;
+    }
+    printf("Extract chunk summary: %d passed, %d failed (total %d)\n",
+           passed, failed, passed + failed);
+    return failed ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 4 && strcmp(argv[1], "--chunk-tests") == 0) {
+        return run_chunk_tests(argv[2], argv[3]);
+    }
     if (argc == 3 && strcmp(argv[1], "--str-tests") == 0) {
         return run_str_lite_tests(argv[2]);
     }

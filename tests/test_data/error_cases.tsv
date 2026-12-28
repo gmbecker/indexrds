@@ -1,4 +1,4 @@
-# file	code	offset
+file	code	offset
 corrupt/01_bad_header_mode.rds	-4	0
 corrupt/02_bad_header_nl.rds	-3	0
 corrupt/03_trunc_header.rds	stream_reject	-

@@ -12,3 +12,7 @@
 (^|/)#.*#$
 (^|/)\.#
 (^|/)\.Rhistory$
+^air\.toml$
+^\.lintr$
+^indexrds\.code-workspace$
+

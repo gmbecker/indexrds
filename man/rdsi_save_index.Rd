@@ -9,7 +9,8 @@ rdsi_save_index(index, index_file = paste0(index@file, ".rdsi"))
 \arguments{
 \item{index}{(\code{indexRDS})\cr An (already loaded) rdsi index.}
 
-\item{index_file}{(\code{character(1)})\cr Path to write the index to. Defaults to \verb{<rds/Rdata name>.rdsi}.}
+\item{index_file}{(\code{character(1)})\cr Path to write the index
+to. Defaults to \verb{<rds/Rdata name>.rdsi}.}
 }
 \value{
 \code{index_file}, invisibly.

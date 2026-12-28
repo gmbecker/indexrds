@@ -6,7 +6,7 @@ usage() {
 Usage: $0 [OPTIONS]
 
 Build the core libindexrds shared library, test binaries, and standalone CLI,
-then run all 9 C and R test sections.
+then run all 9 C test sections.
 
 Options:
   --compile-only      Build libindexrds.so, test binaries, and rdsi_str CLI
@@ -131,65 +131,71 @@ run_test_block() {
 
 echo ""
 echo "=== 1. Valid RDS/RData indexing tests (EOF, 0 errors, golden table contents) ==="
-while IFS=$'\t' read -r rel_file; do
-    [[ -z "$rel_file" || "$rel_file" == \#* ]] && continue
-    f="tests/test_data/${rel_file}"
-    base="$(basename "$f")"
-    exp_file="src/src_tests/data/${base}.expected"
-    out_file="src/src_tests/bin/${base}.out"
-    set +e
-    ./src/src_tests/bin/indextest "$f" > "$out_file" 2>&1
-    rc=$?
-    set -e
-    if [ "$rc" -ne 0 ]; then
-        echo "[FAIL] $f indexing failed (rc=$rc):"
-        cat "$out_file"
-        record_fail "section 1: $f (rc=$rc)"
-    elif [ -f "$exp_file" ]; then
-        if diff -u "$exp_file" "$out_file"; then
-            echo "[PASS] $f (exact EOF, 0 errors, golden table match)"
+{
+    read -r _hdr
+    while IFS=$'\t' read -r rel_file; do
+        [[ -z "$rel_file" || "$rel_file" == \#* ]] && continue
+        f="tests/test_data/${rel_file}"
+        base="$(basename "$f")"
+        exp_file="src/src_tests/data/${base}.expected"
+        out_file="src/src_tests/bin/${base}.out"
+        set +e
+        ./src/src_tests/bin/indextest "$f" > "$out_file" 2>&1
+        rc=$?
+        set -e
+        if [ "$rc" -ne 0 ]; then
+            echo "[FAIL] $f indexing failed (rc=$rc):"
+            cat "$out_file"
+            record_fail "section 1: $f (rc=$rc)"
+        elif [ -f "$exp_file" ]; then
+            if diff -u "$exp_file" "$out_file"; then
+                echo "[PASS] $f (exact EOF, 0 errors, golden table match)"
+            else
+                echo "[FAIL] $f output differs from $exp_file"
+                record_fail "section 1: $f golden diff"
+            fi
         else
-            echo "[FAIL] $f output differs from $exp_file"
-            record_fail "section 1: $f golden diff"
+            echo "[PASS] $f (exact EOF, 0 errors)"
         fi
-    else
-        echo "[PASS] $f (exact EOF, 0 errors)"
-    fi
-done < tests/test_data/index_cases.tsv
+    done
+} < tests/test_data/index_cases.tsv
 
 echo ""
 echo "=== 2. Expected error (corrupt & unsupported) RDS/RData tests ==="
 corrupt_pass=0
 corrupt_fail=0
 
-while IFS=$'\t' read -r rel_file expect_code expect_off; do
-    [[ -z "$rel_file" || "$rel_file" == \#* ]] && continue
-    file="tests/test_data/${rel_file}"
-    set +e
-    out="$(./src/src_tests/bin/indextest "$file" 2>&1)"
-    rc=$?
-    set -e
-    if [ "$expect_code" = "stream_reject" ]; then
-        if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q 'Failed to open stream'; then
-            printf '[PASS] %-45s rejected by create_rdsi_stream\n' "$file"
-            corrupt_pass=$((corrupt_pass + 1))
+{
+    read -r _hdr
+    while IFS=$'\t' read -r rel_file expect_code expect_off; do
+        [[ -z "$rel_file" || "$rel_file" == \#* ]] && continue
+        file="tests/test_data/${rel_file}"
+        set +e
+        out="$(./src/src_tests/bin/indextest "$file" 2>&1)"
+        rc=$?
+        set -e
+        if [ "$expect_code" = "stream_reject" ]; then
+            if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q 'Failed to open stream'; then
+                printf '[PASS] %-45s rejected by create_rdsi_stream\n' "$file"
+                corrupt_pass=$((corrupt_pass + 1))
+            else
+                printf '[FAIL] %-45s rc=%d (expected stream open rejection)\n' "$file" "$rc"
+                corrupt_fail=$((corrupt_fail + 1))
+            fi
         else
-            printf '[FAIL] %-45s rc=%d (expected stream open rejection)\n' "$file" "$rc"
-            corrupt_fail=$((corrupt_fail + 1))
+            got_code="$(printf '%s\n' "$out" | awk '/first_error\.code:/ {print $2; exit}')"
+            got_off="$(printf '%s\n' "$out" | awk '/first_error\.offset:/ {print $2; exit}')"
+            if [ "$rc" -ne 0 ] && [ "$got_code" = "$expect_code" ] && [ "$got_off" = "$expect_off" ]; then
+                printf '[PASS] %-45s code=%s off=%s\n' "$file" "$got_code" "$got_off"
+                corrupt_pass=$((corrupt_pass + 1))
+            else
+                printf '[FAIL] %-45s rc=%d code=%s (exp %s) off=%s (exp %s)\n' \
+                    "$file" "$rc" "$got_code" "$expect_code" "$got_off" "$expect_off"
+                corrupt_fail=$((corrupt_fail + 1))
+            fi
         fi
-    else
-        got_code="$(printf '%s\n' "$out" | awk '/first_error\.code:/ {print $2; exit}')"
-        got_off="$(printf '%s\n' "$out" | awk '/first_error\.offset:/ {print $2; exit}')"
-        if [ "$rc" -ne 0 ] && [ "$got_code" = "$expect_code" ] && [ "$got_off" = "$expect_off" ]; then
-            printf '[PASS] %-45s code=%s off=%s\n' "$file" "$got_code" "$got_off"
-            corrupt_pass=$((corrupt_pass + 1))
-        else
-            printf '[FAIL] %-45s rc=%d code=%s (exp %s) off=%s (exp %s)\n' \
-                "$file" "$rc" "$got_code" "$expect_code" "$got_off" "$expect_off"
-            corrupt_fail=$((corrupt_fail + 1))
-        fi
-    fi
-done < tests/test_data/error_cases.tsv
+    done
+} < tests/test_data/error_cases.tsv
 echo "Error cases summary: $corrupt_pass passed, $corrupt_fail failed"
 if [ "$corrupt_fail" -ne 0 ]; then
     record_fail "section 2: error_cases.tsv" "$corrupt_fail"
@@ -225,11 +231,10 @@ echo "=== 5. End-to-end RDSIPath traversal tests (accessrds) ==="
 run_test_block "section 5: accesstest" ./src/src_tests/bin/accesstest
 
 echo ""
-echo "=== 6. End-to-end value extraction tests (extractrds + R readRDS/load) ==="
-run_test_block "section 6: verify_extracts.R" \
-    Rscript --vanilla src/src_tests/verify_extracts.R \
-    src/src_tests/extract_cases.tsv \
-    ./src/src_tests/bin/extracttest \
+echo "=== 6. End-to-end C extraction & chunked streaming tests (extractrds) ==="
+run_test_block "section 6: extracttest --chunk-tests" \
+    ./src/src_tests/bin/extracttest --chunk-tests \
+    tests/test_data/rdsipath_cases.tsv \
     src/src_tests/bin/extracted_tmp.rds
 
 echo ""
@@ -259,11 +264,14 @@ check_str_golden() {
     rm -f "$out_file"
 }
 
-while IFS=$'\t' read -r label fixture rdsipath depth kids exp_file; do
-    [[ -z "$label" || "$label" == \#* ]] && continue
-    [ "$rdsipath" != "-" ] && continue
-    check_str_golden "tests/test_data/${fixture}" "$depth" "$kids" "tests/test_data/${exp_file}" "$label"
-done < tests/test_data/str_cases.tsv
+{
+    read -r _hdr
+    while IFS=$'\t' read -r label fixture rdsipath depth kids exp_file; do
+        [[ -z "$label" || "$label" == \#* ]] && continue
+        [ "$rdsipath" != "-" ] && continue
+        check_str_golden "tests/test_data/${fixture}" "$depth" "$kids" "tests/test_data/${exp_file}" "$label"
+    done
+} < tests/test_data/str_cases.tsv
 
 run_test_block "section 7: extracttest --str-tests" \
     ./src/src_tests/bin/extracttest --str-tests tests/test_data/grow_test.rds

@@ -14,5 +14,9 @@ Description: Defines a 'tabix'-like sidecar index format for 'RDS' and 'RData' f
 License: Apache License (>= 2)
 Roxygen: list(markdown = TRUE)
 Imports: methods
+Suggests:
+    knitr,
+    rmarkdown
+VignetteBuilder: knitr
 Encoding: UTF-8
 Config/roxygen2/version: 8.0.0

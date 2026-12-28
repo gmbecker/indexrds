@@ -12,13 +12,18 @@ rdsi_load_index(
 )
 }
 \arguments{
-\item{file}{(\code{character(1)} or \code{NULL})\cr The target \emph{RDS/RData} file, or \code{NULL}.}
+\item{file}{(\code{character(1)} or \code{NULL})\cr The target \emph{RDS/RData}
+file, or \code{NULL}.}
 
-\item{index_file}{(\code{character(1)} or \code{NULL})\cr The \emph{RDSI index file} to directly load from. Defaults to \code{file} appended with \code{.rdsi} when \code{file} is non-\code{NULL}.}
+\item{index_file}{(\code{character(1)} or \code{NULL})\cr The \emph{RDSI index
+file} to directly load from. Defaults to \code{file} appended with
+\code{.rdsi} when \code{file} is non-\code{NULL}.}
 
-\item{check_freshness}{(\code{logical(1)})\cr Should freshness of the index be checked after load. Defaults to \code{TRUE}.}
+\item{check_freshness}{(\code{logical(1)})\cr Should freshness of the
+index be checked after load. Defaults to \code{TRUE}.}
 
-\item{stale_error}{(\code{logical(1)})\cr If \code{check_freshness}, should an error be thrown upon stale index. Defaults to \code{TRUE}.}
+\item{stale_error}{(\code{logical(1)})\cr If \code{check_freshness}, should
+an error be thrown upon stale index. Defaults to \code{TRUE}.}
 }
 \value{
 an \code{indexRDS} index object, or \code{NULL} if \code{check_freshness = TRUE},

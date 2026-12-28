@@ -5,13 +5,15 @@
 \alias{indexRDS-class}
 \title{RDSI Index Class}
 \description{
-S4 class representing an in-memory RDSI index pointing to an \code{.rds} or \code{.RData} file.
+S4 class representing an in-memory RDSI index pointing to an \code{.rds} or
+\code{.RData} file.
 }
 \section{Slots}{
 
 \describe{
 \item{\code{file}}{(\code{character(1)})\cr Path to the indexed \code{.rds} or \code{.RData} file.}
 
-\item{\code{index}}{(\code{externalptr})\cr External pointer to the underlying C \code{rdsi_index_t}.}
+\item{\code{index}}{(\code{externalptr})\cr External pointer to the underlying C
+\code{rdsi_index_t}.}
 }}
 

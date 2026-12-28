@@ -1,0 +1,363 @@
+---
+title: "RDSIPath Reference: Examples and Common Pitfalls"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{RDSIPath Reference: Examples and Common Pitfalls}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>"
+)
+```
+
+`RDSIPath` is a subset of XPath for addressing subobjects inside indexed `.rds`
+and `.RData` serializations without deserializing the whole file. For the
+complete formal syntax specification, see `?rdsi_extract_objs`.
+
+This vignette walks through illustrative `RDSIPath` expressions covering common
+querying patterns as well as the known caveats and gotchas, all executed live
+against a small example `.rds` file.
+
+## Example Serialization
+
+We first create an `.rds` file containing a nested list with named and unnamed
+elements, a `data.frame`, an S3 subclass of `data.frame`, a matrix, an S4
+object, duplicate names, an atomic vector, and an element whose name contains
+both single and double quotes.
+
+```{r build-example}
+library(indexrds)
+
+setClass("DemoS4", slots = c(assays = "list", label = "character"))
+
+df <- data.frame(
+  a = c(1L, 2L, 3L, 4L),
+  b = c(1.5, 2.5, 3.5, 4.5),
+  c = letters[1:4],
+  d = c(10, 20, 30, 40),
+  stringsAsFactors = FALSE
+)
+attr(df, "comment") <- "demo table"
+
+subclass_df <- df
+class(subclass_df) <- c("my_tbl", "data.frame")
+
+weird_names <- list("normal", "quoted")
+names(weird_names) <- c("plain", "both'and\"quotes")
+
+example_obj <- list(
+  results = list(
+    counts = c(10L, 20L, 30L),
+    metadata = data.frame(id = c(1L, 2L, 3L), score = c(0.1, 0.5, 0.9)),
+    summary = list(counts = c(1L, 2L), "item's value" = 42),
+    "my column" = c(100, 200)
+  ),
+  df = df,
+  subclass_df = subclass_df,
+  mat = matrix(1:6, nrow = 2),
+  s4_obj = new("DemoS4", assays = list(raw = c(1L, 2L, 3L, 4L, 5L)), label = "demo"),
+  dup_list = list(x = 10L, y = 20L, x = 30L),
+  list5 = list(5),
+  intvec = (1:100) * 2L,
+  weird_names = weird_names
+)
+
+rds_file <- tempfile(fileext = ".rds")
+saveRDS(example_obj, rds_file)
+idx <- indexRDS(rds_file)
+```
+
+We can inspect the indexed structure with `str_indexRDS()` without
+deserializing any payloads:
+
+```{r inspect-index}
+str_indexRDS(idx, max_depth = 3)
+```
+
+## Basic Navigation and Naming
+
+Every valid `RDSIPath` expression can be passed to `rdsi_extract_objs()`,
+`str_indexRDS()`, `rdsi_all_elt_paths()`, `rdsi_path_exists()`,
+`rdsi_normalize_path()`, and (when matching fixed-width atomic vectors)
+`rdsi_extract_atomic_data()`.
+
+Here we use `rdsi_normalize_path()` to show which canonical path(s) each
+expression resolves to, and `rdsi_extract_objs()` where seeing the extracted
+value is helpful.
+
+```{r basic-nav}
+# Root object itself
+rdsi_normalize_path("/", idx)
+
+# Direct child of the root
+rdsi_normalize_path("/results", idx)
+
+# Direct child named `counts` directly under `/results`
+rdsi_extract_objs(idx, "/results/counts")
+
+# Any element named `counts` at any depth
+rdsi_normalize_path("//counts", idx)
+
+# Any element named `counts` anywhere underneath `/results`
+rdsi_normalize_path("/results//counts", idx)
+
+# All direct children of the root (named or unnamed)
+rdsi_normalize_path("/*", idx)
+
+# ORSTEP under `/`: direct children matching any listed name
+rdsi_normalize_path("/results/(counts|metadata|summary)", idx)
+
+# ORSTEP under `//`: descendants at any depth matching any listed name
+rdsi_normalize_path("//(counts|metadata)", idx)
+
+# Quoted NAME steps for names with spaces or a single kind of quote
+rdsi_extract_objs(idx, "/results/'my column'")
+rdsi_extract_objs(idx, '/results/summary/"item\'s value"')
+```
+
+## Attributes and S4 Slots
+
+Attributes are addressed with `@attr`. Because `RDSIPath` does not read
+attribute payloads during path resolution, `@attr` can be used for **retrieval**
+(as an `ATTRIBUTE` step) or **existence checks** (`[@attr]`):
+
+```{r attrs-s4}
+# Retrieve column names of `/df` without deserializing its columns
+rdsi_extract_objs(idx, "/df/@names")
+
+# Retrieve the class attribute of `/subclass_df`
+rdsi_extract_objs(idx, "/subclass_df/@class")
+
+# Existence check: elements anywhere with a `dim` attribute
+rdsi_normalize_path("//*[ @dim ]", idx)
+
+# Retrieve an S4 slot (stored as an R attribute) from any S4 object
+rdsi_extract_objs(idx, "//*[@@is_s4 = 1]/@assays")
+```
+
+## Filtering with Index Metadata Predicates
+
+Index metadata fields (`length`, `type`, `n_kids`, `n_attrib`, `nbytes`,
+`is_obj`, `is_s4`, `class`) are captured at indexing time and referenced inside
+predicates using `@@`:
+
+```{r metadata-preds}
+# Any object whose class vector contains "data.frame" (S3 inheritance)
+rdsi_normalize_path('//*[@@class = "data.frame"]', idx)
+
+# Compound `and` predicate: numeric (REALSXP) vectors with length >= 4
+rdsi_normalize_path('//*[@@type = "REALSXP" and @@length >= 4]', idx)
+
+# Compound `or` predicate: integer or numeric columns of `/df`
+rdsi_normalize_path('/df/*[@@type = "INTSXP" or @@type = "REALSXP"]', idx)
+
+# Precedence (`and` binds tighter than `or`):
+# matches ANY INTSXP in `/df`, OR any REALSXP in `/df` with length > 10
+rdsi_normalize_path('/df/*[@@type = "INTSXP" or @@type = "REALSXP" and @@length > 10]', idx)
+
+# S4 objects with at least one indexed attribute/slot
+rdsi_normalize_path('//*[@@is_s4 = 1 and @@n_attrib > 0]', idx)
+
+# Large subobjects by serialized payload size in bytes
+rdsi_normalize_path('//*[@@nbytes >= 400]', idx)
+```
+
+### Chained Predicate Lists
+
+Multiple predicates on the same step (`[...][...]`) are evaluated left to right,
+each operating on the match set produced by the previous predicate:
+
+```{r chained-preds}
+# Filter `/df` children to REALSXP first, then take the 2nd REALSXP column (`d`)
+rdsi_normalize_path('/df/*[@@type = "REALSXP"][2]', idx)
+
+# Opposite order: take the 2nd child of `/df` (`b`), keep it iff it is REALSXP
+rdsi_normalize_path('/df/*[2][@@type = "REALSXP"]', idx)
+
+# Equivalent single compound predicate
+rdsi_normalize_path('/df/*[2 and @@type = "REALSXP"]', idx)
+
+# Take the 3rd child of `/df` (`c`, STRSXP), keep iff REALSXP -> matches nothing
+rdsi_normalize_path('/df/*[3][@@type = "REALSXP"]', idx)
+```
+
+## Positional Selection and Union Expressions
+
+```{r positional-union}
+# 2nd direct child of `/results` (named or unnamed)
+rdsi_normalize_path("/results/*[2]", idx)
+
+# Positional selection without a name or wildcard
+rdsi_normalize_path("/results/[2]", idx)
+
+# Disambiguating duplicate names within the same parent
+rdsi_extract_objs(idx, "/dup_list/x[1]")
+rdsi_extract_objs(idx, "/dup_list/x[2]")
+
+# Union expression: branches evaluated in order, BFS within each branch
+rdsi_normalize_path("/df/a | /results/counts", idx)
+
+# Deduplication: `/results/counts` is already matched by `//counts`,
+# so it appears only once, at its position from the first branch
+rdsi_normalize_path("//counts | /results/counts", idx)
+```
+
+## Walking Up and Across the Tree (`.` and `..`)
+
+The `HERE` step (`.`) re-selects all incoming matches, and the `PARENT` step
+(`..`) moves to the direct parent of each incoming match. Both can be chained
+and combined with predicates, wildcards, and attributes to navigate back up or
+sideways across a nested structure.
+
+### Simple uses
+
+```{r dot-dotdot-simple}
+# `.` re-selects the current match (useful for attaching predicates to `/`)
+rdsi_normalize_path("/results/.", idx)
+rdsi_normalize_path("/.[@@length = 9]", idx)
+
+# `..` moves to the direct parent of each match
+rdsi_normalize_path("//counts/..", idx)
+
+# Chaining `..` walks multiple levels up the nesting hierarchy
+rdsi_normalize_path("/results/summary/counts/../..", idx)
+```
+
+### Complex uses
+
+Because `RDSIPath` does not support nested path predicates (such as XPath's
+`*[counts]`), stepping down to a target child and walking back up with `..` is
+the idiomatic way to select **containers by their contents** or navigate to
+**sibling elements**:
+
+```{r dot-dotdot-complex}
+# Find containers holding a length-4 numeric vector (deduplicated even though
+# both `/df` and `/subclass_df` contain two matching columns, `b` and `d`)
+rdsi_normalize_path('//*[@@type = "REALSXP" and @@length = 4]/..', idx)
+
+# Step up from `counts`, then filter the parent container with a predicate
+rdsi_normalize_path("//counts/..[@@n_kids >= 3]", idx)
+
+# Navigate to a sibling element: find the `metadata` sibling of any `counts`
+rdsi_normalize_path("//counts/../metadata", idx)
+
+# Find all REALSXP siblings of any `counts` element at any depth
+rdsi_normalize_path('//counts/../*[@@type = "REALSXP"]', idx)
+
+# Combine `..` with predicates and `@attr`: get column names of any
+# `data.frame` that contains a column named `score`
+rdsi_extract_objs(idx, '//score/..[@@class = "data.frame"]/@names')
+```
+
+## Common Pitfalls and Gotchas
+
+### 1. Positional predicates filter the match set, not children
+
+In R, `x[2]` selects the second element *inside* `x`. In `RDSIPath`, `[2]`
+filters the **match set** of the step it is attached to:
+
+```{r gotcha-positional}
+# Selects the 2nd top-level object named `results` -> none exists!
+rdsi_extract_objs(idx, "/results[2]")
+
+# Instead, descend first with `/*[2]` (or `/[2]`)
+rdsi_normalize_path("/results/*[2]", idx)
+```
+
+### 2. Order matters when combining positional and filter predicates
+
+```{r gotcha-pred-order}
+# 1st child of `/df` is `a` (INTSXP), so requiring REALSXP matches nothing:
+rdsi_normalize_path('/df/*[1 and @@type = "REALSXP"]', idx)
+
+# To get the 1st REALSXP child of `/df` (which is `b`), filter first:
+rdsi_normalize_path('/df/*[@@type = "REALSXP"][1]', idx)
+```
+
+### 3. Atomic vector elements are not addressable as children
+
+Individual elements of atomic vectors are not indexed as separate child objects:
+
+```{r gotcha-atomic}
+# Matches nothing
+rdsi_extract_objs(idx, "/intvec/*")
+rdsi_extract_objs(idx, "/intvec/*[1]")
+
+# Instead, use `rdsi_extract_atomic_data()` to read a contiguous slice directly
+rdsi_extract_atomic_data(idx, "/intvec", start = 10, n = 5)
+```
+
+### 4. Length-one objects are not children of themselves
+
+Unlike R, where `list(5)[1][1][1][1]` still returns `list(5)`:
+
+```{r gotcha-length-one}
+# Matches the numeric vector `5`
+rdsi_extract_objs(idx, "/list5/*[1]")
+
+# Matches nothing (numeric vector `5` has no indexed children)
+rdsi_extract_objs(idx, "/list5/*[1]/*[1]")
+```
+
+### 5. `@@class !=` means "does not inherit", not XPath's existential `!=`
+
+In XPath, `!=` on a multi-valued sequence returns true if *any* element differs.
+In `RDSIPath`, `@@class != "data.frame"` means **no** element of the `class`
+vector equals `"data.frame"` (analogous to `!inherits()`):
+
+```{r gotcha-class-neq}
+# `subclass_df` has class c("my_tbl", "data.frame"):
+# it IS matched by `@@class = "data.frame"` and NOT matched by `@@class != "data.frame"`
+"/subclass_df" %in% rdsi_normalize_path('/*[@@class = "data.frame"]', idx)
+"/subclass_df" %in% rdsi_normalize_path('/*[@@class != "data.frame"]', idx)
+```
+
+### 6. Index metadata fields (`@@`) cannot be used in `NAME` steps
+
+`@@` fields are index metadata, not serialized data locations:
+
+```{r gotcha-field-step}
+# Invalid: parse error
+tryCatch(
+  rdsi_extract_objs(idx, "/df/@@length"),
+  error = function(e) message("Error: ", conditionMessage(e))
+)
+
+# Valid: use `@@` inside a predicate
+rdsi_normalize_path("/df[@@length = 4]", idx)
+```
+
+### 7. Non-interned attributes (`@`) cannot be used in comparison predicates
+
+Only attributes interned at indexing time (currently `class`, via `@@class`) can
+be compared in predicates:
+
+```{r gotcha-attr-cmp}
+# Invalid: parse error
+tryCatch(
+  rdsi_extract_objs(idx, '//*[@comment = "demo table"]'),
+  error = function(e) message("Error: ", conditionMessage(e))
+)
+
+# Valid: existence check with `[@attr]`
+rdsi_normalize_path('//*[@comment]', idx)
+```
+
+### 8. Names containing both `'` and `"` simultaneously
+
+Element names containing both quote types cannot be quoted in a `NAME` step;
+address them positionally instead (which is also the canonical form returned by
+`rdsi_all_elt_paths()`):
+
+```{r gotcha-both-quotes}
+rdsi_all_elt_paths(idx, "/weird_names")
+rdsi_extract_objs(idx, "/weird_names/[2]")
+```
+
+```{r cleanup, include = FALSE}
+unlink(rds_file)
+```
