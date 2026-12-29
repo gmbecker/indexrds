@@ -18,6 +18,8 @@ ALL_SECTIONS <- c(
   "v2",
   "compressed",
   "bgzf",
+  "bz2",
+  "xz",
   "corrupt",
   "golden_rdsi"
 )
@@ -359,7 +361,69 @@ if (run_section("bgzf")) {
 }
 
 # ---------------------------------------------------------------------------
-# Section 7: corrupt (corrupt/01..12*.rds derived from test.rds;
+# Section 7: bz2 (test_bz2.rds, multi_bz2.rds, rle_bz2.rds)
+# ---------------------------------------------------------------------------
+if (run_section("bz2")) {
+  cat("=== Section: bz2 ===\n")
+
+  # 7a. Single-block bzip2 copy of test.rds
+  saveRDS(
+    readRDS(file.path(data_dir, "test.rds")),
+    file.path(data_dir, "test_bz2.rds"),
+    compress = "bzip2"
+  )
+
+  # 7b. Multi-block bzip2 copy of zran_multi_gz.rds (~5.6 MB uncompressed)
+  saveRDS(
+    readRDS(file.path(data_dir, "zran_multi_gz.rds")),
+    file.path(data_dir, "multi_bz2.rds"),
+    compress = "bzip2"
+  )
+
+  # 7c. Highly repetitive vector whose RLE1-expanded single bzip2 block exceeds
+  #     level * 100,000 bytes (exercises bz2_inflate_syn_block outbuf growth)
+  rle_obj <- list(
+    zeros = integer(1000000L),
+    tail_val = 99L
+  )
+  saveRDS(rle_obj, file.path(data_dir, "rle_bz2.rds"), compress = "bzip2")
+}
+
+# ---------------------------------------------------------------------------
+# Section 7b: xz (test_xz.rds, multi_xz.rds)
+# ---------------------------------------------------------------------------
+if (run_section("xz")) {
+  cat("=== Section: xz ===\n")
+
+  # Single-block xz copy of test.rds via base R saveRDS(..., compress = "xz")
+  saveRDS(
+    readRDS(file.path(data_dir, "test.rds")),
+    file.path(data_dir, "test_xz.rds"),
+    compress = "xz"
+  )
+
+  # Multi-block/multi-stream xz copy of zran_multi_gz.rds (~5.6 MB uncompressed,
+  # 1 MiB per independent xz stream -> 6 seek checkpoints)
+  raw_bytes <- read_uncompressed_bytes(file.path(data_dir, "zran_multi_gz.rds"))
+  out_con <- file(file.path(data_dir, "multi_xz.rds"), open = "wb")
+  on.exit(close(out_con), add = TRUE)
+  tmp_xz <- tempfile(fileext = ".xz")
+  on.exit(unlink(tmp_xz), add = TRUE)
+  step <- 1024L * 1024L
+  pos <- 1L
+  n <- length(raw_bytes)
+  while (pos <= n) {
+    end <- min(pos + step - 1L, n)
+    xcon <- xzfile(tmp_xz, open = "wb", compression = 6L)
+    writeBin(raw_bytes[pos:end], xcon)
+    close(xcon)
+    writeBin(readBin(tmp_xz, what = "raw", n = file.info(tmp_xz)$size), out_con)
+    pos <- end + 1L
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Section 8: corrupt (corrupt/01..12*.rds derived from test.rds;
 #                     13_bad_rdata_magic.RData is in `rdata`,
 #                     14_unsupported_v1.rds is in `v2`)
 # ---------------------------------------------------------------------------
@@ -424,8 +488,9 @@ if (run_section("corrupt")) {
 }
 
 # ---------------------------------------------------------------------------
-# Section 8: golden_rdsi (test.rds.rdsi, test.RData.rdsi,
-#                         zran_multi_gz.rds.rdsi, multi_bgzf.rds.rdsi)
+# Section 9: golden_rdsi (test.rds.rdsi, test.RData.rdsi,
+#                         zran_multi_gz.rds.rdsi, multi_bgzf.rds.rdsi,
+#                         multi_bz2.rds.rdsi)
 # ---------------------------------------------------------------------------
 if (run_section("golden_rdsi")) {
   cat("=== Section: golden_rdsi ===\n")
@@ -433,7 +498,7 @@ if (run_section("golden_rdsi")) {
   if (!requireNamespace("indexrds", quietly = TRUE)) {
     stop("Package 'indexrds' must be installed to generate golden .rdsi files.")
   }
-  fixtures <- c("test.rds", "test.RData", "zran_multi_gz.rds", "multi_bgzf.rds")
+  fixtures <- c("test.rds", "test.RData", "zran_multi_gz.rds", "multi_bgzf.rds", "multi_bz2.rds", "multi_xz.rds")
   for (fx in fixtures) {
     fpath <- file.path(data_dir, fx)
     out_path <- paste0(fpath, ".rdsi")

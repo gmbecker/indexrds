@@ -113,6 +113,20 @@ extract multi_bgzf.rds /tail_val	/tail_val	1	1	0	multi_bgzf.rds	1	5	orig$tail_va
 extract multi_bgzf.rds /tail_val/@note	/tail_val/@note	1	2	0	multi_bgzf.rds	1	6	attr(orig$tail_val, "note")	identical	-	-
 extract multi_bgzf.rds /big_int1	/big_int1	1	1	0	multi_bgzf.rds	1	2	orig$big_int1	identical	50000	600000
 extract multi_bgzf.rds /big_int2	/big_int2	1	1	0	multi_bgzf.rds	1	4	orig$big_int2	identical	100000	550000
+extract multi_bz2.rds /head_val	/head_val	1	1	0	multi_bz2.rds	1	1	orig$head_val	identical	-	-
+extract multi_bz2.rds /mid_chr	/mid_chr	1	1	0	multi_bz2.rds	1	3	orig$mid_chr	identical	-	-
+extract multi_bz2.rds /tail_val	/tail_val	1	1	0	multi_bz2.rds	1	5	orig$tail_val	identical	-	-
+extract multi_bz2.rds /tail_val/@note	/tail_val/@note	1	2	0	multi_bz2.rds	1	6	attr(orig$tail_val, "note")	identical	-	-
+extract multi_bz2.rds /big_int1	/big_int1	1	1	0	multi_bz2.rds	1	2	orig$big_int1	identical	50000	600000
+extract multi_bz2.rds /big_int2	/big_int2	1	1	0	multi_bz2.rds	1	4	orig$big_int2	identical	100000	550000
+extract multi_xz.rds /head_val	/head_val	1	1	0	multi_xz.rds	1	1	orig$head_val	identical	-	-
+extract multi_xz.rds /mid_chr	/mid_chr	1	1	0	multi_xz.rds	1	3	orig$mid_chr	identical	-	-
+extract multi_xz.rds /tail_val	/tail_val	1	1	0	multi_xz.rds	1	5	orig$tail_val	identical	-	-
+extract multi_xz.rds /tail_val/@note	/tail_val/@note	1	2	0	multi_xz.rds	1	6	attr(orig$tail_val, "note")	identical	-	-
+extract multi_xz.rds /big_int1	/big_int1	1	1	0	multi_xz.rds	1	2	orig$big_int1	identical	50000	600000
+extract multi_xz.rds /big_int2	/big_int2	1	1	0	multi_xz.rds	1	4	orig$big_int2	identical	100000	550000
+extract rle_bz2.rds /zeros	/zeros	1	1	0	rle_bz2.rds	1	1	orig$zeros	identical	100000	500000
+extract rle_bz2.rds /tail_val	/tail_val	1	1	0	rle_bz2.rds	1	2	orig$tail_val	identical	-	-
 extract str_dedup_test.rds /rep_chr	/rep_chr	1	1	0	str_dedup_test.rds	1	1	orig$rep_chr	identical	-	-
 extract str_dedup_test.rds /branch_a/shared_a	/branch_a/shared_a	1	2	0	str_dedup_test.rds	1	6	orig$branch_a$shared_a	identical	-	-
 extract str_dedup_test.rds /branch_a/shared_a/@overlap_attr	/branch_a/shared_a/@overlap_attr	1	3	0	str_dedup_test.rds	1	9	attr(orig$branch_a$shared_a, "overlap_attr")	identical	-	-
@@ -312,9 +326,9 @@ ERR: bool str rhs	/*[@@is_s4 = 'true']	1	1	1	test.rds	0	-	-	-	-	-
 extract test.rds /nil	/nil	1	1	0	test.rds	1	1	orig$nil	identical	-	-
 extract test.rds /lgl	/lgl	1	1	0	test.rds	1	2	orig$lgl	identical	-	-
 extract test.rds /dbl	/dbl	1	1	0	test.rds	1	4	orig$dbl	identical	-	-
-extract test.rds /cplx	/cplx	1	1	0	test.rds	1	5	orig$cplx	identical	-	-
+extract test.rds /cplx	/cplx	1	1	0	test.rds	1	5	orig$cplx	identical	1	1
 extract test.rds /chr	/chr	1	1	0	test.rds	1	6	orig$chr	identical	-	-
-extract test.rds /raw	/raw	1	1	0	test.rds	1	7	orig$raw	identical	-	-
+extract test.rds /raw	/raw	1	1	0	test.rds	1	7	orig$raw	identical	1	1
 extract test.rds /alt	/alt	1	1	0	test.rds	1	8	orig$alt	identical	-	-
 extract test.rds /s3	/s3	1	1	0	test.rds	1	9	orig$s3	identical	-	-
 extract test.rds /s4/@class	/s4/@class	1	2	0	test.rds	1	21	attr(orig$s4, "class")	identical	-	-
@@ -328,6 +342,9 @@ extract test.rds /bc	/bc	1	1	0	test.rds	1	15	orig$bc	fn	-	-
 extract test_bgzf.rds /int	/int	1	1	0	test_bgzf.rds	1	3	orig$int	identical	-	-
 extract test_bgzf.rds /s4/@class/@package	/s4/@class/@package	1	3	0	test_bgzf.rds	1	19	attr(attr(orig$s4, "class"), "package")	identical	-	-
 extract test_bgzf.rds /chr	/chr	1	1	0	test_bgzf.rds	1	6	orig$chr	identical	-	-
+extract test_bz2.rds /int	/int	1	1	0	test_bz2.rds	1	3	orig$int	identical	-	-
+extract test_bz2.rds /s4/@class/@package	/s4/@class/@package	1	3	0	test_bz2.rds	1	19	attr(attr(orig$s4, "class"), "package")	identical	-	-
+extract test_bz2.rds /chr	/chr	1	1	0	test_bz2.rds	1	6	orig$chr	identical	-	-
 extract test_gz.rds /int	/int	1	1	0	test_gz.rds	1	3	orig$int	identical	-	-
 extract test_gz.rds /s4/@class/@package	/s4/@class/@package	1	3	0	test_gz.rds	1	19	attr(attr(orig$s4, "class"), "package")	identical	-	-
 extract test_gz.rds /chr	/chr	1	1	0	test_gz.rds	1	6	orig$chr	identical	-	-
@@ -340,6 +357,9 @@ v2 @@class != 'basecls'	/*[@@class != 'basecls']	1	1	1	test_v2.rds	1	1,2,3,5	-	-
 v2 union deep | @@class	/nested/val | /*[@@class = 'v2cls']	-	-	-	test_v2.rds	1	8,4	-	-	-	-
 extract test_v2.rds /int	/int	1	1	0	test_v2.rds	1	1	orig$int	identical	-	-
 extract test_v2.rds /s3	/s3	1	1	0	test_v2.rds	1	4	orig$s3	identical	-	-
+extract test_xz.rds /int	/int	1	1	0	test_xz.rds	1	3	orig$int	identical	-	-
+extract test_xz.rds /s4/@class/@package	/s4/@class/@package	1	3	0	test_xz.rds	1	19	attr(attr(orig$s4, "class"), "package")	identical	-	-
+extract test_xz.rds /chr	/chr	1	1	0	test_xz.rds	1	6	orig$chr	identical	-	-
 extract zran_multi_gz.rds /head_val	/head_val	1	1	0	zran_multi_gz.rds	1	1	orig$head_val	identical	-	-
 extract zran_multi_gz.rds /mid_chr	/mid_chr	1	1	0	zran_multi_gz.rds	1	3	orig$mid_chr	identical	-	-
 extract zran_multi_gz.rds /tail_val	/tail_val	1	1	0	zran_multi_gz.rds	1	5	orig$tail_val	identical	-	-

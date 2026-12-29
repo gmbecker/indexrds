@@ -32,7 +32,6 @@ static rdsi_return_t consume_predicate_op(rdsipath_stream_t *stream, rdsipath_pr
 
 void rdsipath_free_stream(rdsipath_stream_t *stream);
 rdsipath_stream_t *rdsipath_stream_init_n(const char *path_str, size_t path_len) {
-  bool bad = false;
   if (!path_str || path_len == 0) return NULL;
   rdsipath_stream_t *stream = (rdsipath_stream_t*)calloc(1, sizeof(rdsipath_stream_t));
   if (!stream) return NULL;
@@ -42,16 +41,6 @@ rdsipath_stream_t *rdsipath_stream_init_n(const char *path_str, size_t path_len)
   stream->stream[path_len] = '\0'; // ensure we still have the null terminator
   stream->curpos = 0;
   stream->max_pos = path_len;
-  stream->step_table = calloc(1, sizeof(rdsipath_step_t));
-  if (!stream->step_table) bad = true;
-  else stream->steps = (rdsi_table_extent_t){0, 1};
-  stream->name_table = calloc(1, sizeof(rdsipath_name_t));
-  if (!stream->name_table) bad = true;
-  else stream->names = (rdsi_table_extent_t){0, 1};
-  stream->pred_table = calloc(1, sizeof(rdsipath_predicate_t));
-  if (!stream->pred_table) bad = true;
-  else stream->preds = (rdsi_table_extent_t){0, 1};
-  if (bad) { rdsipath_free_stream(stream); return NULL;}
   return stream;
 }
 

@@ -10,15 +10,23 @@
 #include <stdbool.h>
 
 #include <stdint.h>
+#include <sys/stat.h>
 #include <zlib.h>
+#include <lzma.h>
 #include <ctype.h>
 
 #ifdef _WIN32
+typedef struct __stat64 rdsi_stat_t;
 #define RDSI_FSEEK(fp, off, whence) _fseeki64((fp), (int64_t)(off), (whence))
 #define RDSI_FTELL(fp)              ((int64_t)_ftelli64((fp)))
+#define RDSI_STAT(path, st_ptr)     _stat64((path), (st_ptr))
+#define RDSI_FSTAT(fp, st_ptr)      _fstat64(_fileno(fp), (st_ptr))
 #else
+typedef struct stat rdsi_stat_t;
 #define RDSI_FSEEK(fp, off, whence) fseeko((fp), (off_t)(off), (whence))
 #define RDSI_FTELL(fp)              ((int64_t)ftello((fp)))
+#define RDSI_STAT(path, st_ptr)     stat((path), (st_ptr))
+#define RDSI_FSTAT(fp, st_ptr)      fstat(fileno(fp), (st_ptr))
 #endif
 
 #define R_NO_REMAP
@@ -95,8 +103,12 @@ uint32_t rds_sxptype_strlen(uint32_t sxptype);
 typedef enum {
     raw = 0,
     zran = 1, // zran-compatible
-    bgzf = 2 // bgzf-compatible
+    bgzf = 2, // bgzf-compatible
+    bzip2 = 3,
+    xz = 4
 } seek_mode_t;
+
+#define STREAM_MODE_IS_BLOCK(mode) ((mode) == bgzf || (mode) == bzip2 || (mode) == xz)
 
 typedef enum {
     A = 'A',
@@ -273,7 +285,8 @@ typedef struct {
     rdsi_file_type_t file_type;
     serial_mode_t serial_mode;
     char *filename;
-    void *stream; // abstraction over file types
+    FILE *fp;     // owned by rdsi_input_t; closed in free_rdsi_input()
+    void *stream; // codec state (NULL for raw); freed in free_rdsi_input()
     offset pos;
     rdsi_return_t (*read)(void *stream, void *buf, uint64_t n); 
     rdsi_return_t (*skip)(void *stream, uint64_t n); 
@@ -328,13 +341,34 @@ rdsi_return_t rdsi_check_freshness(const rdsi_index_t *index, const char *filena
 rdsi_return_t read_zran(void *rdsi_in, void *out, offset n);
 rdsi_return_t skip_zran(void *rdsi_in, offset n);
 rdsi_return_t seek_zran(void *rdsi_in, offset target);
-rdsi_return_t read_bgzf(void *rdsi_in, void *dest, offset nbytes);
-rdsi_return_t skip_bgzf(void *rdsi_in, offset n);
-rdsi_return_t seek_bgzf(void *rdsi_in, offset n);
+rdsi_return_t read_block_stream(void *rdsi_in, void *dest, offset nbytes);
+rdsi_return_t skip_block_stream(void *rdsi_in, offset n);
+rdsi_return_t seek_block_stream(void *rdsi_in, offset n);
 
 rdsi_return_t read_u32(rdsi_input_t *stream, uint32_t *out);
 rdsi_return_t read_i32(rdsi_input_t *stream, int32_t *out);
 rdsi_return_t read_u64(rdsi_input_t *stream, uint64_t *out);
+static inline uint16_t decode_u16_le(const uint8_t b[2]) {
+    return (uint16_t)b[0] | ((uint16_t)b[1] << 8);
+}
+
+static inline uint32_t decode_u32_le(const uint8_t b[4]) {
+    return  (uint32_t)b[0]        | ((uint32_t)b[1] <<  8) |
+           ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+}
+
+static inline uint32_t decode_u32_be(const uint8_t b[4]) {
+    return ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
+           ((uint32_t)b[2] <<  8) |  (uint32_t)b[3];
+}
+
+static inline uint64_t decode_u64_be(const uint8_t b[8]) {
+    return ((uint64_t)b[0] << 56) | ((uint64_t)b[1] << 48) |
+           ((uint64_t)b[2] << 40) | ((uint64_t)b[3] << 32) |
+           ((uint64_t)b[4] << 24) | ((uint64_t)b[5] << 16) |
+           ((uint64_t)b[6] <<  8) |  (uint64_t)b[7];
+}
+
 void decode_int32_block(void *buf, size_t n, serial_mode_t mode);
 void decode_int64_block(void *buf, size_t n, serial_mode_t mode);
 rdsi_return_t read_r_xlen_t(rdsi_input_t *stream, rdsi_index_t *index, R_xlen_t *r_xlen_out);
@@ -378,22 +412,125 @@ typedef struct {
     rdsi_seek_header_t hdr;
 } rdsi_bgzf_point_t;
 
-#define BGZF_BLOCK_SIZE 65536
+typedef struct {
+    rdsi_seek_header_t hdr; // raw_offset (bytes), comp_offset (bytes)
+    uint8_t bits;           // 0..7 intra-byte bit offset
+    uint8_t _pad[7];
+} rdsi_bz2_point_t;
+_Static_assert(sizeof(rdsi_bz2_point_t) == 24, "rdsi_bz2_point_t size mismatch");
 
 typedef struct {
-    FILE    *fp;
-    z_stream strm;
-    uint8_t  inbuf[BGZF_BLOCK_SIZE];
-    uint8_t  outbuf[BGZF_BLOCK_SIZE];
-    offset block_comp_start; // start of current rds file block
-    offset block_raw_start; // start of current voffset block
-    offset next_raw_block; // start of next voffset block
-    offset next_comp_block; // start of next rds file block
+    rdsi_seek_header_t hdr; // raw_offset (bytes), comp_offset (bytes, 4-byte aligned)
+    uint8_t check;          // lzma_check (0..15) of enclosing .xz stream
+    uint8_t _pad[7];
+} rdsi_xz_point_t;
+_Static_assert(sizeof(rdsi_xz_point_t) == 24, "rdsi_xz_point_t size mismatch");
+
+#define BGZF_BLOCK_SIZE 65536
+
+typedef struct rdsi_block_stream {
+    FILE *fp;
+    uint8_t *outbuf;          // uncompressed block buffer (owned by codec struct)
+    offset block_comp_start;  // byte offset of current block in compressed file
+    offset block_raw_start;   // byte offset of current block in uncompressed stream
+    offset next_raw_block;    // byte offset of next block in uncompressed stream
+    offset next_comp_block;   // byte offset of next block in compressed file
     offset out_pos;
     offset block_nbytes;
     rdsi_seek_table_t *seek_table;
     bool indexing;
+
+    rdsi_return_t (*load_next_block)(struct rdsi_block_stream *s);
+    rdsi_return_t (*skip_block)(struct rdsi_block_stream *s); // NULL => fall back to load_next_block
+    rdsi_return_t (*seek_comp_pos)(struct rdsi_block_stream *s, const rdsi_seek_header_t *hdr);
+} rdsi_block_stream_t;
+
+typedef struct {
+    rdsi_block_stream_t base; // MUST be first
+    z_stream strm;
+    uint8_t  inbuf[BGZF_BLOCK_SIZE];
+    uint8_t  outbuf[BGZF_BLOCK_SIZE];
 } bgzf_stream_t;
+
+void bgzf_init_block_stream(bgzf_stream_t *bstream, FILE *fp);
+
+#define BGZF_MAX_IN_NBYTES  65280u
+#define BGZF_MAX_OUT_NBYTES 65536u
+
+typedef struct {
+    FILE *fp;
+    z_stream zstrm;
+    int level;
+    bool zstrm_init;
+    uint8_t inbuf[BGZF_MAX_IN_NBYTES];
+    offset in_nbytes;
+    uint8_t outbuf[BGZF_MAX_OUT_NBYTES];
+} bgzf_writer_t;
+
+rdsi_return_t bgzf_writer_init(bgzf_writer_t *w, FILE *fp, int level);
+rdsi_return_t bgzf_writer_write(bgzf_writer_t *w, const void *buf, size_t nbytes);
+rdsi_return_t bgzf_writer_finish(bgzf_writer_t *w);
+void bgzf_writer_destroy(bgzf_writer_t *w);
+
+#define BZ2_INBUF_SIZE 16384
+
+typedef struct {
+    rdsi_block_stream_t base; // MUST be first; base.outbuf is heap-allocated (max_outbuf_nbytes)
+    uint8_t level;            // 1..9 from BZh<level> header
+    uint8_t block_bit_start;  // 0..7 intra-byte bit offset of current block
+    uint8_t next_bit_offset;  // 0..7 intra-byte bit offset of next block
+    offset  max_outbuf_nbytes; // level * 100000 bytes
+    uint8_t *synbuf;          // reusable synthetic 1-block bz2 buffer
+    offset  max_synbuf_nbytes;
+    uint8_t inbuf[BZ2_INBUF_SIZE];
+    offset  in_pos;
+    offset  in_nbytes;
+} bz2_stream_t;
+
+void bz2_init_block_stream(bz2_stream_t *bstream, FILE *fp, uint8_t level);
+
+#define XZ_INBUF_SIZE  16384
+#define XZ_OUTBUF_SIZE 65536
+
+typedef struct {
+    rdsi_block_stream_t base; // MUST be first; base.outbuf points to outbuf
+    lzma_stream strm;
+    lzma_block block;         // must outlive lzma_block_decoder() until LZMA_STREAM_END
+    lzma_check check;
+    bool in_block;
+    bool need_stream_hdr;
+    offset fp_offset;         // current FILE * byte position
+    uint8_t inbuf[XZ_INBUF_SIZE];
+    offset in_pos;
+    offset in_nbytes;
+    uint8_t outbuf[XZ_OUTBUF_SIZE];
+} xz_stream_t;
+
+void xz_init_block_stream(xz_stream_t *xstream, FILE *fp);
+void xz_free_stream(xz_stream_t *xstream);
+
+#define XZ_WRITER_OUTBUF_SIZE   65536u
+#define XZ_DEFAULT_BLOCK_NBYTES (1024u * 1024u)
+
+typedef struct {
+    FILE *fp;
+    lzma_stream strm;
+    bool strm_init;
+    offset block_nbytes;
+    offset in_block_nbytes;
+    uint8_t outbuf[XZ_WRITER_OUTBUF_SIZE];
+} xz_writer_t;
+
+rdsi_return_t xz_writer_init(xz_writer_t *w, FILE *fp, uint32_t preset, offset block_nbytes);
+rdsi_return_t xz_writer_write(xz_writer_t *w, const void *buf, size_t nbytes);
+rdsi_return_t xz_writer_finish(xz_writer_t *w);
+void xz_writer_destroy(xz_writer_t *w);
+
+/* Losslessly recompress any RDS/RData file (raw/gz/bgzf/bz2/xz) into BGZF or
+ * multi-block XZ. Pass dst_mode == raw for auto (gz->bgzf, xz->xz, else bgzf). */
+rdsi_return_t rdsi_recompress_file(const char *src_path, const char *dst_path,
+                                   seek_mode_t dst_mode, int level,
+                                   offset block_nbytes);
 
 // rdsipath maybe move to another header?
 
@@ -552,8 +689,20 @@ typedef struct {
 void rdsi_set_seek_table(rdsi_index_t *index, rdsi_input_t *stream);
 rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
                              uint32_t elt_idx, rdsi_extractor_t *extractor);
+rdsi_return_t init_extractor_multi(rdsi_index_t *index, rdsi_input_t *stream,
+                                   const uint32_t *elt_idxs, uint32_t n_elts,
+                                   rdsi_extractor_t *extractor);
+rdsi_return_t init_extractor_str_multi(rdsi_index_t *index, rdsi_input_t *stream,
+                                       uint32_t elt_idx, offset str_pos,
+                                       offset n_elts,
+                                       rdsi_extractor_t *extractor);
+rdsi_return_t rdsi_extract_list_data(rdsi_index_t *index, rdsi_input_t *stream,
+                                     uint32_t elt_idx, offset idx_in_data,
+                                     offset vec_elts_to_read,
+                                     rdsi_extractor_t *extractor);
 rdsi_return_t rdsi_read_redir_stream(rdsi_extractor_t *extractor, uint8_t *out,
                                      size_t nbytes, size_t *n_read_out);
+rdsi_return_t rdsi_write_subobj_fp(rdsi_extractor_t *extractor, FILE *fp);
 rdsi_return_t rdsi_write_subobj_file(rdsi_extractor_t *extractor,
                                      const char *fname);
 rdsi_return_t rdsi_resolve_start_elts(rdsi_index_t *index, const char *rdsipath, rdsi_matchset_t *matches_out);
@@ -583,7 +732,8 @@ void *rdsi_grow_array(void *array, uint64_t curused, uint64_t curmax,
 offset rdsi_vector_payload_start(rdsi_elt_row_t elt_row);
 
 // maybe add more contiguous block-in-rds types here later
-#define RDSI_ATOMIC_EXTRACTABLE(type) ((type) == INTSXP || (type) == LGLSXP || (type) == REALSXP)
+#define RDSI_ATOMIC_EXTRACTABLE(type) ((type) == INTSXP || (type) == LGLSXP || (type) == REALSXP \
+                                    || (type) == CPLXSXP || (type) == RAWSXP)
 
 uint32_t rdsi_atomic_elt_size(int sexptype);
 
@@ -642,6 +792,26 @@ const rdsi_name_row_t *rdsi_lookup_elt_class(const rdsi_index_t *index,
 } while (0)
 
 rdsi_return_t rdsi_ok_or_fail(offset voffset, rdsi_index_t *index, rdsi_return_t code, const char *msg);
+
+#define CHAR_TO_DIGIT(c) ((c) - '0')
+
+static inline int detect_bz2_level(uint8_t *magic) {
+    int digit = (int) CHAR_TO_DIGIT(magic[3]);
+    if (strncmp((const char *)magic, "BZh", 3) == 0 &&
+        digit > 0 && digit < 10) {
+        return digit;
+    }
+    return -1;
+}
+static inline bool detect_xz_magic(const uint8_t *magic) {
+    static const uint8_t xz_magic[6] = {0xfd, '7', 'z', 'X', 'Z', 0x00};
+    return memcmp(magic, xz_magic, sizeof(xz_magic)) == 0;
+}
+static inline int read_bz2_magic(FILE *fp) {
+    uint8_t magic[4] = {0};
+    if (fread(magic, 1, sizeof(magic), fp) != sizeof(magic)) return -1;
+    return detect_bz2_level(magic);
+}
 
 
 //////////////////////////////////////////////////////////////////

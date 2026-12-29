@@ -424,7 +424,7 @@ setMethod("show", "indexRDS", definition = function(object) {
 #'     otherwise it will match nothing.
 #' - The elements of atomic vectors are not addressable as children; `/intvec/*`
 #'   will match nothing.
-#'   - Workaround: use [rdsi_extract_atomic_data()] to extract a subset of values
+#'   - Workaround: use [rdsi_extract_slice()] to extract a subset of values
 #'     from a serialized atomic vector
 #' - The `RDSI` index does *not* treat length-one objects as children of
 #'   themselves the way R does (i.e., `list(5)[1][1][1][1]` in R is `list(5)`).
@@ -463,33 +463,46 @@ rdsi_extract_objs <- function(index, rdsipath = NULL) {
   .Call(R_rdsi_extract_subobjs, index@index, rdsipath)
 }
 
-#' Extract Contiguous Slice(s) From Atomic Vector(s)
+#' Extract Contiguous Slice(s) From Vector(s) or List(s)
 #'
 #' Reads a contiguous slice `[start, start + n - 1]` directly from
-#' one or more fixed-width atomic vectors (`INTSXP`, `LGLSXP`, or
-#' `REALSXP`) matched by `rdsipath` without deserializing the full
-#' vector or file.
+#' one or more fixed-width atomic vectors (`INTSXP`, `LGLSXP`,
+#' `REALSXP`, `CPLXSXP`, or `RAWSXP`), character vectors (`STRSXP`),
+#' or lists (`VECSXP`) matched by `rdsipath` without deserializing the
+#' full vector, list, or file.
 #'
 #' @param index (`indexRDS` or `character(1)`)\cr A loaded `indexRDS`
 #'     object, or a path to an `.rdsi`, `.rds`, or `.RData` file.
 #' @param rdsipath (`character(1)`)\cr An `RDSIPath` expression
-#'     matching one or more extractable atomic vectors (`INTSXP`,
-#'     `LGLSXP`, or `REALSXP`).
+#'     matching one or more sliceable vectors or lists. See Details.
 #' @param start (`numeric(1)`)\cr 1-based starting element index (`>=
 #'     1`).
 #' @param n (`numeric(1)`)\cr Number of contiguous elements to read
 #'     (`>= 1`).
 #'
-#' @returns A list of atomic vector slices, one per matched element (empty list
+#' @details
+#' Performance characteristics vary by `SEXPTYPE`:
+#' - **Fixed-width atomics (`INTSXP`, `LGLSXP`, `REALSXP`, `CPLXSXP`,
+#'   `RAWSXP`):** `O(1)` seek directly to element `start` followed by a raw
+#'   byte read and endian decode (no R unserialization).
+#' - **Lists (`VECSXP`):** `O(1)` seek to child `start` via the index, then
+#'   unserializes only the `n` requested elements (preserving shared `REFSXP`
+#'   references across elements in the slice).
+#' - **Character vectors (`STRSXP`):** `O(start)` sequential header-skip scan
+#'   over the preceding `start - 1` `CHARSXP` headers (without interning them
+#'   into R's global string cache), then unserializes only the `n` requested
+#'   strings (preserving encodings and `NA_character_`).
+#'
+#' @returns A list of extracted slices, one per matched element (empty list
 #'     if `rdsipath` matches nothing).
 #'
-#' @note Attributes are not carried over from the original vector
-#' object.
+#' @note Attributes (including `names`, `class`, `levels`, and `dim`) are not
+#'     carried over from the original container object.
 #' @seealso `vignette("rdsipath", package = "indexrds")` for illustrative
 #'     `RDSIPath` expressions and common pitfalls; [rdsi_extract_objs()] for
 #'     the `RDSIPath` syntax specification.
 #' @export
-rdsi_extract_atomic_data <- function(index, rdsipath, start, n) {
+rdsi_extract_slice <- function(index, rdsipath, start, n) {
   if (
     !is.numeric(start) || length(start) != 1L || !is.finite(start) || start < 1
   ) {
@@ -517,7 +530,7 @@ rdsi_extract_atomic_data <- function(index, rdsipath, start, n) {
 
   storage.mode(start) <- "double" # force (almost) 64 bit int
   storage.mode(n) <- "double" # force (almost) 64 bit int
-  .Call(R_rdsi_extract_atomic_data, index@index, rdsipath, start, n)
+  .Call(R_rdsi_extract_slice, index@index, rdsipath, start, n)
 }
 
 #' List All Element RDSIPath Expressions in an Index
@@ -596,6 +609,183 @@ rdsipath_check_parse <- function(rdsipath = NULL) {
     stop("rdsipath must be a single non-NA character string.")
   }
   .Call(R_rdsipath_check_parse, rdsipath)
+}
+
+#' Save an R Object as a BGZF-Compressed RDS File
+#'
+#' Serializes an R object directly into a BGZF (Blocked GNU Zip Format)
+#' `.rds` file without creating an intermediate uncompressed file on disk.
+#' BGZF files are standard gzip-compatible (readable by base R's [readRDS()])
+#' while supporting fast block-level random access and compact `.rdsi` indices
+#' in `indexrds`.
+#'
+#' @param object An R object to serialize.
+#' @param file (`character(1)`)\cr Path to the output `.rds` file.
+#' @param version (`integer(1)` or `NULL`)\cr RDS serialization format version
+#'     (`2L`, `3L`, or `NULL` for R's default).
+#' @param compression (`integer(1)`)\cr Deflate compression level from `0L`
+#'     (stored) to `9L` (maximum compression). Defaults to `6L`.
+#'
+#' @returns `NULL`, invisibly (matching [saveRDS()]).
+#' @seealso [indexRDS()], [saveRDS()]
+#' @export
+saveRDS_bgzf <- function(object, file, version = NULL, compression = 6L) {
+  if (!is.character(file) || length(file) != 1L || is.na(file) || !nzchar(file)) {
+    stop("file must be a single non-empty, non-NA character path.")
+  }
+  if (!is.null(version)) {
+    if (
+      !is.numeric(version) || length(version) != 1L || is.na(version) ||
+        !(version %in% c(2, 3))
+    ) {
+      stop("version must be NULL, 2, or 3.")
+    }
+    version <- as.integer(version)
+  }
+  if (
+    !is.numeric(compression) || length(compression) != 1L ||
+      is.na(compression) || floor(compression) != compression ||
+      compression < 0 || compression > 9
+  ) {
+    stop("compression must be an integer between 0 and 9.")
+  }
+  .Call(R_save_rds_bgzf, object, path.expand(file), version, as.integer(compression))
+  invisible(NULL)
+}
+
+#' Save an R Object as a Multi-Block XZ-Compressed RDS File
+#'
+#' Serializes an R object directly into a standard multi-block `.xz` `.rds`
+#' file (using `LZMA_FULL_FLUSH` every `block_size` uncompressed bytes) without
+#' creating an intermediate uncompressed file on disk. Unlike base R's
+#' `saveRDS(..., compress = "xz")` (which writes a single monolithic block),
+#' multi-block `.xz` files remain 100% readable by base R's [readRDS()] while
+#' enabling fast block-level random access in `indexrds`.
+#'
+#' @param object An R object to serialize.
+#' @param file (`character(1)`)\cr Path to the output `.rds` file.
+#' @param block_size (`numeric(1)`)\cr Target uncompressed bytes per `.xz`
+#'     block (`>= 1`). Defaults to `1048576` (1 MiB).
+#' @param version (`integer(1)` or `NULL`)\cr RDS serialization format version
+#'     (`2L`, `3L`, or `NULL` for R's default).
+#' @param compression (`integer(1)`)\cr XZ compression preset from `0L` to
+#'     `9L`. Defaults to `6L`.
+#'
+#' @returns `NULL`, invisibly (matching [saveRDS()]).
+#' @seealso [rdsi_recompress()], [saveRDS_bgzf()], [indexRDS()]
+#' @export
+saveRDS_blockxz <- function(
+  object,
+  file,
+  block_size = 1048576,
+  version = NULL,
+  compression = 6L
+) {
+  if (!is.character(file) || length(file) != 1L || is.na(file) || !nzchar(file)) {
+    stop("file must be a single non-empty, non-NA character path.")
+  }
+  if (
+    !is.numeric(block_size) || length(block_size) != 1L ||
+      !is.finite(block_size) || block_size < 1 ||
+      floor(block_size) != block_size
+  ) {
+    stop("block_size must be a single positive integer number of bytes.")
+  }
+  if (!is.null(version)) {
+    if (
+      !is.numeric(version) || length(version) != 1L || is.na(version) ||
+        !(version %in% c(2, 3))
+    ) {
+      stop("version must be NULL, 2, or 3.")
+    }
+    version <- as.integer(version)
+  }
+  if (
+    !is.numeric(compression) || length(compression) != 1L ||
+      is.na(compression) || floor(compression) != compression ||
+      compression < 0 || compression > 9
+  ) {
+    stop("compression must be an integer between 0 and 9.")
+  }
+  .Call(
+    R_save_rds_blockxz,
+    object,
+    path.expand(file),
+    as.numeric(block_size),
+    version,
+    as.integer(compression)
+  )
+  invisible(NULL)
+}
+
+#' Losslessly Recompress an Existing RDS or RData File to BGZF or Multi-Block XZ
+#'
+#' Streams the uncompressed serialization bytes of an existing `.rds` or
+#' `.RData` file (uncompressed, `gzip`, `bgzf`, `bzip2`, or `xz`) directly into
+#' a random-access-friendly BGZF or multi-block XZ file without deserializing
+#' the R object.
+#'
+#' @param file (`character(1)`)\cr Path to the existing `.rds` or `.RData` file.
+#' @param out_file (`character(1)`)\cr Path to write the recompressed file
+#'     (must differ from `file`).
+#' @param format (`character(1)`)\cr Target compression format: `"auto"`
+#'     (default: upgrades `xz` to `"blockxz"` and all other formats to `"bgzf"`),
+#'     `"bgzf"`, or `"blockxz"`.
+#' @param block_size (`numeric(1)`)\cr Target uncompressed bytes per `.xz`
+#'     block when writing `"blockxz"` (ignored for `"bgzf"`). Defaults to
+#'     `1048576` (1 MiB).
+#' @param compression (`integer(1)`)\cr Compression level from `0L` to `9L`.
+#'     Defaults to `6L`.
+#'
+#' @returns `out_file`, invisibly.
+#' @seealso [saveRDS_bgzf()], [saveRDS_blockxz()], [indexRDS()]
+#' @export
+rdsi_recompress <- function(
+  file,
+  out_file,
+  format = c("auto", "bgzf", "blockxz"),
+  block_size = 1048576,
+  compression = 6L
+) {
+  if (!is.character(file) || length(file) != 1L || is.na(file) || !nzchar(file)) {
+    stop("file must be a single non-empty, non-NA character path.")
+  }
+  if (!is.character(out_file) || length(out_file) != 1L || is.na(out_file) || !nzchar(out_file)) {
+    stop("out_file must be a single non-empty, non-NA character path.")
+  }
+  if (!file.exists(file)) {
+    stop("file ", file, " does not exist.")
+  }
+  src_norm <- normalizePath(file, mustWork = TRUE)
+  dst_exp <- path.expand(out_file)
+  if (file.exists(dst_exp) && identical(src_norm, normalizePath(dst_exp, mustWork = TRUE))) {
+    stop("out_file must differ from file.")
+  }
+  format <- match.arg(format)
+  mode_code <- switch(format, auto = 0L, bgzf = 2L, blockxz = 4L)
+  if (
+    !is.numeric(block_size) || length(block_size) != 1L ||
+      !is.finite(block_size) || block_size < 1 ||
+      floor(block_size) != block_size
+  ) {
+    stop("block_size must be a single positive integer number of bytes.")
+  }
+  if (
+    !is.numeric(compression) || length(compression) != 1L ||
+      is.na(compression) || floor(compression) != compression ||
+      compression < 0 || compression > 9
+  ) {
+    stop("compression must be an integer between 0 and 9.")
+  }
+  .Call(
+    R_rdsi_recompress,
+    src_norm,
+    dst_exp,
+    mode_code,
+    as.numeric(block_size),
+    as.integer(compression)
+  )
+  invisible(out_file)
 }
 
 # rdsi_data_row_slice <- function(index, rdsipath, cols = NULL, start, n) {

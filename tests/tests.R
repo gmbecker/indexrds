@@ -75,7 +75,7 @@ check_atomic <- function(r, idx, exp_val) {
   st <- as.integer(r[["atomic_start"]])
   nw <- as.integer(r[["atomic_n"]])
   try_ret_false({
-    got <- rdsi_extract_atomic_data(idx, r[["path"]], st, nw)
+    got <- rdsi_extract_slice(idx, r[["path"]], st, nw)
     length(got) == 1L && identical(got[[1L]], exp_val[seq.int(st, length.out = nw)])
   })
 }
@@ -161,7 +161,7 @@ str_df$passed <- mapply(function(fixture, rdsipath, max_depth, max_kids, expecte
    as.integer(str_df$max_kids), str_df$expected_file, USE.NAMES = FALSE)
 
 ## 5. .rdsi persistence round-trip, staleness & golden format stability
-persist_fx <- c("test.rds", "zran_multi_gz.rds", "multi_bgzf.rds", "test.RData")
+persist_fx <- c("test.rds", "zran_multi_gz.rds", "multi_bgzf.rds", "multi_bz2.rds", "multi_xz.rds", "test.RData")
 persist_mat <- t(vapply(persist_fx, function(fx) {
   fpath <- file.path(test_data_dir, fx)
   tmp1 <- tempfile(fileext = ".rdsi")
@@ -209,10 +209,228 @@ if (.Platform$endian == "little") {
   )
 }
 
+## 6. Multi-element CPLXSXP, RAWSXP, STRSXP & VECSXP slicing (raw, gzip, bzip2)
+shared_env <- new.env(hash = FALSE, parent = baseenv())
+shared_env$k <- 42L
+fn_a <- function(x) x + 1L
+fn_b <- function(x) x + 2L
+environment(fn_a) <- shared_env
+environment(fn_b) <- shared_env
+
+slice_obj <- list(
+  cplx = c(1 + 2i, -3.5 + 0.25i, NA_complex_, 0 - 7.125i, 42 + 99.5i, -0.5 - 0.5i),
+  raw  = as.raw(0:255),
+  chr  = c("alpha", "", NA_character_, "caf\u00e9", "omega", "tail_str"),
+  lst  = list(1:3, list(a = "x", b = 2.5), shared_env, fn_a, fn_b, NULL),
+  nil  = NULL
+)
+slice_modes <- c(raw = "none", gz = "gzip", bgzf = "bgzf", bz2 = "bzip2", xz = "xz")
+slice_extra_mat <- t(vapply(names(slice_modes), function(m) {
+  tf <- tempfile(fileext = ".rds")
+  on.exit(unlink(tf), add = TRUE)
+  comp <- slice_modes[[m]]
+  if (comp == "none") {
+    saveRDS(slice_obj, tf, compress = FALSE)
+  } else if (comp == "bgzf") {
+    saveRDS_bgzf(slice_obj, tf)
+  } else {
+    saveRDS(slice_obj, tf, compress = comp)
+  }
+  idx <- indexRDS(tf)
+  lst_ref_slice <- rdsi_extract_slice(idx, "/lst", 3, 3)[[1L]]
+  mixed_slice <- rdsi_extract_slice(idx, "/(cplx|raw|chr|lst)", 2, 2)
+  c(
+    cplx_mid  = identical(rdsi_extract_slice(idx, "/cplx", 2, 4)[[1L]], slice_obj$cplx[2:5]),
+    cplx_tail = identical(rdsi_extract_slice(idx, "/cplx", 5, 2)[[1L]], slice_obj$cplx[5:6]),
+    cplx_oob  = assert_err(rdsi_extract_slice(idx, "/cplx", 5, 3)),
+    raw_head  = identical(rdsi_extract_slice(idx, "/raw", 1, 16)[[1L]], slice_obj$raw[1:16]),
+    raw_mid   = identical(rdsi_extract_slice(idx, "/raw", 100, 50)[[1L]], slice_obj$raw[100:149]),
+    raw_tail  = identical(rdsi_extract_slice(idx, "/raw", 250, 7)[[1L]], slice_obj$raw[250:256]),
+    raw_oob   = assert_err(rdsi_extract_slice(idx, "/raw", 250, 8)),
+    chr_head  = identical(rdsi_extract_slice(idx, "/chr", 1, 3)[[1L]], slice_obj$chr[1:3]),
+    chr_mid   = identical(rdsi_extract_slice(idx, "/chr", 2, 4)[[1L]], slice_obj$chr[2:5]),
+    chr_tail  = identical(rdsi_extract_slice(idx, "/chr", 5, 2)[[1L]], slice_obj$chr[5:6]),
+    chr_enc   = identical(Encoding(rdsi_extract_slice(idx, "/chr", 4, 1)[[1L]]), "UTF-8"),
+    chr_oob   = assert_err(rdsi_extract_slice(idx, "/chr", 5, 3)),
+    lst_head  = identical(rdsi_extract_slice(idx, "/lst", 1, 2)[[1L]], unname(slice_obj$lst[1:2])),
+    lst_refs  = identical(length(lst_ref_slice), 3L) &&
+                identical(environment(lst_ref_slice[[2L]]), lst_ref_slice[[1L]]) &&
+                identical(environment(lst_ref_slice[[3L]]), lst_ref_slice[[1L]]) &&
+                identical(lst_ref_slice[[1L]]$k, 42L),
+    lst_tail  = identical(rdsi_extract_slice(idx, "/lst", 6, 1)[[1L]], list(NULL)),
+    lst_oob   = assert_err(rdsi_extract_slice(idx, "/lst", 6, 2)),
+    mixed_ok  = length(mixed_slice) == 4L &&
+                identical(mixed_slice[[1L]], slice_obj$cplx[2:3]) &&
+                identical(mixed_slice[[2L]], slice_obj$raw[2:3]) &&
+                identical(mixed_slice[[3L]], slice_obj$chr[2:3]) &&
+                identical(mixed_slice[[4L]][[1L]], slice_obj$lst[[2L]]),
+    nil_err   = assert_err(rdsi_extract_slice(idx, "/nil", 1, 1))
+  )
+}, logical(18)))
+
+## 7. Streaming writers (saveRDS_bgzf, saveRDS_blockxz) and rdsi_recompress
+check_codec_magic <- function(fpath, codec) {
+  switch(codec,
+    bgzf    = identical(readBin(fpath, "raw", n = 14L)[c(1L, 2L, 13L, 14L)],
+                        as.raw(c(0x1f, 0x8b, 0x42, 0x43))),
+    blockxz = identical(readBin(fpath, "raw", n = 6L),
+                        as.raw(c(0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00))),
+    FALSE
+  )
+}
+
+check_file_battery <- function(fpath, orig, codec = NULL, cmp = "identical",
+                               ref_idx = NULL, slice = NULL) {
+  idx <- indexRDS(fpath)
+  f_rdsi <- tempfile(fileext = ".rdsi")
+  on.exit(unlink(f_rdsi), add = TRUE)
+  rdsi_save_index(idx, f_rdsi)
+  idx_rt <- rdsi_load_index(fpath, f_rdsi)
+
+  nms <- names(orig)
+  edge_nms <- c(nms[[1L]], nms[[length(nms)]])
+  edge_paths <- paste0("/", edge_nms)
+
+  magic_ok <- NA
+  if (!is.null(codec)) {
+    magic_ok <- check_codec_magic(fpath, codec)
+  }
+
+  idx_paths <- rdsi_all_elt_paths(idx)
+  str_body <- capture.output(str_indexRDS(idx))[-1L]
+  paths_ok <- all(vapply(paste0("/", nms), rdsi_path_exists, logical(1), index = idx))
+  str_ok <- all(vapply(edge_nms, function(nm) any(grepl(nm, str_body, fixed = TRUE)), logical(1)))
+  if (!is.null(ref_idx)) {
+    paths_ok <- identical(idx_paths, rdsi_all_elt_paths(ref_idx))
+    str_ok <- identical(str_body, capture.output(str_indexRDS(ref_idx))[-1L])
+  }
+
+  ext_ok <- all(mapply(function(p, nm) {
+    compare_extracted(rdsi_extract_objs(idx, p)[[1L]], orig[[nm]], cmp)
+  }, edge_paths, edge_nms, USE.NAMES = FALSE))
+
+  slice_ok <- NA
+  if (!is.null(slice)) {
+    slice_ok <- identical(rdsi_extract_slice(idx, slice$path, slice$start, slice$n)[[1L]], slice$exp) &&
+                identical(rdsi_extract_slice(idx_rt, slice$path, slice$start, slice$n)[[1L]], slice$exp)
+  }
+
+  rdsi_rt_ok <- isTRUE(rdsi_check_freshness(idx_rt, error = FALSE)) &&
+                identical(rdsi_all_elt_paths(idx_rt), idx_paths) &&
+                identical(capture.output(str_indexRDS(idx_rt))[-1L], str_body) &&
+                compare_extracted(rdsi_extract_objs(idx_rt, edge_paths[[2L]])[[1L]],
+                                  orig[[edge_nms[[2L]]]], cmp)
+
+  c(
+    reload  = compare_extracted(load_orig(fpath), orig, cmp),
+    magic   = magic_ok,
+    paths   = paths_ok,
+    str     = str_ok,
+    extract = ext_ok,
+    slice   = slice_ok,
+    rdsi_rt = rdsi_rt_ok
+  )
+}
+
+big_obj <- list(
+  head = "start",
+  vals = seq_len(50000L) * 1.5, # ~400 KB -> spans multiple 64 KB blocks
+  tail = list(flag = TRUE, label = "caf\u00e9")
+)
+big_slice <- list(path = "/vals", start = 25000L, n = 100L, exp = big_obj$vals[25000:25099])
+
+writer_res <- local({
+  specs <- list(
+    bgzf_def    = list(fn = saveRDS_bgzf,    args = list(),                                   codec = "bgzf"),
+    bgzf_v2     = list(fn = saveRDS_bgzf,    args = list(version = 2L),                       codec = "bgzf"),
+    bgzf_c0     = list(fn = saveRDS_bgzf,    args = list(compression = 0L),                   codec = "bgzf"),
+    bgzf_c9     = list(fn = saveRDS_bgzf,    args = list(compression = 9L),                   codec = "bgzf"),
+    blockxz_def = list(fn = saveRDS_blockxz, args = list(block_size = 65536),                 codec = "blockxz"),
+    blockxz_v2  = list(fn = saveRDS_blockxz, args = list(block_size = 65536, version = 2L),   codec = "blockxz"),
+    blockxz_c0  = list(fn = saveRDS_blockxz, args = list(block_size = 65536, compression = 0L), codec = "blockxz"),
+    blockxz_c9  = list(fn = saveRDS_blockxz, args = list(block_size = 65536, compression = 9L), codec = "blockxz")
+  )
+  out_files <- vapply(names(specs), function(nm) tempfile(fileext = ".rds"), character(1))
+  on.exit(unlink(out_files), add = TRUE)
+
+  mat <- t(vapply(names(specs), function(nm) {
+    s <- specs[[nm]]
+    f <- out_files[[nm]]
+    do.call(s$fn, c(list(big_obj, f), s$args))
+    check_file_battery(f, big_obj, codec = s$codec, slice = big_slice)
+  }, logical(7)))
+
+  extra <- c(
+    bgzf_c0_gt_c9    = file.info(out_files[["bgzf_c0"]])$size > file.info(out_files[["bgzf_c9"]])$size,
+    blockxz_c0_gt_c9 = file.info(out_files[["blockxz_c0"]])$size > file.info(out_files[["blockxz_c9"]])$size,
+    bgzf_bad_file    = assert_err(saveRDS_bgzf(1L, "")),
+    bgzf_bad_ver     = assert_err(saveRDS_bgzf(1L, out_files[["bgzf_def"]], version = 1L)),
+    bgzf_bad_comp_hi = assert_err(saveRDS_bgzf(1L, out_files[["bgzf_def"]], compression = 10L)),
+    bgzf_bad_comp_lo = assert_err(saveRDS_bgzf(1L, out_files[["bgzf_def"]], compression = -1L)),
+    bgzf_bad_dir     = assert_err(saveRDS_bgzf(1L, "/nonexistent_dir_rdsi_bgzf/out.rds")),
+    bxz_bad_file     = assert_err(saveRDS_blockxz(1L, "")),
+    bxz_bad_bsz      = assert_err(saveRDS_blockxz(1L, out_files[["blockxz_def"]], block_size = 0)),
+    bxz_bad_ver      = assert_err(saveRDS_blockxz(1L, out_files[["blockxz_def"]], version = 1L)),
+    bxz_bad_comp_hi  = assert_err(saveRDS_blockxz(1L, out_files[["blockxz_def"]], compression = 10L)),
+    bxz_bad_comp_lo  = assert_err(saveRDS_blockxz(1L, out_files[["blockxz_def"]], compression = -1L)),
+    bxz_bad_dir      = assert_err(saveRDS_blockxz(1L, "/nonexistent_dir_rdsi_bxz/out.rds"))
+  )
+  list(mat = mat, extra = extra)
+})
+
+recomp_res <- local({
+  f_xz1 <- tempfile(fileext = ".rds")
+  f_trunc_gz <- tempfile(fileext = ".rds")
+  f_err_out <- tempfile(fileext = ".rds")
+  saveRDS(big_obj, f_xz1, compress = "xz")
+  src_gz <- file.path(test_data_dir, "zran_multi_gz.rds")
+  writeBin(readBin(src_gz, "raw", n = 20L), f_trunc_gz)
+
+  specs <- list(
+    xz_auto   = list(src = f_xz1,                                     fmt = "auto",    codec = "blockxz", cmp = "identical", slice = big_slice, ext = ".rds"),
+    gz_auto   = list(src = src_gz,                                    fmt = "auto",    codec = "bgzf",    cmp = "identical", slice = NULL,      ext = ".rds"),
+    gz_bxz    = list(src = src_gz,                                    fmt = "blockxz", codec = "blockxz", cmp = "identical", slice = NULL,      ext = ".rds"),
+    bgzf_bxz  = list(src = file.path(test_data_dir, "test_bgzf.rds"), fmt = "blockxz", codec = "blockxz", cmp = "env",       slice = NULL,      ext = ".rds"),
+    bz_bgzf   = list(src = file.path(test_data_dir, "test_bz2.rds"),  fmt = "bgzf",    codec = "bgzf",    cmp = "env",       slice = NULL,      ext = ".rds"),
+    bz_bxz    = list(src = file.path(test_data_dir, "test_bz2.rds"),  fmt = "blockxz", codec = "blockxz", cmp = "env",       slice = NULL,      ext = ".rds"),
+    raw_bgzf  = list(src = file.path(test_data_dir, "test.rds"),      fmt = "bgzf",    codec = "bgzf",    cmp = "env",       slice = NULL,      ext = ".rds"),
+    raw_bxz   = list(src = file.path(test_data_dir, "test.rds"),      fmt = "blockxz", codec = "blockxz", cmp = "env",       slice = NULL,      ext = ".rds"),
+    rd_bgzf   = list(src = file.path(test_data_dir, "test.RData"),    fmt = "bgzf",    codec = "bgzf",    cmp = "identical", slice = NULL,      ext = ".RData"),
+    rd_bxz    = list(src = file.path(test_data_dir, "test.RData"),    fmt = "blockxz", codec = "blockxz", cmp = "identical", slice = NULL,      ext = ".RData")
+  )
+  out_files <- vapply(specs, function(s) tempfile(fileext = s$ext), character(1))
+  on.exit(unlink(c(f_xz1, f_trunc_gz, f_err_out, out_files)), add = TRUE)
+
+  mat <- t(vapply(names(specs), function(nm) {
+    s <- specs[[nm]]
+    out <- out_files[[nm]]
+    ret <- rdsi_recompress(s$src, out, format = s$fmt, block_size = 65536)
+    c(
+      ret_path = identical(ret, out),
+      check_file_battery(out, load_orig(s$src), codec = s$codec,
+                         cmp = s$cmp, ref_idx = indexRDS(s$src),
+                         slice = s$slice)
+    )
+  }, logical(8)))
+
+  errs <- c(
+    err_missing   = assert_err(rdsi_recompress("/nonexistent_rdsi_in.rds", f_err_out)),
+    err_same_path = assert_err(rdsi_recompress(f_xz1, f_xz1)),
+    err_trunc_gz  = assert_err(rdsi_recompress(f_trunc_gz, f_err_out)),
+    err_bad_fmt   = assert_err(rdsi_recompress(src_gz, f_err_out, format = "lz4")),
+    err_bad_bsz   = assert_err(rdsi_recompress(src_gz, f_err_out, format = "blockxz", block_size = 0)),
+    err_bad_comp  = assert_err(rdsi_recompress(src_gz, f_err_out, compression = 10L)),
+    err_bad_dir   = assert_err(rdsi_recompress(src_gz, "/nonexistent_dir_rdsi_recomp/out.rds"))
+  )
+  list(mat = mat, errs = errs)
+})
+
 ## Tabulate & report
 path_cols <- c("parse_ok", "lookup_ok", "extract_ok", "extract_atomic_ok")
 all_checks <- c(idx_df$passed, err_df$passed, unlist(path_res[, path_cols]),
-                rt_ok, dup_ok, str_df$passed, stale_ok, persist_mat)
+                rt_ok, dup_ok, str_df$passed, stale_ok, persist_mat,
+                slice_extra_mat, writer_res$mat, writer_res$extra,
+                recomp_res$mat, recomp_res$errs)
 n_pass <- sum(all_checks, na.rm = TRUE)
 n_fail <- sum(!all_checks, na.rm = TRUE)
 
@@ -230,7 +448,10 @@ if (n_fail > 0L) {
   for (df in list(idx_df, err_df, str_df)) {
     if (any(!df$passed)) print(df[!df$passed, , drop = FALSE])
   }
-  checks <- list(all_paths = rt_ok, max_depth = dup_ok, staleness = stale_ok, persist = persist_mat)
+  checks <- list(all_paths = rt_ok, max_depth = dup_ok, staleness = stale_ok,
+                 persist = persist_mat, slice_extra = slice_extra_mat,
+                 writer_mat = writer_res$mat, writer_extra = writer_res$extra,
+                 recomp_mat = recomp_res$mat, recomp_errs = recomp_res$errs)
   for (nm in names(checks)) {
     if (any(!checks[[nm]], na.rm = TRUE)) {
       cat(nm, ":\n")

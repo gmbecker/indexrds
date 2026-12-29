@@ -28,11 +28,45 @@ void rdsi_set_seek_table(rdsi_index_t *index, rdsi_input_t *stream) {
     zran_stream_t *zstream = (zran_stream_t *)stream->stream;
     zstream->seek_table = &index->seek_table;
     zstream->indexing = false;
-  } else if (stream->mode == bgzf) {
-    bgzf_stream_t *bstream = (bgzf_stream_t *)stream->stream;
+  } else if (STREAM_MODE_IS_BLOCK(stream->mode)) {
+    rdsi_block_stream_t *bstream = (rdsi_block_stream_t *)stream->stream;
     bstream->seek_table = &index->seek_table;
     bstream->indexing = false;
   }
+}
+
+static rdsi_return_t init_extractor_header(rdsi_index_t *index,
+                                           rdsi_input_t *stream,
+                                           rdsi_extractor_t *extractor) {
+  RDSI_RET_ON_ERR(rdsi_check_index_stream(index, stream));
+  rdsi_set_seek_table(index, stream);
+  stream->serial_mode = index->header.serial_mode;
+  if (!extractor->plan) {
+    extractor->plan =
+        (rdsi_redirect_plan_t *)calloc(1, sizeof(rdsi_redirect_plan_t));
+    if (!extractor->plan)
+      return RDSI_MEM_ERR;
+  }
+  extractor->plan->blocks.n_used = 0;
+  extractor->lit_pool.pool_nbytes = 0;
+
+  offset lit_offset;
+  RDSI_RET_ON_ERR(
+      rdsi_pool_append(&extractor->lit_pool, index->header.raw_header,
+                       index->header.raw_header_nbytes, &lit_offset));
+  return append_redir_to_plan(
+      extractor,
+      (rdsi_redir_block_t){.redir_type = REDIR_LITERAL,
+                           .offset = lit_offset,
+                           .nbytes = index->header.raw_header_nbytes});
+}
+
+static void finish_extractor_init(rdsi_extractor_t *extractor,
+                                     rdsi_input_t *stream) {
+  extractor->cur_offset_in_block = 0;
+  extractor->curblock_idx = 0;
+  extractor->file_pos = UINT64_MAX; // always assume we need a seek the first time
+  extractor->stream = stream;
 }
 
 // populates extractor->plan containing the redirect spans necessary
@@ -42,33 +76,7 @@ rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
   if (!index || !stream || !extractor || elt_idx >= index->elt_table.extent.n_used)
     return RDSI_FORMAT_ERR;
 
-  RDSI_RET_ON_ERR(rdsi_check_index_stream(index, stream));
-  rdsi_set_seek_table(index, stream);
-  if (!extractor->plan) {
-    extractor->plan =
-        (rdsi_redirect_plan_t *)calloc(1, sizeof(rdsi_redirect_plan_t));
-    if (!extractor->plan)
-      return RDSI_MEM_ERR;
-    extractor->plan->redir_blocks = calloc(2, sizeof(rdsi_redir_block_t));
-    if (!extractor->plan->redir_blocks) {
-      free(extractor->plan);
-      extractor->plan = NULL;
-      return RDSI_MEM_ERR;
-    }
-    extractor->plan->blocks.n_alloc = 2;
-  }
-  extractor->plan->blocks.n_used = 0;
-  extractor->lit_pool.pool_nbytes = 0;
-
-  offset lit_offset;
-  RDSI_RET_ON_ERR(
-      rdsi_pool_append(&extractor->lit_pool, index->header.raw_header,
-                       index->header.raw_header_nbytes, &lit_offset));
-  RDSI_RET_ON_ERR(append_redir_to_plan(
-      extractor,
-      (rdsi_redir_block_t){.redir_type = REDIR_LITERAL,
-                           .offset = lit_offset,
-                           .nbytes = index->header.raw_header_nbytes}));
+  RDSI_RET_ON_ERR(init_extractor_header(index, stream, extractor));
 
   rdsi_elt_row_t *row = &index->elt_table.elt_table[elt_idx];
   offset target_start = row->start_voffset;
@@ -91,11 +99,7 @@ rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
   free(idx_remapper);
   RDSI_RET_ON_ERR(failure);
 
-  extractor->cur_offset_in_block = 0;
-  extractor->curblock_idx = 0;
-  extractor->file_pos =
-      UINT64_MAX; // always assume we need a seek the first time
-  extractor->stream = stream;
+  finish_extractor_init(extractor, stream);
   return RDSI_SUCCESS;
 }
 
@@ -218,6 +222,130 @@ static rdsi_return_t plan_refs_in_range(rdsi_index_t *index,
   return RDSI_SUCCESS;
 }
 
+static rdsi_return_t emit_container_header(rdsi_extractor_t *extractor,
+                                           serial_mode_t mode,
+                                           uint32_t sxptype,
+                                           uint64_t n_elts) {
+  if (sxptype != VECSXP && sxptype != STRSXP)
+    return RDSI_UNSUPPORTED_ERR;
+
+  uint8_t hdr[16];
+  uint32_t hdr_nbytes;
+  encode_u32(sxptype, mode, hdr);
+  if (n_elts <= (uint64_t)INT32_MAX) {
+    encode_u32((uint32_t)n_elts, mode, hdr + 4);
+    hdr_nbytes = 8;
+  } else {
+    encode_u32((uint32_t)-1, mode, hdr + 4);
+    encode_u32((uint32_t)(n_elts >> 32), mode, hdr + 8);
+    encode_u32((uint32_t)(n_elts & 0xFFFFFFFFu), mode, hdr + 12);
+    hdr_nbytes = 16;
+  }
+
+  offset lit_off;
+  RDSI_RET_ON_ERR(
+      rdsi_pool_append(&extractor->lit_pool, hdr, hdr_nbytes, &lit_off));
+  return append_redir_to_plan(
+      extractor, (rdsi_redir_block_t){.redir_type = REDIR_LITERAL,
+                                      .offset = lit_off,
+                                      .nbytes = hdr_nbytes});
+}
+
+// populates extractor->plan to emit a single valid RDS containing a VECSXP
+// list of all elements in elt_idxs[0..n_elts-1], sharing REFSXP remapping
+// across elements in the output stream.
+rdsi_return_t init_extractor_multi(rdsi_index_t *index, rdsi_input_t *stream,
+                                   const uint32_t *elt_idxs, uint32_t n_elts,
+                                   rdsi_extractor_t *extractor) {
+  if (!index || !stream || !extractor || (n_elts > 0 && !elt_idxs))
+    return RDSI_FORMAT_ERR;
+  if (n_elts > (uint32_t)INT32_MAX)
+    return RDSI_UNSUPPORTED_ERR;
+  for (uint32_t i = 0; i < n_elts; i++) {
+    if (elt_idxs[i] >= index->elt_table.extent.n_used)
+      return RDSI_FORMAT_ERR;
+  }
+
+  RDSI_RET_ON_ERR(init_extractor_header(index, stream, extractor));
+  RDSI_RET_ON_ERR(emit_container_header(extractor, index->header.serial_mode,
+                                        VECSXP, (uint64_t)n_elts));
+
+  if (n_elts > 0) {
+    uint32_t next_remap_ref_idx = 1;
+    uint32_t *idx_remapper =
+        calloc(index->ref_table.extent.n_used + 1, sizeof(uint32_t));
+    if (!idx_remapper)
+      return RDSI_MEM_ERR;
+
+    for (uint32_t i = 0; i < n_elts; i++) {
+      rdsi_elt_row_t *row = &index->elt_table.elt_table[elt_idxs[i]];
+      offset target_start = row->start_voffset;
+      offset target_end = (row->attrib_end_voffset != UINT64_MAX &&
+                           row->attrib_end_voffset > row->body_end_voffset)
+                              ? row->attrib_end_voffset
+                              : row->body_end_voffset;
+      RDSI_FREE_RET_ON_ERR(
+          idx_remapper,
+          plan_refs_in_range(index, extractor, target_start, target_end,
+                             idx_remapper, &next_remap_ref_idx));
+    }
+    free(idx_remapper);
+  }
+
+  finish_extractor_init(extractor, stream);
+  return RDSI_SUCCESS;
+}
+
+rdsi_return_t handle_one_charsxp(rdsi_input_t *stream, rdsi_elt_row_t strsxp_row, offset *pos_in_str) {
+  uint32_t packed;
+  RDSI_RET_ON_ERR(read_u32(stream, &packed));
+  if (RDS_SXPTYPE(packed) != CHARSXP) return RDSI_FORMAT_ERR;
+  int32_t nchars;
+  RDSI_RET_ON_ERR(read_i32(stream, &nchars));
+  if (nchars < -1) return RDSI_FORMAT_ERR;
+  else if (nchars > 0) RDSI_RET_ON_ERR(stream->skip(stream, (uint64_t)nchars));
+  *pos_in_str = stream->position(stream) - strsxp_row.start_voffset;
+  return RDSI_SUCCESS;
+}
+
+rdsi_return_t string_elt_seek(rdsi_index_t *index, rdsi_input_t *stream, uint32_t elt_idx,
+                              offset str_pos, offset *out) {
+  if (!out) return RDSI_FORMAT_ERR;
+  rdsi_elt_row_t strrow = index->elt_table.elt_table[elt_idx];
+  if (RDS_SXPTYPE(strrow.packed_flags) != STRSXP) return RDSI_INTERNAL_ERR;
+  RDSI_RET_ON_ERR(stream->seek(stream, rdsi_vector_payload_start(strrow)));
+  offset pos_in_char = 0;
+
+  for (offset i = 0; i < str_pos; i++) {
+    RDSI_RET_ON_ERR(handle_one_charsxp(stream, strrow, &pos_in_char));
+  }
+  *out = stream->position(stream);
+  return RDSI_SUCCESS;
+}
+
+rdsi_return_t init_extractor_str_multi(rdsi_index_t *index, rdsi_input_t *stream, uint32_t elt_idx,
+  offset str_pos, offset n_elts, rdsi_extractor_t *extractor) {
+  if (!index || !stream || !extractor) return RDSI_FORMAT_ERR;
+  if (elt_idx >= index->elt_table.extent.n_used) return RDSI_FORMAT_ERR;
+  rdsi_elt_row_t strrow = index->elt_table.elt_table[elt_idx];
+  if (strrow.length < 0 || str_pos > (offset)strrow.length ||
+      n_elts > (offset)strrow.length - str_pos)
+    return RDSI_FORMAT_ERR;
+
+  RDSI_RET_ON_ERR(init_extractor_header(index, stream, extractor));
+  RDSI_RET_ON_ERR(emit_container_header(extractor, index->header.serial_mode,
+                                        STRSXP, n_elts));
+  offset byte_start, byte_end;
+  RDSI_RET_ON_ERR(string_elt_seek(index, stream, elt_idx, str_pos, &byte_start));
+  for (offset i = 0; i < n_elts; i++) {
+    RDSI_RET_ON_ERR(handle_one_charsxp(stream, index->elt_table.elt_table[elt_idx], &byte_end));
+  }
+  byte_end = stream->position(stream);
+  RDSI_RET_ON_ERR(append_redir_to_plan(extractor, (rdsi_redir_block_t){.redir_type = REDIR_FILE_BYTES, .offset = byte_start, .nbytes = byte_end - byte_start}));
+  finish_extractor_init(extractor, stream);
+  return RDSI_SUCCESS;
+}
+
 rdsi_return_t rdsi_read_redir_stream(rdsi_extractor_t *extractor, uint8_t *out,
                                      size_t nbytes, size_t *n_read_out) {
   if (n_read_out)
@@ -291,9 +419,8 @@ static uint64_t total_plan_bytes(rdsi_extractor_t *extractor) {
 // so we want everythning this extractor knows about
 #define RDSI_WRITE_CHUNK_SIZE 1024
 
-rdsi_return_t rdsi_write_subobj_file(rdsi_extractor_t *extractor,
-                                     const char *fname) {
-  if (!extractor || !extractor->plan || !fname)
+rdsi_return_t rdsi_write_subobj_fp(rdsi_extractor_t *extractor, FILE *fp) {
+  if (!extractor || !extractor->plan || !fp)
     return RDSI_FORMAT_ERR;
 
   extractor->curblock_idx = 0;
@@ -304,29 +431,32 @@ rdsi_return_t rdsi_write_subobj_file(rdsi_extractor_t *extractor,
   uint64_t bytes_left = total_bytes;
   size_t this_read, actual_read;
   uint8_t buf[RDSI_WRITE_CHUNK_SIZE];
-  rdsi_return_t failure = RDSI_SUCCESS;
+
+  while (bytes_read < total_bytes) {
+    this_read = (bytes_left > RDSI_WRITE_CHUNK_SIZE) ? RDSI_WRITE_CHUNK_SIZE
+                                                     : (size_t)bytes_left;
+    RDSI_RET_ON_ERR(
+        rdsi_read_redir_stream(extractor, buf, this_read, &actual_read));
+    if (actual_read != this_read)
+      return RDSI_READ_ERR;
+    bytes_read += actual_read;
+    bytes_left -= actual_read;
+    if (fwrite(buf, 1, actual_read, fp) != actual_read)
+      return RDSI_WRITE_ERR;
+  }
+  return RDSI_SUCCESS;
+}
+
+rdsi_return_t rdsi_write_subobj_file(rdsi_extractor_t *extractor,
+                                     const char *fname) {
+  if (!extractor || !extractor->plan || !fname)
+    return RDSI_FORMAT_ERR;
 
   FILE *fp = fopen(fname, "wb");
   if (!fp)
     return RDSI_WRITE_ERR;
 
-  while (bytes_read < total_bytes) {
-    this_read = (bytes_left > RDSI_WRITE_CHUNK_SIZE) ? RDSI_WRITE_CHUNK_SIZE
-                                                     : (size_t)bytes_left;
-    failure = rdsi_read_redir_stream(extractor, buf, this_read, &actual_read);
-    if (failure)
-      break;
-    if (actual_read != this_read) {
-      failure = RDSI_READ_ERR;
-      break;
-    }
-    bytes_read += actual_read;
-    bytes_left -= actual_read;
-    if (fwrite(buf, 1, actual_read, fp) != actual_read) {
-      failure = RDSI_WRITE_ERR;
-      break;
-    }
-  }
+  rdsi_return_t failure = rdsi_write_subobj_fp(extractor, fp);
   if (fclose(fp) != 0 && failure == RDSI_SUCCESS) {
     failure = RDSI_WRITE_ERR;
   }
@@ -694,6 +824,7 @@ rdsi_return_t rdsi_extract_atomic_data(rdsi_index_t *index,
   rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
   RDSI_RET_ON_ERR(rdsi_check_index_stream(index, stream));
   rdsi_set_seek_table(index, stream);
+  stream->serial_mode = index->header.serial_mode;
 
   uint32_t sxptype = RDS_SXPTYPE(elt_row.packed_flags);
   uint32_t eltsize = rdsi_atomic_elt_size(sxptype);
@@ -720,10 +851,13 @@ rdsi_return_t rdsi_extract_atomic_data(rdsi_index_t *index,
     return RDSI_READ_ERR;
   RDSI_RET_ON_ERR(stream->seek(stream, read_start));
   RDSI_RET_ON_ERR(stream->read(stream, buff, nbytes));
-  if (eltsize == 4)
+  // eltsize 1 (raw) doesn't require any decoding
+  if (eltsize == 4)  // int, lgl
     decode_int32_block(buff, vec_elts_to_read, index->header.serial_mode);
-  else if (eltsize == 8)
+  else if (eltsize == 8) // real
     decode_int64_block(buff, vec_elts_to_read, index->header.serial_mode);
+  else if (eltsize == 16) // complex
+    decode_int64_block(buff, 2*vec_elts_to_read, index->header.serial_mode);
   *nbytes_buff = nbytes;
   return RDSI_SUCCESS;
 }
@@ -732,11 +866,56 @@ offset rdsi_vector_payload_start(rdsi_elt_row_t elt_row) {
   return elt_row.start_voffset + ((elt_row.length > INT32_MAX) ? 16u : 8u);
 }
 
+// VECSXP and STRSXP: initializes caller-owned extractor with a valid RDS
+// stream containing the contiguous slice [idx_in_data, idx_in_data + vec_elts_to_read - 1].
+rdsi_return_t rdsi_extract_list_data(rdsi_index_t *index, rdsi_input_t *stream,
+                                     uint32_t elt_idx, offset idx_in_data,
+                                     offset vec_elts_to_read,
+                                     rdsi_extractor_t *extractor) {
+  if (!index || !stream || !extractor)
+    return RDSI_FORMAT_ERR;
+  if (elt_idx >= index->elt_table.extent.n_used)
+    return RDSI_FORMAT_ERR;
+
+  rdsi_elt_row_t row = index->elt_table.elt_table[elt_idx];
+  switch (RDS_SXPTYPE(row.packed_flags)) {
+    case VECSXP: {
+      if (vec_elts_to_read > (offset)row.n_kids ||
+          idx_in_data > (offset)row.n_kids - vec_elts_to_read)
+        return RDSI_FORMAT_ERR;
+      if (vec_elts_to_read > (offset)INT32_MAX)
+        return RDSI_UNSUPPORTED_ERR;
+      if (vec_elts_to_read == 0)
+        return init_extractor_multi(index, stream, NULL, 0, extractor);
+      if (row.first_elt_idx == RDSI_NO_IDX)
+        return RDSI_FORMAT_ERR;
+      uint32_t *idx_array = calloc((size_t)vec_elts_to_read, sizeof(uint32_t));
+      if (!idx_array)
+        return RDSI_MEM_ERR;
+      for (uint32_t i = 0; i < (uint32_t)vec_elts_to_read; i++) {
+        idx_array[i] = row.first_elt_idx + (uint32_t)idx_in_data + i;
+      }
+      rdsi_return_t rc = init_extractor_multi(index, stream, idx_array,
+                                              (uint32_t)vec_elts_to_read,
+                                              extractor);
+      free(idx_array);
+      return rc;
+    }
+    case STRSXP:
+      return init_extractor_str_multi(index, stream, elt_idx, idx_in_data,
+                                      vec_elts_to_read, extractor);
+    default:
+      return RDSI_UNSUPPORTED_ERR;
+  }
+}
+
 uint32_t rdsi_atomic_elt_size(int sexptype) {
   switch (sexptype) {
     case INTSXP: return sizeof(int);
     case LGLSXP: return sizeof(int);
     case REALSXP: return sizeof(double);
+    case CPLXSXP: return 2*sizeof(double); // Rcomplex
+    case RAWSXP: return sizeof(char);
     default: return UINT32_MAX;
   }
   return UINT32_MAX; // never reached

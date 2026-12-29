@@ -50,6 +50,8 @@ index} \code{field}. Can only be used within predicates.
 \item \verb{[i]} - \code{POSITION} predicate, restricts its step to the \code{i}th element of
 its match set. Matches nothing if fewer than \code{i} matches would have
 occurred at this step if it were removed.
+\item \verb{[name]} - \verb{CHILD EXISTENCE} predicate, restricts matches to those who have
+a direct named child \code{name}.
 \item \verb{[@attr]} - \verb{ATTRIBUTE EXISTENCE} predicate, restricts matches to those
 that have an \code{attr} attribute. Cannot be used on either side of a
 comparison or (non)equality predicate.
@@ -126,7 +128,7 @@ otherwise it will match nothing.
 \item The elements of atomic vectors are not addressable as children; \verb{/intvec/*}
 will match nothing.
 \itemize{
-\item Workaround: use \code{\link[=rdsi_extract_atomic_data]{rdsi_extract_atomic_data()}} to extract a subset of values
+\item Workaround: use \code{\link[=rdsi_extract_slice]{rdsi_extract_slice()}} to extract a subset of values
 from a serialized atomic vector
 }
 \item The \code{RDSI} index does \emph{not} treat length-one objects as children of

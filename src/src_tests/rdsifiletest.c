@@ -274,6 +274,11 @@ int main(void) {
         "tests/test_data/zran_multi_gz.rds",
         "tests/test_data/test_bgzf.rds",
         "tests/test_data/multi_bgzf.rds",
+        "tests/test_data/test_bz2.rds",
+        "tests/test_data/multi_bz2.rds",
+        "tests/test_data/rle_bz2.rds",
+        "tests/test_data/test_xz.rds",
+        "tests/test_data/multi_xz.rds",
         "tests/test_data/test.RData",
         "tests/test_data/test_v2.rds",
         "tests/test_data/test_v2.RData"
@@ -339,7 +344,7 @@ int main(void) {
         rdsi_input_t *bs_oob = create_rdsi_stream("tests/test_data/test_bgzf.rds", raw, 0);
         rdsi_index_t *bi_oob = build_rdsi_index(bs_oob);
         if (bs_oob && bi_oob && bi_oob->header.seek_mode == bgzf) {
-            bgzf_stream_t *braw = (bgzf_stream_t *)bs_oob->stream;
+            rdsi_block_stream_t *braw = (rdsi_block_stream_t *)bs_oob->stream;
             braw->seek_table = &bi_oob->seek_table;
             braw->indexing = false;
             rdsi_return_t r_seek = bs_oob->seek(bs_oob, 1000000);
@@ -362,7 +367,99 @@ int main(void) {
         free_rdsi_index(bi);
     }
 
-    /* 2. End-to-end query + extract from reloaded .rdsi (raw + zran + bgzf) */
+    /* 1d. Verify multi_bz2.rds auto-detects bzip2, builds 24-byte checkpoints, handles RLE1 growth, and errors cleanly past EOF */
+    {
+        rdsi_input_t *bzs = create_rdsi_stream("tests/test_data/multi_bz2.rds", raw, 0);
+        rdsi_index_t *bzi = build_rdsi_index(bzs);
+        free_rdsi_input(bzs);
+        if (bzi && bzi->first_error.err_code == RDSI_SUCCESS &&
+            bzi->header.seek_mode == bzip2 &&
+            bzi->seek_table.seek_row_bytes == sizeof(rdsi_bz2_point_t) &&
+            bzi->seek_table.n_seek_rows >= 2) {
+            printf("[PASS] bzip2 checkpoints on multi_bz2.rds (%" PRIu64 " checkpoints, %" PRIu64 " B/row)\n",
+                   bzi->seek_table.n_seek_rows, bzi->seek_table.seek_row_bytes);
+            passed++;
+        } else {
+            printf("[FAIL] bzip2 checkpoints on multi_bz2.rds (mode=%d, n_seek_rows=%" PRIu64 ")\n",
+                   bzi ? (int)bzi->header.seek_mode : -1,
+                   bzi ? bzi->seek_table.n_seek_rows : 0);
+            failed++;
+        }
+
+        // Past-EOF seek and skip bounds checks
+        rdsi_input_t *bzs_oob = create_rdsi_stream("tests/test_data/test_bz2.rds", raw, 0);
+        rdsi_index_t *bzi_oob = build_rdsi_index(bzs_oob);
+        if (bzs_oob && bzi_oob && bzi_oob->header.seek_mode == bzip2) {
+            rdsi_block_stream_t *braw = (rdsi_block_stream_t *)bzs_oob->stream;
+            braw->seek_table = &bzi_oob->seek_table;
+            braw->indexing = false;
+            rdsi_return_t r_seek = bzs_oob->seek(bzs_oob, 1000000);
+            rdsi_return_t r_skip = bzs_oob->skip(bzs_oob, 1000000);
+            rdsi_return_t r_wrap = bzs_oob->skip(bzs_oob, UINT64_MAX);
+            if (r_seek == RDSI_READ_ERR && r_skip == RDSI_READ_ERR && r_wrap == RDSI_READ_ERR) {
+                printf("[PASS] bzip2 past-EOF seek/skip/overflow return RDSI_READ_ERR\n");
+                passed++;
+            } else {
+                printf("[FAIL] bzip2 past-EOF (seek=%d skip=%d wrap=%d)\n",
+                       (int)r_seek, (int)r_skip, (int)r_wrap);
+                failed++;
+            }
+        } else {
+            printf("[FAIL] bzip2 past-EOF setup failed\n");
+            failed++;
+        }
+        free_rdsi_input(bzs_oob);
+        free_rdsi_index(bzi_oob);
+        free_rdsi_index(bzi);
+    }
+
+    /* 1e. Verify multi_xz.rds auto-detects xz, builds 24-byte checkpoints, and errors cleanly past EOF */
+    {
+        rdsi_input_t *xzs = create_rdsi_stream("tests/test_data/multi_xz.rds", raw, 0);
+        rdsi_index_t *xzi = build_rdsi_index(xzs);
+        free_rdsi_input(xzs);
+        if (xzi && xzi->first_error.err_code == RDSI_SUCCESS &&
+            xzi->header.seek_mode == xz &&
+            xzi->seek_table.seek_row_bytes == sizeof(rdsi_xz_point_t) &&
+            xzi->seek_table.n_seek_rows >= 2) {
+            printf("[PASS] xz checkpoints on multi_xz.rds (%" PRIu64 " checkpoints, %" PRIu64 " B/row)\n",
+                   xzi->seek_table.n_seek_rows, xzi->seek_table.seek_row_bytes);
+            passed++;
+        } else {
+            printf("[FAIL] xz checkpoints on multi_xz.rds (mode=%d, n_seek_rows=%" PRIu64 ")\n",
+                   xzi ? (int)xzi->header.seek_mode : -1,
+                   xzi ? xzi->seek_table.n_seek_rows : 0);
+            failed++;
+        }
+
+        // Past-EOF seek and skip bounds checks
+        rdsi_input_t *xzs_oob = create_rdsi_stream("tests/test_data/test_xz.rds", raw, 0);
+        rdsi_index_t *xzi_oob = build_rdsi_index(xzs_oob);
+        if (xzs_oob && xzi_oob && xzi_oob->header.seek_mode == xz) {
+            rdsi_block_stream_t *braw = (rdsi_block_stream_t *)xzs_oob->stream;
+            braw->seek_table = &xzi_oob->seek_table;
+            braw->indexing = false;
+            rdsi_return_t r_seek = xzs_oob->seek(xzs_oob, 1000000);
+            rdsi_return_t r_skip = xzs_oob->skip(xzs_oob, 1000000);
+            rdsi_return_t r_wrap = xzs_oob->skip(xzs_oob, UINT64_MAX);
+            if (r_seek == RDSI_READ_ERR && r_skip == RDSI_READ_ERR && r_wrap == RDSI_READ_ERR) {
+                printf("[PASS] xz past-EOF seek/skip/overflow return RDSI_READ_ERR\n");
+                passed++;
+            } else {
+                printf("[FAIL] xz past-EOF (seek=%d skip=%d wrap=%d)\n",
+                       (int)r_seek, (int)r_skip, (int)r_wrap);
+                failed++;
+            }
+        } else {
+            printf("[FAIL] xz past-EOF setup failed\n");
+            failed++;
+        }
+        free_rdsi_input(xzs_oob);
+        free_rdsi_index(xzi_oob);
+        free_rdsi_index(xzi);
+    }
+
+    /* 2. End-to-end query + extract from reloaded .rdsi (raw + zran + bgzf + bzip2) */
     if (test_reloaded_extract("tests/test_data/test.rds", "/s4/@class/@package") == 0) passed++; else failed++;
     if (test_reloaded_extract("tests/test_data/test.rds", "/fn") == 0) passed++; else failed++;
     if (test_reloaded_extract("tests/test_data/str_dedup_test.rds", "/branch_b/shared_b/@overlap_attr") == 0) passed++; else failed++;
@@ -375,6 +472,15 @@ int main(void) {
     if (test_reloaded_extract("tests/test_data/multi_bgzf.rds", "/tail_val") == 0) passed++; else failed++;
     if (test_reloaded_extract("tests/test_data/multi_bgzf.rds", "/tail_val/@note") == 0) passed++; else failed++;
     if (test_reloaded_extract("tests/test_data/multi_bgzf.rds", "/mid_chr") == 0) passed++; else failed++;
+    if (test_reloaded_extract("tests/test_data/test_bz2.rds", "/s4/@class/@package") == 0) passed++; else failed++;
+    if (test_reloaded_extract("tests/test_data/multi_bz2.rds", "/tail_val") == 0) passed++; else failed++;
+    if (test_reloaded_extract("tests/test_data/multi_bz2.rds", "/tail_val/@note") == 0) passed++; else failed++;
+    if (test_reloaded_extract("tests/test_data/multi_bz2.rds", "/mid_chr") == 0) passed++; else failed++;
+    if (test_reloaded_extract("tests/test_data/test_xz.rds", "/s4/@class/@package") == 0) passed++; else failed++;
+    if (test_reloaded_extract("tests/test_data/multi_xz.rds", "/tail_val") == 0) passed++; else failed++;
+    if (test_reloaded_extract("tests/test_data/multi_xz.rds", "/tail_val/@note") == 0) passed++; else failed++;
+    if (test_reloaded_extract("tests/test_data/multi_xz.rds", "/mid_chr") == 0) passed++; else failed++;
+    if (test_reloaded_extract("tests/test_data/rle_bz2.rds", "/tail_val") == 0) passed++; else failed++;
 
     /* 3. Corrupt / negative .rdsi tests */
     rdsi_input_t *strm = create_rdsi_stream("tests/test_data/test.rds", raw, 0);

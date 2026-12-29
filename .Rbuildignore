@@ -8,6 +8,8 @@
 ^TODO\.md$
 ^rda_indexing_plan\.md$
 ^rds_index_format\.md$
+^possible_r_bugs\.md$
+^prof_report\.txt$
 .*~$
 (^|/)#.*#$
 (^|/)\.#

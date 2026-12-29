@@ -241,13 +241,19 @@ static inline void *rdsi_atomic_dataptr(SEXP vec) {
   case REALSXP:
     ret = (void *)REAL(vec);
     break;
+  case CPLXSXP:
+    ret = (void *)COMPLEX(vec);
+    break;
+  case RAWSXP:
+    ret = (void *)RAW(vec);
+    break;
   default:
     return NULL;
   }
   return ret;
 }
 
-static SEXP extract_atomic_body(void *data) {
+static SEXP extract_slice_body(void *data) {
   rdsi_extract_ctx_t *ctx = (rdsi_extract_ctx_t *)data;
   if (ctx->matches.elts.n_used == 0) {
     return Rf_allocVector(VECSXP, 0);
@@ -257,20 +263,26 @@ static SEXP extract_atomic_body(void *data) {
     offset elt_row_idx = ctx->matches.elt_idxs[i];
     rdsi_elt_row_t elt_row = ctx->index->elt_table.elt_table[elt_row_idx];
     int type = RDS_SXPTYPE(elt_row.packed_flags);
-    uint32_t eltsize = rdsi_atomic_elt_size(type);
-    if (eltsize == UINT32_MAX || !RDSI_ATOMIC_EXTRACTABLE(type)) {
-      Rf_error("rdsi_extract_atomic_data: match %u (SEXP type '%s') is not a "
-               "supported atomic type.",
+    bool is_atomic = RDSI_ATOMIC_EXTRACTABLE(type);
+    bool is_list = (type == VECSXP || type == STRSXP);
+    uint32_t eltsize = is_atomic ? rdsi_atomic_elt_size(type) : 0;
+    if ((!is_atomic && !is_list) || (is_atomic && eltsize == UINT32_MAX)) {
+      Rf_error("rdsi_extract_slice: match %u (SEXP type '%s') is not a "
+               "supported sliceable vector or list type.",
                i, Rf_type2char(type));
     }
-    if (elt_row.length <= 0 || ctx->start > (offset)elt_row.length ||
-        ctx->n_vec_elts > (offset)elt_row.length - (ctx->start - 1) ||
-        ctx->n_vec_elts > UINT64_MAX / eltsize) {
+    offset avail = (type == VECSXP)
+                       ? (offset)elt_row.n_kids
+                       : (elt_row.length > 0 ? (offset)elt_row.length : 0);
+    if (avail == 0 || ctx->start > avail ||
+        ctx->n_vec_elts > avail - (ctx->start - 1) ||
+        (is_atomic && ctx->n_vec_elts > UINT64_MAX / eltsize) ||
+        (type == VECSXP && ctx->n_vec_elts > (offset)INT32_MAX)) {
       Rf_error("Requested slice [start=%llu, n=%llu] out of bounds for match "
-               "%u (length %lld)",
+               "%u (length %llu)",
                (unsigned long long)ctx->start,
                (unsigned long long)ctx->n_vec_elts, i,
-               (long long)elt_row.length);
+               (unsigned long long)avail);
     }
   }
 
@@ -281,31 +293,48 @@ static SEXP extract_atomic_body(void *data) {
   }
 
   SEXP ans = PROTECT(Rf_allocVector(VECSXP, ctx->matches.elts.n_used));
+  struct R_inpstream_st rinpstream = {0};
   for (uint32_t i = 0; i < ctx->matches.elts.n_used; i++) {
     offset elt_row_idx = ctx->matches.elt_idxs[i];
     rdsi_elt_row_t elt_row = ctx->index->elt_table.elt_table[elt_row_idx];
     int type = RDS_SXPTYPE(elt_row.packed_flags);
-    uint32_t eltsize = rdsi_atomic_elt_size(type);
-    offset nbytes = (offset)eltsize * ctx->n_vec_elts;
 
-    SEXP elt = PROTECT(Rf_allocVector(type, (R_xlen_t)ctx->n_vec_elts));
-    rdsi_return_t failure = rdsi_extract_atomic_data(
-        ctx->index, ctx->stream, elt_row_idx, (offset)(ctx->start - 1),
-        ctx->n_vec_elts, rdsi_atomic_dataptr(elt), &nbytes);
-    if (failure) {
-      Rf_error("rdsi_extract_atomic_data failed for match %u (element index "
-               "%llu, rc=%s)",
-               i, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
+    if (RDSI_ATOMIC_EXTRACTABLE(type)) {
+      uint32_t eltsize = rdsi_atomic_elt_size(type);
+      offset nbytes = (offset)eltsize * ctx->n_vec_elts;
+
+      SEXP elt = PROTECT(Rf_allocVector(type, (R_xlen_t)ctx->n_vec_elts));
+      rdsi_return_t failure = rdsi_extract_atomic_data(
+          ctx->index, ctx->stream, elt_row_idx, (offset)(ctx->start - 1),
+          ctx->n_vec_elts, rdsi_atomic_dataptr(elt), &nbytes);
+      if (failure) {
+        Rf_error("rdsi_extract_slice failed for match %u (element index "
+                 "%llu, rc=%s)",
+                 i, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
+      }
+      SET_VECTOR_ELT(ans, (R_xlen_t)i, elt);
+      UNPROTECT(1);
+    } else {
+      rdsi_return_t failure = rdsi_extract_list_data(
+          ctx->index, ctx->stream, (uint32_t)elt_row_idx,
+          (offset)(ctx->start - 1), ctx->n_vec_elts, &ctx->extractor);
+      if (failure) {
+        Rf_error("rdsi_extract_slice failed for match %u (element index "
+                 "%llu, rc=%s)",
+                 i, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
+      }
+      R_InitInPStream(&rinpstream, (R_pstream_data_t)&ctx->extractor,
+                      R_pstream_any_format, rdsi_inchar, rdsi_inbytes, NULL,
+                      R_NilValue);
+      SET_VECTOR_ELT(ans, (R_xlen_t)i, R_Unserialize(&rinpstream));
     }
-    SET_VECTOR_ELT(ans, (R_xlen_t)i, elt);
-    UNPROTECT(1);
   }
   UNPROTECT(1);
   return ans;
 }
 
-SEXP R_rdsi_extract_atomic_data(SEXP indexsxp, SEXP rdsipathsxp, SEXP startsxp,
-                                SEXP n_vec_eltsxp) {
+SEXP R_rdsi_extract_slice(SEXP indexsxp, SEXP rdsipathsxp, SEXP startsxp,
+                          SEXP n_vec_eltsxp) {
   double start_d = Rf_asReal(startsxp);
   double n_vec_elts_d = Rf_asReal(n_vec_eltsxp);
 
@@ -313,7 +342,7 @@ SEXP R_rdsi_extract_atomic_data(SEXP indexsxp, SEXP rdsipathsxp, SEXP startsxp,
   if (!R_FINITE(start_d) || !R_FINITE(n_vec_elts_d) || start_d < 1 ||
       n_vec_elts_d <= 0 || floor(start_d) != start_d ||
       floor(n_vec_elts_d) != n_vec_elts_d) {
-    Rf_error("Bad start and n_vec_elts args to rdsi_extract_atomic_data");
+    Rf_error("Bad start and n_vec_elts args to rdsi_extract_slice");
     return R_NilValue; // not reached
   }
 
@@ -321,7 +350,7 @@ SEXP R_rdsi_extract_atomic_data(SEXP indexsxp, SEXP rdsipathsxp, SEXP startsxp,
   ctx.start = (offset)start_d;
   ctx.n_vec_elts = (offset)n_vec_elts_d;
   ctx.index = rdsi_apply_sexp_rpath(indexsxp, rdsipathsxp, &ctx.matches);
-  return R_ExecWithCleanup(extract_atomic_body, &ctx, rdsi_extract_cleanup,
+  return R_ExecWithCleanup(extract_slice_body, &ctx, rdsi_extract_cleanup,
                            &ctx);
 }
 
@@ -407,6 +436,233 @@ SEXP R_rdsipath_check_parse(SEXP pathsxp) {
   return ans;
 }
 
+typedef struct {
+  SEXP object;
+  const char *file_path;
+  int version;
+  int compression;
+  FILE *fp;
+  bgzf_writer_t *writer;
+} rdsi_bgzf_save_ctx_t;
+
+static void rdsi_bgzf_outbytes(R_outpstream_t ops, void *buf, int n) {
+  if (n <= 0)
+    return;
+  bgzf_writer_t *w = (bgzf_writer_t *)ops->data;
+  rdsi_return_t rc = bgzf_writer_write(w, buf, (size_t)n);
+  if (rc != RDSI_SUCCESS) {
+    Rf_error("Error writing BGZF RDS stream (%s)", rdsi_strerror(rc));
+  }
+}
+
+static void rdsi_bgzf_outchar(R_outpstream_t ops, int c) {
+  uint8_t b = (uint8_t)c;
+  rdsi_bgzf_outbytes(ops, &b, 1);
+}
+
+static void save_bgzf_cleanup(void *data) {
+  rdsi_bgzf_save_ctx_t *ctx = (rdsi_bgzf_save_ctx_t *)data;
+  if (ctx->writer) {
+    bgzf_writer_destroy(ctx->writer);
+    free(ctx->writer);
+    ctx->writer = NULL;
+  }
+  if (ctx->fp) {
+    fclose(ctx->fp);
+    ctx->fp = NULL;
+  }
+}
+
+static SEXP save_bgzf_body(void *data) {
+  rdsi_bgzf_save_ctx_t *ctx = (rdsi_bgzf_save_ctx_t *)data;
+  ctx->fp = fopen(ctx->file_path, "wb");
+  if (!ctx->fp) {
+    Rf_error("Error opening '%s' for BGZF writing", ctx->file_path);
+  }
+  ctx->writer = (bgzf_writer_t *)calloc(1, sizeof(bgzf_writer_t));
+  if (!ctx->writer) {
+    Rf_error("Out of memory allocating BGZF writer");
+  }
+  rdsi_return_t rc = bgzf_writer_init(ctx->writer, ctx->fp, ctx->compression);
+  if (rc != RDSI_SUCCESS) {
+    Rf_error("Error initializing BGZF writer (%s)", rdsi_strerror(rc));
+  }
+
+  struct R_outpstream_st outpstream;
+  R_InitOutPStream(&outpstream, (R_pstream_data_t)ctx->writer,
+                   R_pstream_xdr_format, ctx->version, rdsi_bgzf_outchar,
+                   rdsi_bgzf_outbytes, NULL, R_NilValue);
+  R_Serialize(ctx->object, &outpstream);
+
+  rc = bgzf_writer_finish(ctx->writer);
+  if (rc != RDSI_SUCCESS) {
+    Rf_error("Error finishing BGZF RDS file '%s' (%s)", ctx->file_path,
+             rdsi_strerror(rc));
+  }
+  int close_rc = fclose(ctx->fp);
+  ctx->fp = NULL;
+  if (close_rc != 0) {
+    Rf_error("Error closing BGZF RDS file '%s'", ctx->file_path);
+  }
+  return R_NilValue;
+}
+
+SEXP R_save_rds_bgzf(SEXP object, SEXP filesxp, SEXP versionsxp,
+                     SEXP compressionsxp) {
+  int version = 0;
+  if (versionsxp != R_NilValue) {
+    version = Rf_asInteger(versionsxp);
+    if (version != 2 && version != 3) {
+      Rf_error("version must be NULL, 2, or 3");
+    }
+  }
+  int compression = Rf_asInteger(compressionsxp);
+  if (compression == NA_INTEGER || compression < 0 || compression > 9) {
+    Rf_error("compression must be an integer between 0 and 9");
+  }
+
+  rdsi_bgzf_save_ctx_t ctx = {0};
+  ctx.object = object;
+  ctx.file_path = Rf_translateCharUTF8(STRING_ELT(filesxp, 0));
+  ctx.version = version;
+  ctx.compression = compression;
+  return R_ExecWithCleanup(save_bgzf_body, &ctx, save_bgzf_cleanup, &ctx);
+}
+
+typedef struct {
+  SEXP object;
+  const char *file_path;
+  int version;
+  int compression;
+  offset block_nbytes;
+  FILE *fp;
+  xz_writer_t *writer;
+} rdsi_xz_save_ctx_t;
+
+static void rdsi_xz_outbytes(R_outpstream_t ops, void *buf, int n) {
+  if (n <= 0)
+    return;
+  xz_writer_t *w = (xz_writer_t *)ops->data;
+  rdsi_return_t rc = xz_writer_write(w, buf, (size_t)n);
+  if (rc != RDSI_SUCCESS) {
+    Rf_error("Error writing block-XZ RDS stream (%s)", rdsi_strerror(rc));
+  }
+}
+
+static void rdsi_xz_outchar(R_outpstream_t ops, int c) {
+  uint8_t b = (uint8_t)c;
+  rdsi_xz_outbytes(ops, &b, 1);
+}
+
+static void save_blockxz_cleanup(void *data) {
+  rdsi_xz_save_ctx_t *ctx = (rdsi_xz_save_ctx_t *)data;
+  if (ctx->writer) {
+    xz_writer_destroy(ctx->writer);
+    free(ctx->writer);
+    ctx->writer = NULL;
+  }
+  if (ctx->fp) {
+    fclose(ctx->fp);
+    ctx->fp = NULL;
+  }
+}
+
+static SEXP save_blockxz_body(void *data) {
+  rdsi_xz_save_ctx_t *ctx = (rdsi_xz_save_ctx_t *)data;
+  ctx->fp = fopen(ctx->file_path, "wb");
+  if (!ctx->fp) {
+    Rf_error("Error opening '%s' for block-XZ writing", ctx->file_path);
+  }
+  ctx->writer = (xz_writer_t *)calloc(1, sizeof(xz_writer_t));
+  if (!ctx->writer) {
+    Rf_error("Out of memory allocating XZ writer");
+  }
+  rdsi_return_t rc = xz_writer_init(ctx->writer, ctx->fp,
+                                    (uint32_t)ctx->compression,
+                                    ctx->block_nbytes);
+  if (rc != RDSI_SUCCESS) {
+    Rf_error("Error initializing XZ writer (%s)", rdsi_strerror(rc));
+  }
+
+  struct R_outpstream_st outpstream;
+  R_InitOutPStream(&outpstream, (R_pstream_data_t)ctx->writer,
+                   R_pstream_xdr_format, ctx->version, rdsi_xz_outchar,
+                   rdsi_xz_outbytes, NULL, R_NilValue);
+  R_Serialize(ctx->object, &outpstream);
+
+  rc = xz_writer_finish(ctx->writer);
+  if (rc != RDSI_SUCCESS) {
+    Rf_error("Error finishing block-XZ RDS file '%s' (%s)", ctx->file_path,
+             rdsi_strerror(rc));
+  }
+  int close_rc = fclose(ctx->fp);
+  ctx->fp = NULL;
+  if (close_rc != 0) {
+    Rf_error("Error closing block-XZ RDS file '%s'", ctx->file_path);
+  }
+  return R_NilValue;
+}
+
+SEXP R_save_rds_blockxz(SEXP object, SEXP filesxp, SEXP block_sizesxp,
+                        SEXP versionsxp, SEXP compressionsxp) {
+  int version = 0;
+  if (versionsxp != R_NilValue) {
+    version = Rf_asInteger(versionsxp);
+    if (version != 2 && version != 3) {
+      Rf_error("version must be NULL, 2, or 3");
+    }
+  }
+  int compression = Rf_asInteger(compressionsxp);
+  if (compression == NA_INTEGER || compression < 0 || compression > 9) {
+    Rf_error("compression must be an integer between 0 and 9");
+  }
+  double blk_d = Rf_asReal(block_sizesxp);
+  if (!R_FINITE(blk_d) || blk_d < 1 || floor(blk_d) != blk_d) {
+    Rf_error("block_size must be a single positive integer number of bytes");
+  }
+
+  rdsi_xz_save_ctx_t ctx = {0};
+  ctx.object = object;
+  ctx.file_path = Rf_translateCharUTF8(STRING_ELT(filesxp, 0));
+  ctx.version = version;
+  ctx.compression = compression;
+  ctx.block_nbytes = (offset)blk_d;
+  return R_ExecWithCleanup(save_blockxz_body, &ctx, save_blockxz_cleanup, &ctx);
+}
+
+SEXP R_rdsi_recompress(SEXP srcsxp, SEXP dstsxp, SEXP modesxp,
+                       SEXP block_sizesxp, SEXP compressionsxp) {
+  const char *src_path = Rf_translateCharUTF8(STRING_ELT(srcsxp, 0));
+  const char *dst_path = Rf_translateCharUTF8(STRING_ELT(dstsxp, 0));
+  int mode_i = Rf_asInteger(modesxp);
+  seek_mode_t dst_mode;
+  if (mode_i == 0) {
+    dst_mode = raw; /* auto */
+  } else if (mode_i == (int)bgzf) {
+    dst_mode = bgzf;
+  } else if (mode_i == (int)xz) {
+    dst_mode = xz;
+  } else {
+    Rf_error("Invalid target compression mode %d", mode_i);
+  }
+  int compression = Rf_asInteger(compressionsxp);
+  if (compression == NA_INTEGER || compression < 0 || compression > 9) {
+    Rf_error("compression must be an integer between 0 and 9");
+  }
+  double blk_d = Rf_asReal(block_sizesxp);
+  if (!R_FINITE(blk_d) || blk_d < 1 || floor(blk_d) != blk_d) {
+    Rf_error("block_size must be a single positive integer number of bytes");
+  }
+
+  rdsi_return_t rc = rdsi_recompress_file(src_path, dst_path, dst_mode,
+                                          compression, (offset)blk_d);
+  if (rc != RDSI_SUCCESS) {
+    Rf_error("Error recompressing '%s' to '%s' (%s)", src_path, dst_path,
+             rdsi_strerror(rc));
+  }
+  return R_NilValue;
+}
+
 static const R_CallMethodDef CallEntries[] = {
     {"R_build_rdsi_index", (DL_FUNC)&R_build_rdsi_index, 2},
     {"R_read_rdsi_file", (DL_FUNC)&R_read_rdsi_file, 2},
@@ -414,9 +670,12 @@ static const R_CallMethodDef CallEntries[] = {
     {"R_check_rdsi_freshness", (DL_FUNC)&R_check_rdsi_freshness, 3},
     {"R_print_rdsi_index", (DL_FUNC)&R_print_rdsi_index, 4},
     {"R_rdsi_extract_subobjs", (DL_FUNC)&R_rdsi_extract_subobjs, 2},
-    {"R_rdsi_extract_atomic_data", (DL_FUNC)&R_rdsi_extract_atomic_data, 4},
+    {"R_rdsi_extract_slice", (DL_FUNC)&R_rdsi_extract_slice, 4},
     {"R_rdsi_all_elt_paths", (DL_FUNC)&R_rdsi_all_elt_paths, 3},
     {"R_rdsipath_check_parse", (DL_FUNC)&R_rdsipath_check_parse, 1},
+    {"R_save_rds_bgzf", (DL_FUNC)&R_save_rds_bgzf, 4},
+    {"R_save_rds_blockxz", (DL_FUNC)&R_save_rds_blockxz, 5},
+    {"R_rdsi_recompress", (DL_FUNC)&R_rdsi_recompress, 5},
     {NULL, NULL, 0}};
 
 attribute_visible void R_init_indexrds(DllInfo *dll) {

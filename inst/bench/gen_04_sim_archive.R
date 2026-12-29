@@ -4,11 +4,17 @@
 # small metrics/params lists, and an optional `converged` child for existence queries.
 
 args <- commandArgs(trailingOnly = TRUE)
-out_dir <- if (length(args) >= 1L) args[1L] else "inst/bench/data"
-dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-out_file <- file.path(out_dir, "04_sim_archive.rds")
+out_dir <- "inst/bench/data"
+if (length(args) >= 1L) {
+  out_dir <- args[1L]
+}
+file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+script_dir <- "inst/bench"
+if (length(file_arg) >= 1L) {
+  script_dir <- dirname(sub("^--file=", "", file_arg[1L]))
+}
+source(file.path(script_dir, "gen_helpers.R"))
 
-t0 <- proc.time()[["elapsed"]]
 set.seed(404L)
 
 n_runs <- 100L
@@ -41,8 +47,4 @@ for (i in seq_len(n_runs)) {
   runs[[i]] <- entry
 }
 
-saveRDS(runs, out_file, compress = FALSE)
-
-elapsed <- proc.time()[["elapsed"]] - t0
-size_mb <- file.info(out_file)$size / (1024^2)
-cat(sprintf("Wrote %s (%.1f MB) in %.2f s\n", out_file, size_mb, elapsed))
+write_bench_rds(runs, out_dir, "04_sim_archive")

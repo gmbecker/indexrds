@@ -9,5 +9,10 @@ test_v2.rds
 test_v2.RData
 test_gz.rds
 test_bgzf.rds
+test_bz2.rds
+test_xz.rds
 zran_multi_gz.rds
 multi_bgzf.rds
+multi_bz2.rds
+multi_xz.rds
+rle_bz2.rds

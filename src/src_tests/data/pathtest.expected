@@ -325,6 +325,36 @@
     step[0]: axis=/ name=BARE("big_int1") preds=0
 [PASS] extract multi_bgzf.rds /big_int2  "/big_int2"
     step[0]: axis=/ name=BARE("big_int2") preds=0
+[PASS] extract multi_bz2.rds /head_val  "/head_val"
+    step[0]: axis=/ name=BARE("head_val") preds=0
+[PASS] extract multi_bz2.rds /mid_chr  "/mid_chr"
+    step[0]: axis=/ name=BARE("mid_chr") preds=0
+[PASS] extract multi_bz2.rds /tail_val  "/tail_val"
+    step[0]: axis=/ name=BARE("tail_val") preds=0
+[PASS] extract multi_bz2.rds /tail_val/@note  "/tail_val/@note"
+    step[0]: axis=/ name=BARE("tail_val") preds=0
+    step[1]: axis=/ name=ATED("note") preds=0
+[PASS] extract multi_bz2.rds /big_int1  "/big_int1"
+    step[0]: axis=/ name=BARE("big_int1") preds=0
+[PASS] extract multi_bz2.rds /big_int2  "/big_int2"
+    step[0]: axis=/ name=BARE("big_int2") preds=0
+[PASS] extract multi_xz.rds /head_val  "/head_val"
+    step[0]: axis=/ name=BARE("head_val") preds=0
+[PASS] extract multi_xz.rds /mid_chr  "/mid_chr"
+    step[0]: axis=/ name=BARE("mid_chr") preds=0
+[PASS] extract multi_xz.rds /tail_val  "/tail_val"
+    step[0]: axis=/ name=BARE("tail_val") preds=0
+[PASS] extract multi_xz.rds /tail_val/@note  "/tail_val/@note"
+    step[0]: axis=/ name=BARE("tail_val") preds=0
+    step[1]: axis=/ name=ATED("note") preds=0
+[PASS] extract multi_xz.rds /big_int1  "/big_int1"
+    step[0]: axis=/ name=BARE("big_int1") preds=0
+[PASS] extract multi_xz.rds /big_int2  "/big_int2"
+    step[0]: axis=/ name=BARE("big_int2") preds=0
+[PASS] extract rle_bz2.rds /zeros    "/zeros"
+    step[0]: axis=/ name=BARE("zeros") preds=0
+[PASS] extract rle_bz2.rds /tail_val  "/tail_val"
+    step[0]: axis=/ name=BARE("tail_val") preds=0
 [PASS] extract str_dedup_test.rds /rep_chr  "/rep_chr"
     step[0]: axis=/ name=BARE("rep_chr") preds=0
 [PASS] extract str_dedup_test.rds /branch_a/shared_a  "/branch_a/shared_a"
@@ -932,6 +962,14 @@
     step[2]: axis=/ name=ATED("package") preds=0
 [PASS] extract test_bgzf.rds /chr    "/chr"
     step[0]: axis=/ name=BARE("chr") preds=0
+[PASS] extract test_bz2.rds /int     "/int"
+    step[0]: axis=/ name=BARE("int") preds=0
+[PASS] extract test_bz2.rds /s4/@class/@package  "/s4/@class/@package"
+    step[0]: axis=/ name=BARE("s4") preds=0
+    step[1]: axis=/ name=ATED("class") preds=0
+    step[2]: axis=/ name=ATED("package") preds=0
+[PASS] extract test_bz2.rds /chr     "/chr"
+    step[0]: axis=/ name=BARE("chr") preds=0
 [PASS] extract test_gz.rds /int      "/int"
     step[0]: axis=/ name=BARE("int") preds=0
 [PASS] extract test_gz.rds /s4/@class/@package  "/s4/@class/@package"
@@ -961,6 +999,14 @@
     step[0]: axis=/ name=BARE("int") preds=0
 [PASS] extract test_v2.rds /s3       "/s3"
     step[0]: axis=/ name=BARE("s3") preds=0
+[PASS] extract test_xz.rds /int      "/int"
+    step[0]: axis=/ name=BARE("int") preds=0
+[PASS] extract test_xz.rds /s4/@class/@package  "/s4/@class/@package"
+    step[0]: axis=/ name=BARE("s4") preds=0
+    step[1]: axis=/ name=ATED("class") preds=0
+    step[2]: axis=/ name=ATED("package") preds=0
+[PASS] extract test_xz.rds /chr      "/chr"
+    step[0]: axis=/ name=BARE("chr") preds=0
 [PASS] extract zran_multi_gz.rds /head_val  "/head_val"
     step[0]: axis=/ name=BARE("head_val") preds=0
 [PASS] extract zran_multi_gz.rds /mid_chr  "/mid_chr"
@@ -975,4 +1021,4 @@
 [PASS] extract zran_multi_gz.rds /big_int2  "/big_int2"
     step[0]: axis=/ name=BARE("big_int2") preds=0
 
-Summary: 328 passed, 0 failed (total 328)
+Summary: 348 passed, 0 failed (total 348)

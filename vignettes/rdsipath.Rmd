@@ -83,7 +83,7 @@ str_indexRDS(idx, max_depth = 3)
 Every valid `RDSIPath` expression can be passed to `rdsi_extract_objs()`,
 `str_indexRDS()`, `rdsi_all_elt_paths()`, `rdsi_path_exists()`,
 `rdsi_normalize_path()`, and (when matching fixed-width atomic vectors)
-`rdsi_extract_atomic_data()`.
+`rdsi_extract_slice()`.
 
 Here we use `rdsi_normalize_path()` to show which canonical path(s) each
 expression resolves to, and `rdsi_extract_objs()` where seeing the extracted
@@ -287,8 +287,8 @@ Individual elements of atomic vectors are not indexed as separate child objects:
 rdsi_extract_objs(idx, "/intvec/*")
 rdsi_extract_objs(idx, "/intvec/*[1]")
 
-# Instead, use `rdsi_extract_atomic_data()` to read a contiguous slice directly
-rdsi_extract_atomic_data(idx, "/intvec", start = 10, n = 5)
+# Instead, use `rdsi_extract_slice()` to read a contiguous slice directly
+rdsi_extract_slice(idx, "/intvec", start = 10, n = 5)
 ```
 
 ### 4. Length-one objects are not children of themselves

@@ -29,7 +29,8 @@ static const rdsi_ref_row_t RDSI_EMPTY_REF_ROW = {
 
 static rdsi_return_t close_zran(void *rdsi_in);
 static rdsi_return_t close_bgzf(void *rdsi_in);
-static rdsi_return_t close_raw(void *rdsi_in);
+static rdsi_return_t close_bz2(void *rdsi_in);
+static rdsi_return_t close_xz(void *rdsi_in);
 static rdsi_return_t capture_file_fingerprint(rdsi_input_t *stream, rdsi_index_t *index);
 static rdsi_return_t ref_event_add(rdsi_index_t *index, offset voffset, uint32_t ref_idx, uint8_t nbytes, uint8_t is_def);
 static rdsi_return_t ref_row_add(rdsi_index_t *index, rdsi_ref_row_t *new_row, uint32_t *ref_idx_out);
@@ -70,6 +71,14 @@ static rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index)
 static rdsi_return_t detect_seek_mode(FILE *fp, seek_mode_t *mode_out) {
     uint8_t hdr12[12] = {0};
     if (fread(hdr12, 1, sizeof(hdr12), fp) != sizeof(hdr12)) return RDSI_READ_ERR;
+    if (detect_xz_magic(hdr12)) {
+        *mode_out = xz;
+        return RDSI_SUCCESS;
+    }
+    if (detect_bz2_level(hdr12) != -1) {
+        *mode_out = bzip2;
+        return RDSI_SUCCESS;
+    }
     if (hdr12[0] != 0x1f || hdr12[1] != 0x8b) {
         *mode_out = raw;
         return RDSI_SUCCESS;
@@ -79,7 +88,7 @@ static rdsi_return_t detect_seek_mode(FILE *fp, seek_mode_t *mode_out) {
         return RDSI_SUCCESS;
     }
 
-    uint16_t xlen = (uint16_t)hdr12[10] | ((uint16_t)hdr12[11] << 8);
+    uint16_t xlen = decode_u16_le(hdr12 + 10);
     if (xlen < 6 || xlen > 1024) {
         *mode_out = zran;
         return RDSI_SUCCESS;
@@ -89,7 +98,7 @@ static rdsi_return_t detect_seek_mode(FILE *fp, seek_mode_t *mode_out) {
     if (fread(extra, 1, xlen, fp) != xlen) return RDSI_READ_ERR;
 
     for (uint32_t off = 0; off + 4u <= (uint32_t)xlen; ) {
-        uint16_t slen = (uint16_t)extra[off + 2] | ((uint16_t)extra[off + 3] << 8);
+        uint16_t slen = decode_u16_le(extra + off + 2);
         if (off + 4u + slen > (uint32_t)xlen) {
             *mode_out = zran;
             return RDSI_SUCCESS;
@@ -133,32 +142,34 @@ rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode_t file_type, o
     memcpy(stream->filename, filename, fname_len + 1);
     stream->file_type = rds; // refined from magic bytes in read_header_rdsi
     stream->mode = file_type;
+    stream->fp = fp;
     switch (file_type) {
         case raw: {
-            stream->stream = (void*)fp;
+            stream->stream = NULL;
             stream->read = &read_raw;
             stream->skip = &skip_raw;
             stream->seek = &seek_raw;
             stream->position = &position_raw;
-            stream->close = &close_raw;
+            stream->close = NULL;
             break;
         }
         case zran: {
             zran_stream_t *zstream = calloc(1, sizeof(zran_stream_t));
             if (!zstream) {
-                free(stream->filename);
-                free(stream);
-                fclose(fp);
+                #define CLEANUP_STREAM_INIT do { \
+                free(stream->filename); \
+                free(stream); \
+                fclose(fp); \
+                } while (0)
+                CLEANUP_STREAM_INIT;
                 return NULL;
             }
             zstream->fp = fp;
             zstream->indexing = false;
             zstream->span_size = (zran_span > 0) ? zran_span : ZRAN_SPAN_SIZE;
             if (inflateInit2(&(zstream->strm), 47) != Z_OK) {
-                fclose(fp);
+                CLEANUP_STREAM_INIT;
                 free(zstream);
-                free(stream->filename);
-                free(stream);
                 return NULL;
             }
             stream->stream = (void*)zstream;
@@ -172,32 +183,61 @@ rdsi_input_t * create_rdsi_stream(const char *filename, seek_mode_t file_type, o
         case bgzf: {
             bgzf_stream_t *bstream = calloc(1, sizeof(bgzf_stream_t));
             if (!bstream) {
-                free(stream->filename);
-                free(stream);
-                fclose(fp);
+                CLEANUP_STREAM_INIT;
                 return NULL;
             }
-            bstream->fp = fp;
-            bstream->indexing = false;
+            bgzf_init_block_stream(bstream, fp);
             if (inflateInit2(&(bstream->strm), 31) != Z_OK) {
-                fclose(fp);
+                CLEANUP_STREAM_INIT;
                 free(bstream);
-                free(stream->filename);
-                free(stream);
                 return NULL;
             }
             stream->stream = (void*)bstream;
-            stream->read = &read_bgzf;
-            stream->skip = &skip_bgzf;
-            stream->seek = &seek_bgzf;
+            stream->read = &read_block_stream;
+            stream->skip = &skip_block_stream;
+            stream->seek = &seek_block_stream;
             stream->position = &position_raw;
             stream->close = &close_bgzf;
             break;
         }
+        case bzip2: {
+            bz2_stream_t *bstream = calloc(1, sizeof(bz2_stream_t));
+            if (!bstream) {
+                CLEANUP_STREAM_INIT;
+                return NULL;
+            }
+            int level = read_bz2_magic(fp);
+            if (level == -1) {
+                CLEANUP_STREAM_INIT;
+                free(bstream);
+                return NULL;
+            }
+            bz2_init_block_stream(bstream, fp, level);
+            stream->stream = (void*)bstream;
+            stream->read = &read_block_stream;
+            stream->skip = &skip_block_stream;
+            stream->seek = &seek_block_stream;
+            stream->position = &position_raw;
+            stream->close = &close_bz2;
+            break;
+        }
+        case xz: {
+            xz_stream_t *xstream = calloc(1, sizeof(xz_stream_t));
+            if (!xstream) {
+                CLEANUP_STREAM_INIT;
+                return NULL;
+            }
+            xz_init_block_stream(xstream, fp);
+            stream->stream = (void*)xstream;
+            stream->read = &read_block_stream;
+            stream->skip = &skip_block_stream;
+            stream->seek = &seek_block_stream;
+            stream->position = &position_raw;
+            stream->close = &close_xz;
+            break;
+        }
         default: {
-            fclose(fp);
-            free(stream->filename);
-            free(stream);
+            CLEANUP_STREAM_INIT;
             return NULL;
         }
     }
@@ -209,6 +249,10 @@ void free_rdsi_input(rdsi_input_t *stream) {
     if (stream->close) {
         stream->close(stream);
     }
+    if (stream->fp) {
+        fclose(stream->fp);
+    }
+    free(stream->stream);
     free(stream->filename);
     free(stream);
     return;
@@ -217,22 +261,18 @@ void free_rdsi_input(rdsi_input_t *stream) {
 static rdsi_return_t close_zran(void *rdsi_in) {
     zran_stream_t *zstream = (zran_stream_t*)((rdsi_input_t*)rdsi_in)->stream;
     inflateEnd(&(zstream->strm));
-    fclose(zstream->fp);
-    free(zstream);
     return RDSI_SUCCESS;
 }
 
 static rdsi_return_t close_bgzf(void *rdsi_in) {
     bgzf_stream_t *bstream = (bgzf_stream_t*)((rdsi_input_t*)rdsi_in)->stream;
     inflateEnd(&(bstream->strm));
-    fclose(bstream->fp);
-    free(bstream);
     return RDSI_SUCCESS;
 }
 
-static rdsi_return_t close_raw(void *rdsi_in) {
-    FILE *fp = (FILE*)((rdsi_input_t*)rdsi_in)->stream;
-    fclose(fp);
+static rdsi_return_t close_xz(void *rdsi_in) {
+    xz_stream_t *xstream = (xz_stream_t*)((rdsi_input_t*)rdsi_in)->stream;
+    xz_free_stream(xstream);
     return RDSI_SUCCESS;
 }
 
@@ -252,6 +292,12 @@ rdsi_index_t *build_rdsi_index(rdsi_input_t *stream) {
             // 32768 (32 KiB RFC 1951 DEFLATE window)
             seek_size = 32792;
             break;
+        case bzip2:
+            seek_size = 24;
+            break;
+        case xz:
+            seek_size = sizeof(rdsi_xz_point_t);
+            break;
         case bgzf:
             seek_size = 16;
             break;
@@ -269,76 +315,18 @@ rdsi_index_t *build_rdsi_index(rdsi_input_t *stream) {
         }
         memcpy(index->filename, stream->filename, flen + 1);
     }
-    index->elt_table.elt_table = calloc(64, sizeof(rdsi_elt_row_t));
-    if (!index->elt_table.elt_table) {
-        free_rdsi_index(index);
-        return NULL;
-    }
-    index->elt_table.extent = (rdsi_table_extent_t){0, 64};
-
-    index->name_table.name_table = calloc(16, sizeof(rdsi_name_row_t));
-    if (!index->name_table.name_table) {
-        free_rdsi_index(index);
-        return NULL;
-    }
-    index->name_table.extent = (rdsi_table_extent_t){0, 16};
-
-    index->class_table.name_table = calloc(16, sizeof(rdsi_name_row_t));
-    if (!index->class_table.name_table) {
-        free_rdsi_index(index);
-        return NULL;
-    }
-    index->class_table.extent = (rdsi_table_extent_t){0, 16};
-
-    index->ref_table.ref_table = calloc(16, sizeof(rdsi_ref_row_t));
-    if (!index->ref_table.ref_table) {
-        free_rdsi_index(index);
-        return NULL;
-    }
-    index->ref_table.extent = (rdsi_table_extent_t){0, 16};
-
-    index->ref_event_table.events = calloc(16, sizeof(rdsi_ref_event_t));
-    if (!index->ref_event_table.events) {
-        free_rdsi_index(index);
-        return NULL;
-    }
-    index->ref_event_table.extent = (rdsi_table_extent_t){0, 16};
-
     index->seek_table.seek_mode = stream->mode;
     index->seek_table.seek_row_bytes = (offset)seek_size;
-    if (seek_size) {
-      index->seek_table.seek_data = calloc(1, (size_t)seek_size);
-      if (!index->seek_table.seek_data) {
-        free_rdsi_index(index);
-        return NULL;
-      }
-      index->seek_table.max_n_seek_rows = 1;
-      index->seek_table.n_seek_rows = 0;
-    }
     if (stream->mode == zran) {
       zran_stream_t *zstream = (zran_stream_t *)stream->stream;
       zstream->seek_table = &index->seek_table;
       zstream->indexing = true;
       zstream->last_checkpoint_pos = 0;
-    } else if (stream->mode == bgzf) {
-      bgzf_stream_t *bstream = (bgzf_stream_t *)stream->stream;
+    } else if (STREAM_MODE_IS_BLOCK(stream->mode)) {
+      rdsi_block_stream_t *bstream = (rdsi_block_stream_t *)stream->stream;
       bstream->seek_table = &index->seek_table;
       bstream->indexing = true;
     }
-    index->string_pool.pool = calloc(1024, sizeof(char));
-    if (!index->string_pool.pool) {
-        if (stream->mode == zran) {
-            ((zran_stream_t *)stream->stream)->indexing = false;
-            ((zran_stream_t *)stream->stream)->seek_table = NULL;
-        } else if (stream->mode == bgzf) {
-            ((bgzf_stream_t *)stream->stream)->indexing = false;
-            ((bgzf_stream_t *)stream->stream)->seek_table = NULL;
-        }
-        free_rdsi_index(index);
-        return NULL;
-    }
-    index->string_pool.max_pool_nbytes = 1024;
-    index->string_pool.pool_nbytes = 0;
     rdsi_return_t ret_code = read_header_rdsi(stream, index);
     if (ret_code == RDSI_SUCCESS) {
         uint32_t elt_index = RDSI_NO_IDX;
@@ -357,9 +345,9 @@ rdsi_index_t *build_rdsi_index(rdsi_input_t *stream) {
     if (stream->mode == zran) {
         ((zran_stream_t *)stream->stream)->indexing = false;
         ((zran_stream_t *)stream->stream)->seek_table = NULL;
-    } else if (stream->mode == bgzf) {
-        ((bgzf_stream_t *)stream->stream)->indexing = false;
-        ((bgzf_stream_t *)stream->stream)->seek_table = NULL;
+    } else if (STREAM_MODE_IS_BLOCK(stream->mode)) {
+        ((rdsi_block_stream_t *)stream->stream)->indexing = false;
+        ((rdsi_block_stream_t *)stream->stream)->seek_table = NULL;
     }
     free(index->string_hash_table.hash_array);
     index->string_hash_table.hash_array = NULL;
@@ -478,27 +466,10 @@ static rdsi_return_t compute_file_crc(FILE *fp, uint64_t fsize,
 }
 
 static rdsi_return_t capture_file_fingerprint(rdsi_input_t *stream, rdsi_index_t *index) {
-    FILE *fp;
-    switch(stream->mode) {
-        case raw:
-            fp = (FILE*)((rdsi_input_t*)stream)->stream;
-            break;
-        case zran:
-            fp = ((zran_stream_t*)((rdsi_input_t*)stream)->stream)->fp;
-            break;
-        case bgzf:
-            fp = ((bgzf_stream_t*)((rdsi_input_t*)stream)->stream)->fp;
-            break;
-        default:
-            return RDSI_UNSUPPORTED_ERR;
-    }
-    #ifdef _WIN32
-    struct __stat64 st;
-    if (_fstat64(_fileno(fp), &st) != 0) return RDSI_READ_ERR;
-#else
-    struct stat st;
-    if (fstat(fileno(fp), &st) != 0) return RDSI_READ_ERR;
-#endif
+    FILE *fp = stream->fp;
+    if (!fp) return RDSI_UNSUPPORTED_ERR;
+    rdsi_stat_t st;
+    if (RDSI_FSTAT(fp, &st) != 0) return RDSI_READ_ERR;
     int64_t saved_pos = RDSI_FTELL(fp);
     if (saved_pos < 0) return RDSI_READ_ERR;
     uint32_t file_crc = 0;
@@ -523,13 +494,8 @@ rdsi_return_t rdsi_check_index_stream(const rdsi_index_t *index, const rdsi_inpu
 rdsi_return_t rdsi_check_freshness(const rdsi_index_t *index, const char *filename) {
     if (!index || !filename || !index->filename || strcmp(index->filename, filename) != 0)
         return RDSI_FORMAT_ERR;
-#ifdef _WIN32
-    struct __stat64 st;
-    if (_stat64(filename, &st) != 0) return RDSI_READ_ERR;
-#else
-    struct stat st;
-    if (stat(filename, &st) != 0) return RDSI_READ_ERR;
-#endif
+    rdsi_stat_t st;
+    if (RDSI_STAT(filename, &st) != 0) return RDSI_READ_ERR;
     if ((uint64_t)st.st_size != index->header.target_size) {
         return RDSI_STALE_SIZE;
     }
@@ -550,22 +516,6 @@ rdsi_return_t rdsi_check_freshness(const rdsi_index_t *index, const char *filena
 }
 
 // combine individual bytes of big-endian ints
-// (XDR) into host-endian ints
-// (usually little-endian, if host is big-endian 
-// the byte swapping does nothing and will be 
-// compiled away).
-static inline uint32_t decode_int32(const uint8_t b[4]) {
-    return ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
-           ((uint32_t)b[2] <<  8) |  (uint32_t)b[3];
-}
-
-static inline uint64_t decode_int64(const uint8_t b[8]) {
-    return ((uint64_t)b[0] << 56) | ((uint64_t)b[1] << 48) |
-           ((uint64_t)b[2] << 40) | ((uint64_t)b[3] << 32) |
-           ((uint64_t)b[4] << 24) | ((uint64_t)b[5] << 16) |
-           ((uint64_t)b[6] <<  8) |  (uint64_t)b[7];
-}
-
 static inline bool host_is_big_endian(void) {
     const uint16_t probe = 1;
     return *(const uint8_t *)&probe == 0;
@@ -576,7 +526,7 @@ void decode_int32_block(void *buf, size_t n, serial_mode_t mode) {
     if (mode != 'X' || host_is_big_endian()) return;
     uint8_t *p = (uint8_t *)buf;
     for (size_t i = 0; i < n; i++) {
-        uint32_t v = decode_int32(p + 4 * i);
+        uint32_t v = decode_u32_be(p + 4 * i);
         memcpy(p + 4 * i, &v, 4);
     }
 }
@@ -587,7 +537,7 @@ void decode_int64_block(void *buf, size_t n, serial_mode_t mode) {
     if (mode != 'X' || host_is_big_endian()) return;
     uint8_t *p = (uint8_t *)buf;
     for (size_t i = 0; i < n; i++) {
-        uint64_t v = decode_int64(p + 8 * i);
+        uint64_t v = decode_u64_be(p + 8 * i);
         memcpy(p + 8 * i, &v, 8);
     }
 }
@@ -596,7 +546,7 @@ rdsi_return_t read_u32(rdsi_input_t *stream, uint32_t *out) {
     uint8_t b[4];
     RDSI_RET_ON_ERR(stream->read(stream, b, 4));
     if (stream->serial_mode == 'X')
-        *out = decode_int32(b);
+        *out = decode_u32_be(b);
     else
         memcpy(out, b, 4);
     return RDSI_SUCCESS;
@@ -606,7 +556,7 @@ static rdsi_return_t read_i32_raw(rdsi_input_t *stream, int32_t *out, uint8_t ra
     RDSI_RET_ON_ERR(stream->read(stream, raw_out, 4));
     uint32_t u32;
     if (stream->serial_mode == 'X')
-        u32 = decode_int32(raw_out);
+        u32 = decode_u32_be(raw_out);
     else
         memcpy(&u32, raw_out, 4);
     *out = (int32_t)u32;
@@ -624,7 +574,7 @@ rdsi_return_t read_u64(rdsi_input_t *stream, uint64_t *out) {
     uint8_t b[8];
     RDSI_RET_ON_ERR(stream->read(stream, b, 8));
     if (stream->serial_mode == 'X')
-        *out = decode_int64(b);
+        *out = decode_u64_be(b);
     else
         memcpy(out, b, 8);
     return RDSI_SUCCESS;
@@ -1440,7 +1390,7 @@ static rdsi_return_t read_rdata_root_inner(rdsi_input_t *stream, rdsi_index_t *i
     root_row.start_voffset = start_voffset;
     root_row.packed_flags = cur_flags;
 
-    while (1) {
+    while (RDS_SXPTYPE(cur_flags) == LISTSXP) {
         if (RDS_HASATTR(cur_flags)) {
             RDSI_LOG_RET_ON_ERR(tmppos, stream, index,
                                 read_attribs(stream, index, false, NULL, false, RDSI_NO_IDX, NULL, NULL),
@@ -1477,11 +1427,10 @@ static rdsi_return_t read_rdata_root_inner(rdsi_input_t *stream, rdsi_index_t *i
 
         RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_u32(stream, &cur_flags),
                             "Read Failure - RData pairlist next_flags");
-        if (RDS_SXPTYPE(cur_flags) == NILVALUE_SXP) break;
-        if (RDS_SXPTYPE(cur_flags) != LISTSXP) {
-            return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR,
-                                   "Bad Format - RData pairlist has non-LISTSXP CDR");
-        }
+    }
+    if (RDS_SXPTYPE(cur_flags) != NILVALUE_SXP) {
+        return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR,
+                               "Bad Format - RData pairlist has non-LISTSXP CDR");
     }
 
     root_row.body_end_voffset = stream->position(stream);
@@ -1761,8 +1710,8 @@ static rdsi_return_t consume_strsxp(rdsi_input_t *stream, rdsi_index_t *index, R
         uint32_t cflags;
         int32_t nbytes;
         if (is_xdr) {
-            cflags = decode_int32(buf + pos);
-            nbytes = (int32_t)decode_int32(buf + pos + 4);
+            cflags = decode_u32_be(buf + pos);
+            nbytes = (int32_t)decode_u32_be(buf + pos + 4);
         } else {
             memcpy(&cflags, buf + pos, 4);
             memcpy(&nbytes, buf + pos + 4, 4);
@@ -1795,7 +1744,7 @@ static rdsi_return_t consume_strsxp(rdsi_input_t *stream, rdsi_index_t *index, R
 
 static rdsi_return_t read_raw(void *rdsi_in, void *buf, uint64_t n) {
     rdsi_return_t ret;
-    FILE *fp = (FILE *)((rdsi_input_t *)rdsi_in)->stream;
+    FILE *fp = ((rdsi_input_t *)rdsi_in)->fp;
     int64_t read_out = fread(buf, 1, (size_t)n, fp);
     ((rdsi_input_t *)rdsi_in)->pos += (offset)read_out;
     ret = (offset) read_out != n ? RDSI_READ_ERR : RDSI_SUCCESS;
@@ -1805,7 +1754,7 @@ static rdsi_return_t read_raw(void *rdsi_in, void *buf, uint64_t n) {
 #define RDSI_SMALL_SKIP_MAX 4096
 
 static rdsi_return_t skip_raw(void *rdsi_in, uint64_t n) {
-    FILE *fp = (FILE *)((rdsi_input_t *)rdsi_in)->stream;
+    FILE *fp = ((rdsi_input_t *)rdsi_in)->fp;
     if (n <= RDSI_SMALL_SKIP_MAX) {
         uint8_t sink[RDSI_SMALL_SKIP_MAX];
         size_t read_out = fread(sink, 1, (size_t)n, fp);
@@ -1823,7 +1772,7 @@ static rdsi_return_t seek_raw(void *rdsi_in, offset pos) {
     if (pos > cur && (pos - cur) <= RDSI_SMALL_SKIP_MAX) {
         return skip_raw(rdsi_in, pos - cur);
     }
-    FILE *fp = (FILE *)((rdsi_input_t *)rdsi_in)->stream;
+    FILE *fp = ((rdsi_input_t *)rdsi_in)->fp;
     int64_t seek_out = RDSI_FSEEK(fp, (int64_t)pos, SEEK_SET);
     if (seek_out == 0) ((rdsi_input_t *)rdsi_in)->pos = pos;
     return (seek_out == 0) ? RDSI_SUCCESS : RDSI_READ_ERR;
@@ -2144,4 +2093,12 @@ const rdsi_name_row_t *rdsi_lookup_elt_class(const rdsi_index_t *index,
         return index->class_table.name_table + attr_row.first_class_idx;
     }
     return NULL;
+}
+
+
+static rdsi_return_t close_bz2(void *rdsi_in) {
+    bz2_stream_t *bz = (bz2_stream_t *)((rdsi_input_t *)rdsi_in)->stream;
+    free(bz->base.outbuf);
+    free(bz->synbuf);
+    return RDSI_SUCCESS;
 }

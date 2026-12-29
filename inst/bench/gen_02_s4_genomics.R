@@ -3,11 +3,17 @@
 # Large dense assay matrices + compact colData/rowData + tiny metadata list
 
 args <- commandArgs(trailingOnly = TRUE)
-out_dir <- if (length(args) >= 1L) args[1L] else "inst/bench/data"
-dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-out_file <- file.path(out_dir, "02_s4_genomics.rds")
+out_dir <- "inst/bench/data"
+if (length(args) >= 1L) {
+  out_dir <- args[1L]
+}
+file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+script_dir <- "inst/bench"
+if (length(file_arg) >= 1L) {
+  script_dir <- dirname(sub("^--file=", "", file_arg[1L]))
+}
+source(file.path(script_dir, "gen_helpers.R"))
 
-t0 <- proc.time()[["elapsed"]]
 set.seed(202L)
 
 methods::setClass(
@@ -83,8 +89,4 @@ se <- methods::new(
   metadata = meta
 )
 
-saveRDS(se, out_file, compress = FALSE)
-
-elapsed <- proc.time()[["elapsed"]] - t0
-size_mb <- file.info(out_file)$size / (1024^2)
-cat(sprintf("Wrote %s (%.1f MB) in %.2f s\n", out_file, size_mb, elapsed))
+write_bench_rds(se, out_dir, "02_s4_genomics")

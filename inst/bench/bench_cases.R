@@ -147,10 +147,15 @@ cases <- list(
 
 storage_file <- function(cs, storage) {
   if (identical(storage, "zran")) {
-    sub("\\.rds$", "_gz.rds", cs$file)
-  } else {
-    cs$file
+    return(sub("\\.rds$", "_gz.rds", cs$file))
   }
+  if (identical(storage, "bgzf")) {
+    return(sub("\\.rds$", "_bgzf.rds", cs$file))
+  }
+  if (identical(storage, "bzip2")) {
+    return(sub("\\.rds$", "_bz2.rds", cs$file))
+  }
+  cs$file
 }
 
 run_timed_rscript <- function(script_path, script_args) {

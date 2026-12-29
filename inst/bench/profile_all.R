@@ -44,7 +44,7 @@ measure_subprocess <- function(case_id, storage, mode) {
 }
 
 rows <- list()
-for (storage in c("raw", "zran")) {
+for (storage in c("raw", "zran", "bgzf", "bzip2")) {
   for (cid in names(cases)) {
     cs <- cases[[cid]]
     fpath <- file.path(data_dir, storage_file(cs, storage))

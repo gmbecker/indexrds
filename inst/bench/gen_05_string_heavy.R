@@ -4,11 +4,17 @@
 # Stresses R's global CHARSXP interning cache during full readRDS().
 
 args <- commandArgs(trailingOnly = TRUE)
-out_dir <- if (length(args) >= 1L) args[1L] else "inst/bench/data"
-dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-out_file <- file.path(out_dir, "05_string_heavy.rds")
+out_dir <- "inst/bench/data"
+if (length(args) >= 1L) {
+  out_dir <- args[1L]
+}
+file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+script_dir <- "inst/bench"
+if (length(file_arg) >= 1L) {
+  script_dir <- dirname(sub("^--file=", "", file_arg[1L]))
+}
+source(file.path(script_dir, "gen_helpers.R"))
 
-t0 <- proc.time()[["elapsed"]]
 set.seed(505L)
 
 n <- 1000000L
@@ -38,8 +44,4 @@ obj <- list(
   )
 )
 
-saveRDS(obj, out_file, compress = FALSE)
-
-elapsed <- proc.time()[["elapsed"]] - t0
-size_mb <- file.info(out_file)$size / (1024^2)
-cat(sprintf("Wrote %s (%.1f MB) in %.2f s\n", out_file, size_mb, elapsed))
+write_bench_rds(obj, out_dir, "05_string_heavy")
