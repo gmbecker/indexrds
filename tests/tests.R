@@ -144,19 +144,25 @@ dup_ok <- c(
   max_depth_1 = length(rdsi_all_elt_paths(dup_idx, max_depth = 1)) == 12L
 )
 
-## 4. str_indexRDS golden output (str_cases.tsv) & staleness
+## 4. inspectRDS golden output (str_cases.tsv), file-path & str() dispatch, staleness
 norm_hdr <- function(x) {
   x[1L] <- sub("^RDSI for (?:tests/)?test_data/", "RDSI for test_data/", x[1L])
   x
 }
 str_df <- read_tsv("str_cases.tsv")
 str_df$passed <- mapply(function(fixture, rdsipath, max_depth, max_kids, expected_file) {
-  idx <- indexRDS(file.path(test_data_dir, fixture))
-  rp <- if (rdsipath == "-") NULL else rdsipath
-  got <- norm_hdr(capture.output(str_indexRDS(idx, max_depth = max_depth,
-                                              max_kids = max_kids, rdsipath = rp)))
+  fpath <- file.path(test_data_dir, fixture)
+  idx <- indexRDS(fpath)
+  rp <- NULL
+  if (rdsipath != "-") rp <- rdsipath
+  got <- norm_hdr(capture.output(inspectRDS(idx, max_depth = max_depth,
+                                            max_kids = max_kids, rdsipath = rp)))
+  got_file <- norm_hdr(capture.output(inspectRDS(fpath, max_depth = max_depth,
+                                                 max_kids = max_kids, rdsipath = rp)))
+  got_str <- norm_hdr(capture.output(str(idx, max_depth = max_depth,
+                                         max_kids = max_kids, rdsipath = rp)))
   exp_l <- norm_hdr(readLines(file.path(test_data_dir, expected_file), warn = FALSE))
-  identical(got, exp_l)
+  identical(got, exp_l) && identical(got_file, exp_l) && identical(got_str, exp_l)
 }, str_df$fixture, str_df$rdsipath, as.integer(str_df$max_depth),
    as.integer(str_df$max_kids), str_df$expected_file, USE.NAMES = FALSE)
 
@@ -197,7 +203,7 @@ if (.Platform$endian == "little") {
                                   index_file = gold_rdsi, check_freshness = FALSE)
   stale_sz_idx <- rdsi_load_index(file = file.path(test_data_dir, "grow_test.rds"),
                                   index_file = gold_rdsi, check_freshness = FALSE)
-  stale_str <- capture.output(str_indexRDS(stale_fp_idx))
+  stale_str <- capture.output(inspectRDS(stale_fp_idx))
   stale_ok <- c(
     fprint_load_err = assert_err(rdsi_load_index(file = file.path(test_data_dir, "corrupt/01_bad_header_mode.rds"),
                                                  index_file = gold_rdsi)),
@@ -297,12 +303,12 @@ check_file_battery <- function(fpath, orig, codec = NULL, cmp = "identical",
   }
 
   idx_paths <- rdsi_all_elt_paths(idx)
-  str_body <- capture.output(str_indexRDS(idx))[-1L]
+  str_body <- capture.output(inspectRDS(idx))[-1L]
   paths_ok <- all(vapply(paste0("/", nms), rdsi_path_exists, logical(1), index = idx))
   str_ok <- all(vapply(edge_nms, function(nm) any(grepl(nm, str_body, fixed = TRUE)), logical(1)))
   if (!is.null(ref_idx)) {
     paths_ok <- identical(idx_paths, rdsi_all_elt_paths(ref_idx))
-    str_ok <- identical(str_body, capture.output(str_indexRDS(ref_idx))[-1L])
+    str_ok <- identical(str_body, capture.output(inspectRDS(ref_idx))[-1L])
   }
 
   ext_ok <- all(mapply(function(p, nm) {
@@ -317,7 +323,7 @@ check_file_battery <- function(fpath, orig, codec = NULL, cmp = "identical",
 
   rdsi_rt_ok <- isTRUE(rdsi_check_freshness(idx_rt, error = FALSE)) &&
                 identical(rdsi_all_elt_paths(idx_rt), idx_paths) &&
-                identical(capture.output(str_indexRDS(idx_rt))[-1L], str_body) &&
+                identical(capture.output(inspectRDS(idx_rt))[-1L], str_body) &&
                 compare_extracted(rdsi_extract_objs(idx_rt, edge_paths[[2L]])[[1L]],
                                   orig[[edge_nms[[2L]]]], cmp)
 

@@ -71,17 +71,17 @@ saveRDS(example_obj, rds_file)
 idx <- indexRDS(rds_file)
 ```
 
-We can inspect the indexed structure with `str_indexRDS()` without
+We can inspect the indexed structure with `inspectRDS()` without
 deserializing any payloads:
 
 ```{r inspect-index}
-str_indexRDS(idx, max_depth = 3)
+inspectRDS(idx, max_depth = 3)
 ```
 
 ## Basic Navigation and Naming
 
 Every valid `RDSIPath` expression can be passed to `rdsi_extract_objs()`,
-`str_indexRDS()`, `rdsi_all_elt_paths()`, `rdsi_path_exists()`,
+`inspectRDS()`, `rdsi_all_elt_paths()`, `rdsi_path_exists()`,
 `rdsi_normalize_path()`, and (when matching fixed-width atomic vectors)
 `rdsi_extract_slice()`.
 

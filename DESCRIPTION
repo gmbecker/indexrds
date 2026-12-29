@@ -14,7 +14,7 @@ Description: Defines a 'tabix'-like sidecar index format for 'RDS' and 'RData' f
 License: Apache License (>= 2)
 Roxygen: list(markdown = TRUE)
 Depends: R (>= 3.5.0)
-Imports: methods
+Imports: methods, utils
 SystemRequirements: zlib, libbz2, liblzma
 Suggests:
     knitr,

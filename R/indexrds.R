@@ -271,9 +271,14 @@ rdsi_load_index <- function(
   idx
 }
 
-#' Create `str`-style Summary of `RDS`/`RData` File Contents
+#' Inspect `RDS`/`RData` File Contents Without Deserialization
 #'
-#' @param index (`indexRDS`)\cr An already loaded RDSI index.
+#' Prints and returns a `str`-style structural summary of an `.rds` or `.RData`
+#' serialization (or a previously built [indexRDS()] object) without
+#' deserializing payloads.
+#'
+#' @param file (`indexRDS` or `character(1)`)\cr A loaded `indexRDS` object, or
+#'     a path to an `.rds`, `.RData`, or `.rdsi` file.
 #' @param max_depth (`numeric(1)`)\cr Maximum parent->child depth to
 #'     traverse for the summary. Defaults to `4`, `0` indicates no
 #'     maximum.
@@ -294,8 +299,12 @@ rdsi_load_index <- function(
 #'     `RDSIPath` expressions and common pitfalls; [rdsi_extract_objs()] for
 #'     the `RDSIPath` syntax specification.
 #' @export
-str_indexRDS <- function(index, max_depth = 4, max_kids = 50, rdsipath = NULL, silent = FALSE) {
-  stopifnot(is(index, "indexRDS"))
+inspectRDS <- function(file, max_depth = 4, max_kids = 50, rdsipath = NULL, silent = FALSE) {
+  if (is(file, "indexRDS")) {
+    index <- file
+  } else {
+    index <- indexRDS(file)
+  }
   if (!is.null(rdsipath)) {
     if (!is.character(rdsipath) || length(rdsipath) != 1L || is.na(rdsipath)) {
       stop("rdsipath must be a single non-NA character string, or NULL.")
@@ -310,12 +319,19 @@ str_indexRDS <- function(index, max_depth = 4, max_kids = 50, rdsipath = NULL, s
     lines
   }
 }
-#' @rdname str_indexRDS
+#' @rdname inspectRDS
 #' @param object (`indexRDS`)\cr An `indexRDS` object to display.
 #' @export
 setMethod("show", "indexRDS", definition = function(object) {
-  str_indexRDS(object, max_kids = 4)
+  inspectRDS(object, max_kids = 4)
 })
+
+#' @rdname inspectRDS
+#' @param ... Additional arguments passed to [inspectRDS()].
+#' @exportS3Method utils::str indexRDS
+str.indexRDS <- function(object, ...) {
+  inspectRDS(object, ...)
+}
 
 #' Extract Subobject(s) From An R Serialization
 #'

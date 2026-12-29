@@ -63,7 +63,7 @@ PKG_FLAGS="${PKG_FLAGS:--g -O2 -fsanitize=undefined -Wall -Wextra -Wstrict-alias
 CFLAGS="${PKG_FLAGS} -I${R_INC} ${LZMA_CFLAGS}"
 SHLIB="src/src_tests/bin/libindexrds.so"
 LINK_FLAGS="-Lsrc/src_tests/bin -lindexrds -Wl,-rpath,${ROOT_DIR}/src/src_tests/bin -lz -lbz2 ${LZMA_LIBS}"
-CORE_SRCS=(src/indexrds.c src/rdsipath.c src/accessrds.c src/extractrds.c src/rdsi_files.c src/index_compressed.c)
+CORE_SRCS=(src/indexrds.c src/rdsipath.c src/accessrds.c src/extractrds.c src/inspectrds.c src/rdsi_files.c src/index_compressed.c)
 CORE_OBJS=("${CORE_SRCS[@]/%.c/.o}")
 
 mkdir -p src/src_tests/bin
@@ -359,29 +359,32 @@ else
     check_cli_rc 2 "rdsi with no args exits 2"
     check_cli_rc 2 "rdsi unknown subcommand exits 2" bogus tests/test_data/test.rds
 
-    # 9b. rdsi str (expected pass & fail)
+    # 9b. rdsi inspect / str alias (expected pass & fail)
     check_cli_golden tests/test_data/str_test_rds.expected \
-        "rdsi str test.rds matches str_test_rds.expected" \
+        "rdsi inspect test.rds matches str_test_rds.expected" \
+        inspect -d 10 -k 0 tests/test_data/test.rds
+    check_cli_golden tests/test_data/str_test_rds.expected \
+        "rdsi str alias matches str_test_rds.expected" \
         str -d 10 -k 0 tests/test_data/test.rds
     check_cli_golden tests/test_data/str_test_wildcard.expected \
-        "rdsi str wildcard -p /*[@class] matches str_test_wildcard.expected" \
-        str -d 1 -p '/*[@class]' tests/test_data/test.rds
-    check_cli_rc 0 "rdsi str -h exits 0" str -h
-    check_cli_rc 0 "rdsi str on gzip RDS exits 0" str tests/test_data/test_gz.rds
-    check_cli_rc 0 "rdsi str on bgzf RDS exits 0" str tests/test_data/multi_bgzf.rds
-    check_cli_rc 0 "rdsi str on bzip2 RDS exits 0" str tests/test_data/multi_bz2.rds
-    check_cli_rc 0 "rdsi str on xz RDS exits 0" str tests/test_data/multi_xz.rds
-    check_cli_rc 1 "rdsi str rejects corrupt RDS (rc=1)" \
-        str tests/test_data/corrupt/01_bad_header_mode.rds
-    check_cli_rc 1 "rdsi str rejects missing file (rc=1)" \
-        str tests/test_data/no_such_file.rds
-    check_cli_rc 1 "rdsi str rejects invalid RDSIPath (rc=1)" \
-        str -p '//[bad' tests/test_data/test.rds
-    check_cli_rc 2 "rdsi str rejects invalid -d value (rc=2)" \
-        str -d abc tests/test_data/test.rds
-    check_cli_rc 2 "rdsi str rejects invalid -k value (rc=2)" \
-        str -k -5 tests/test_data/test.rds
-    check_cli_rc 2 "rdsi str rejects missing file arg (rc=2)" str
+        "rdsi inspect wildcard -p /*[@class] matches str_test_wildcard.expected" \
+        inspect -d 1 -p '/*[@class]' tests/test_data/test.rds
+    check_cli_rc 0 "rdsi inspect -h exits 0" inspect -h
+    check_cli_rc 0 "rdsi inspect on gzip RDS exits 0" inspect tests/test_data/test_gz.rds
+    check_cli_rc 0 "rdsi inspect on bgzf RDS exits 0" inspect tests/test_data/multi_bgzf.rds
+    check_cli_rc 0 "rdsi inspect on bzip2 RDS exits 0" inspect tests/test_data/multi_bz2.rds
+    check_cli_rc 0 "rdsi inspect on xz RDS exits 0" inspect tests/test_data/multi_xz.rds
+    check_cli_rc 1 "rdsi inspect rejects corrupt RDS (rc=1)" \
+        inspect tests/test_data/corrupt/01_bad_header_mode.rds
+    check_cli_rc 1 "rdsi inspect rejects missing file (rc=1)" \
+        inspect tests/test_data/no_such_file.rds
+    check_cli_rc 1 "rdsi inspect rejects invalid RDSIPath (rc=1)" \
+        inspect -p '//[bad' tests/test_data/test.rds
+    check_cli_rc 2 "rdsi inspect rejects invalid -d value (rc=2)" \
+        inspect -d abc tests/test_data/test.rds
+    check_cli_rc 2 "rdsi inspect rejects invalid -k value (rc=2)" \
+        inspect -k -5 tests/test_data/test.rds
+    check_cli_rc 2 "rdsi inspect rejects missing file arg (rc=2)" inspect
 
     # 9c. rdsi paths (expected pass & fail)
     check_cli_rc 0 "rdsi paths -h exits 0" paths -h

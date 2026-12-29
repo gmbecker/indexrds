@@ -17,6 +17,7 @@ OUT="${OUT:-src/cli/rdsi}"
     src/rdsipath.c \
     src/accessrds.c \
     src/extractrds.c \
+    src/inspectrds.c \
     src/rdsi_files.c \
     src/index_compressed.c \
     -lz -lbz2 $LZMA_LIBS -o "$OUT"

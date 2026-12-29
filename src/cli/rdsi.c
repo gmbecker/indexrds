@@ -182,11 +182,11 @@ static int cli_ctx_open(cli_ctx_t *ctx, const char *rds_path,
 }
 
 /* =========================================================================
- * Subcommand: str
+ * Subcommand: inspect (alias: str)
  * ========================================================================= */
-static void usage_str(const char *prog) {
+static void usage_inspect(const char *prog) {
   fprintf(stderr,
-          "Usage: %s str [-d max_depth] [-k max_kids] [-i index.rdsi] [-p rdsipath] [-w] <file.rds>\n"
+          "Usage: %s inspect [-d max_depth] [-k max_kids] [-i index.rdsi] [-p rdsipath] [-w] <file.rds>\n"
           "\n"
           "Options:\n"
           "  -d N     Maximum nesting depth to print (default: 4)\n"
@@ -198,8 +198,8 @@ static void usage_str(const char *prog) {
           prog);
 }
 
-static int run_str(rdsi_index_t *index, const char *rdsipath,
-                   uint32_t max_depth, uint32_t max_kids) {
+static int run_inspect(rdsi_index_t *index, const char *rdsipath,
+                       uint32_t max_depth, uint32_t max_kids) {
   rdsi_string_pool_t out_buf = {0};
   rdsi_return_t rc =
       str_lite_rdsipath(index, rdsipath, max_depth, max_kids, &out_buf);
@@ -216,7 +216,7 @@ static int run_str(rdsi_index_t *index, const char *rdsipath,
   return CLI_OK;
 }
 
-static int cmd_str(const char *prog, int argc, char **argv) {
+static int cmd_inspect(const char *prog, int argc, char **argv) {
   uint32_t max_depth = 4;
   uint32_t max_kids = 50;
   const char *rdsi_arg = NULL;
@@ -248,16 +248,16 @@ static int cmd_str(const char *prog, int argc, char **argv) {
       write_cache = 1;
       break;
     case 'h':
-      usage_str(prog);
+      usage_inspect(prog);
       return CLI_OK;
     default:
-      usage_str(prog);
+      usage_inspect(prog);
       return CLI_USAGE;
     }
   }
 
   if (optind + 1 != argc) {
-    usage_str(prog);
+    usage_inspect(prog);
     return CLI_USAGE;
   }
 
@@ -266,7 +266,7 @@ static int cmd_str(const char *prog, int argc, char **argv) {
     cli_ctx_free(&ctx);
     return CLI_FAIL;
   }
-  int status = run_str(ctx.index, rdsipath_arg, max_depth, max_kids);
+  int status = run_inspect(ctx.index, rdsipath_arg, max_depth, max_kids);
   cli_ctx_free(&ctx);
   return status;
 }
@@ -664,18 +664,21 @@ typedef int (*cli_handler_fn)(const char *prog, int argc, char **argv);
 
 typedef struct {
   const char *name;
+  const char *alias;
   const char *summary;
   cli_handler_fn fn;
 } cli_subcmd_t;
 
 static const cli_subcmd_t CLI_SUBCMDS[] = {
-    {"str", "Print str()-style structure summary of an RDS/RData file",
-     cmd_str},
-    {"paths", "List, resolve, or test existence of RDSI-Path matches",
+    {"inspect", "str",
+     "Print str()-style structure summary of an RDS/RData file (alias: str)",
+     cmd_inspect},
+    {"paths", NULL, "List, resolve, or test existence of RDSI-Path matches",
      cmd_paths},
-    {"extract", "Extract RDSI-Path match(es) into a valid standalone .rds file",
+    {"extract", NULL,
+     "Extract RDSI-Path match(es) into a valid standalone .rds file",
      cmd_extract},
-    {"index", "Build, save, or check freshness of a .rdsi sidecar index",
+    {"index", NULL, "Build, save, or check freshness of a .rdsi sidecar index",
      cmd_index},
 };
 
@@ -706,7 +709,8 @@ int main(int argc, char **argv) {
   }
 
   for (size_t i = 0; i < N_CLI_SUBCMDS; i++) {
-    if (strcmp(subcmd, CLI_SUBCMDS[i].name) == 0) {
+    if (strcmp(subcmd, CLI_SUBCMDS[i].name) == 0 ||
+        (CLI_SUBCMDS[i].alias && strcmp(subcmd, CLI_SUBCMDS[i].alias) == 0)) {
       return CLI_SUBCMDS[i].fn(argv[0], argc - 1, argv + 1);
     }
   }
