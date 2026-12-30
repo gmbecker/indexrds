@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+
+LZMA_CFLAGS=""
+LZMA_LIBS="-llzma"
+
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists liblzma; then
+    LZMA_CFLAGS=$(pkg-config --cflags liblzma)
+    LZMA_LIBS=$(pkg-config --libs liblzma)
+elif [ -f /opt/homebrew/include/lzma.h ]; then
+    LZMA_CFLAGS="-I/opt/homebrew/include"
+    LZMA_LIBS="-L/opt/homebrew/lib -llzma"
+elif [ -f /usr/local/include/lzma.h ]; then
+    LZMA_CFLAGS="-I/usr/local/include"
+    LZMA_LIBS="-L/usr/local/lib -llzma"
+fi
+
+sed -e "s|@LZMA_CFLAGS@|${LZMA_CFLAGS}|g" \
+    -e "s|@LZMA_LIBS@|${LZMA_LIBS}|g" \
+    src/Makevars.in > src/Makevars
+
+echo "configure: PKG_CPPFLAGS=${LZMA_CFLAGS}"
+echo "configure: PKG_LIBS=-lz -lbz2 ${LZMA_LIBS}"

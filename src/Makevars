@@ -1,5 +1,0 @@
-LZMA_CFLAGS := $(shell pkg-config --cflags liblzma 2>/dev/null)
-LZMA_LIBS := $(shell pkg-config --libs liblzma 2>/dev/null || echo -llzma)
-
-PKG_CPPFLAGS = $(LZMA_CFLAGS)
-PKG_LIBS = -lz -lbz2 $(LZMA_LIBS)

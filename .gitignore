@@ -3,6 +3,7 @@ src/src_tests/bin/
 *.dSYM/
 
 # Compiled C / R package build artifacts
+src/Makevars
 src/*.o
 src/*.so
 src/*.dll

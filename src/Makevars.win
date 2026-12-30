@@ -1,0 +1,2 @@
+PKG_CPPFLAGS = -DLZMA_API_STATIC
+PKG_LIBS = -lz -lbz2 -llzma
