@@ -517,11 +517,11 @@ rdsi_extract_objs <- function(index, rdsipath = NULL) {
 #' @seealso `vignette("rdsipath", package = "indexrds")` for illustrative
 #'     `RDSIPath` expressions and common pitfalls; [rdsi_extract_objs()] for
 #'     the `RDSIPath` syntax specification.
+#' @importFrom stats setNames
 #' @export
-rdsi_extract_slice <- function(index, rdsipath, start, n) {
-  if (
-    !is.numeric(start) || length(start) != 1L || !is.finite(start) || start < 1
-  ) {
+rdsi_extract_slice <- function(index, rdsipath, start, n, keep_attrs = c("auto", "all", "none")) {
+  keep_attrs <- match.arg(keep_attrs)
+  if (!is.numeric(start) || length(start) != 1L || !is.finite(start) || start < 1) {
     stop("invalid slice start ", start)
   }
   if (!is.numeric(n) || length(n) != 1L || !is.finite(n) || n < 1) {
@@ -546,7 +546,171 @@ rdsi_extract_slice <- function(index, rdsipath, start, n) {
 
   storage.mode(start) <- "double" # force (almost) 64 bit int
   storage.mode(n) <- "double" # force (almost) 64 bit int
-  .Call(R_rdsi_extract_slice, index@index, rdsipath, start, n)
+  norm_paths <- rdsi_normalize_path(rdsipath, index)
+  if (length(norm_paths) == 0L) return(list())
+
+  is_plt <- vapply(norm_paths, .is_posixlt_path, logical(1), index = index)
+  if (!any(is_plt)) {
+    ## ret here is the *list* of 1 or more extracted slices with no attributes
+    ret <- .Call(R_rdsi_extract_slice, index@index, rdsipath, start, n)
+    if (keep_attrs == "none") return(ret)
+    return(mapply(
+      .handle_slice_attrs,
+      ret = ret,
+      rdsipath = norm_paths,
+      MoreArgs = list(index = index, keep_attrs = keep_attrs, start = start, n = n),
+      SIMPLIFY = FALSE
+    ))
+  }
+
+  mapply(
+    function(p, plt_flag) {
+      if (plt_flag) {
+        return(.slice_posixlt(index, p, start, n, keep_attrs))
+      }
+      val <- .Call(R_rdsi_extract_slice, index@index, p, start, n)[[1L]]
+      if (keep_attrs == "none") return(val)
+      .handle_slice_attrs(
+        val, index = index, rdsipath = p,
+        keep_attrs = keep_attrs, start = start, n = n
+      )
+    },
+    norm_paths,
+    is_plt,
+    SIMPLIFY = FALSE,
+    USE.NAMES = FALSE
+  )
+}
+
+path_to_sub_path <- function(rdsipath, names = "*", is_attr = FALSE) {
+  if (rdsipath == "/") rdsipath <- ""
+  prefix <- ""
+  if (isTRUE(is_attr)) prefix <- "@"
+  if (identical(names, "*")) return(paste0(rdsipath, "/", prefix, "*"))
+  qchar <- ifelse(grepl("'", names, fixed = TRUE), '"', "'")
+  toks <- paste0(prefix, qchar, names, qchar)
+  paste0(rdsipath, "/(", paste(toks, collapse = "|"), ")")
+}
+
+.slice_eltwise_attr <- function(index, rdsipath, start, n, attr_name = "names") {
+  stopifnot(
+    length(rdsipath) == 1 && !is.na(rdsipath)
+  )
+  storage.mode(start) <- "double"
+  storage.mode(n) <- "double"
+  rdsipath <- path_to_sub_path(rdsipath, attr_name, is_attr = TRUE)
+  if (!rdsi_path_exists(rdsipath, index)) return(NULL)
+  .Call(R_rdsi_extract_slice, index@index, rdsipath, start, n)[[1L]]
+}
+
+.slice_df_rownames <- function(index, rdsipath, start, n) {
+  stopifnot(length(rdsipath) == 1L && !is.na(rdsipath))
+  rn_path <- path_to_sub_path(rdsipath, "row.names", is_attr = TRUE)
+  if (!rdsi_path_exists(rn_path, index)) {
+    return(seq.int(start, length.out = n))
+  }
+
+  ## Compact representations (ALTREP_SXP or length-2 INTSXP c(NA_integer_, ±N))
+  ## are tiny on disk and cannot be sliced via R_rdsi_extract_slice directly.
+  is_compact_candidate <-
+    rdsi_path_exists(paste0(rn_path, "[@@type = 'ALTREP_SXP']"), index) ||
+    rdsi_path_exists(paste0(rn_path, "[@@type = 'INTSXP' and @@length = 2]"), index)
+  if (!is_compact_candidate) {
+    return(.slice_eltwise_attr(index, rdsipath, start, n, "row.names"))
+  }
+
+  rn <- rdsi_extract_objs(index, rn_path)[[1L]]
+  end_row <- start + n - 1
+  if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L])) {
+    total_n <- abs(rn[2L])
+    if (end_row > total_n) {
+      stop("slice [", start, ", ", end_row, "] exceeds data.frame nrows ", total_n)
+    }
+    return(seq.int(start, length.out = n))
+  }
+  if (end_row > length(rn)) {
+    stop("slice [", start, ", ", end_row, "] exceeds row.names length ", length(rn))
+  }
+  rn[seq.int(start, length.out = n)]
+}
+
+.get_attr_names <- function(index, rdsipath) {
+  norm_parent <- rdsi_normalize_path(rdsipath, index)
+  if (length(norm_parent) != 1L) return(character(0))
+  prefix <- paste0(norm_parent, "/@")
+  if (norm_parent == "/") prefix <- "/@"
+  attrpaths <- rdsi_normalize_path(path_to_sub_path(norm_parent, "*", is_attr = TRUE), index)
+  attrnms <- substr(attrpaths, nchar(prefix) + 1L, nchar(attrpaths))
+  sub("^(['\"])(.*)\\1$", "\\2", attrnms)
+}
+.is_posixlt_path <- function(index, p) {
+  if (p == "/") {
+    return(
+      rdsi_path_exists("/@class", index) &&
+        "POSIXlt" %in% rdsi_extract_objs(index, "/@class")[[1L]]
+    )
+  }
+  rdsi_path_exists(paste0(p, "[@@class = 'POSIXlt']"), index)
+}
+
+.slice_posixlt <- function(index, rdsipath, start, n, keep_attrs) {
+  field_path <- path_to_sub_path(rdsipath, "*", is_attr = FALSE)
+  fields <- rdsi_extract_slice(
+    index, field_path, start = start, n = n, keep_attrs = keep_attrs
+  )
+  if (keep_attrs == "none") return(fields)
+  attrnms <- .get_attr_names(index, rdsipath)
+  if (keep_attrs == "auto") {
+    attrnms <- intersect(attrnms, .auto_attr_names)
+  }
+  if (length(attrnms) > 0L) {
+    atvals <- rdsi_extract_objs(
+      index, path_to_sub_path(rdsipath, attrnms, is_attr = TRUE)
+    )
+    stopifnot(length(atvals) == length(attrnms))
+    names(atvals) <- attrnms
+    attributes(fields) <- atvals
+  }
+  fields
+}
+
+.auto_attr_names <- c("names", "class", "levels", "label", "tzone", "balanced")
+.eltwise_attr_names <- c("names", "row.names")
+.handle_slice_attrs <- function(ret, index, rdsipath, keep_attrs, start, n) {
+  attrnms <- .get_attr_names(index, rdsipath)
+  if (keep_attrs == "auto")
+    attrnms <- intersect(attrnms, .auto_attr_names)
+  retnames <- .slice_eltwise_attr(index, rdsipath, start, n, "names")
+  attrnms <- setdiff(attrnms, .eltwise_attr_names) ## names are handled below
+  if (length(attrnms) == 0) return(setNames(ret, retnames))
+  atpath <- path_to_sub_path(rdsipath, attrnms, is_attr = TRUE)
+  atvals <- rdsi_extract_objs(index, atpath)
+  stopifnot(length(atvals) == length(attrnms))
+  names(atvals) <- attrnms
+  attributes(ret) <- atvals
+  names(ret) <- retnames
+  ret
+}
+
+#' @rdname rdsi_extract_slice
+#' @export
+rdsi_extract_df_slice <- function(index, rdsipath, start, n, keep_attrs = c("auto", "all", "none")) {
+  keep_attrs <- match.arg(keep_attrs)
+  index <- indexRDS(index)
+  col_path <- path_to_sub_path(rdsipath, "*", is_attr = FALSE)
+  colvecs <- rdsi_extract_slice(index, col_path, start = start, n = n, keep_attrs = keep_attrs)
+  ## Always preserve all attributes on the data.frame itself (slicing row.names);
+  ## keep_attrs controls column attribute retention above.
+  attrnms <- setdiff(.get_attr_names(index, rdsipath), "row.names")
+  atvals <- list()
+  if (length(attrnms) > 0L) {
+    atvals <- rdsi_extract_objs(index, path_to_sub_path(rdsipath, attrnms, is_attr = TRUE))
+    stopifnot(length(atvals) == length(attrnms))
+    names(atvals) <- attrnms
+  }
+  atvals[["row.names"]] <- .slice_df_rownames(index, rdsipath, start, n)
+  attributes(colvecs) <- atvals
+  colvecs
 }
 
 #' List All Element RDSIPath Expressions in an Index
@@ -802,6 +966,10 @@ rdsi_recompress <- function(
     as.integer(compression)
   )
   invisible(out_file)
+}
+
+make_weak_ref <- function(key = new.env(parent = emptyenv()), val = NULL) {
+  .Call(R_make_weak_ref, key, val)
 }
 
 # rdsi_data_row_slice <- function(index, rdsipath, cols = NULL, start, n) {

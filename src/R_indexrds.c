@@ -1,5 +1,6 @@
 #include "indexrds.h"
 #include <R.h>
+#include <R_ext/Itermacros.h>
 #include <R_ext/Rdynload.h>
 #include <R_ext/Visibility.h>
 #include <Rinternals.h>
@@ -253,6 +254,65 @@ static inline void *rdsi_atomic_dataptr(SEXP vec) {
   return ret;
 }
 
+// slice unserialized ALTREP vectors **without exploding them** 
+static SEXP slice_altrep_sexp(SEXP x, offset start, offset n_vec_elts,
+                              uint32_t match_idx) {
+  int type = TYPEOF(x);
+  bool is_atomic = RDSI_ATOMIC_EXTRACTABLE(type);
+  bool is_list = (type == VECSXP || type == STRSXP);
+  if (!is_atomic && !is_list) {
+    Rf_error("rdsi_extract_slice: match %u (ALTREP SEXP type '%s') is not a "
+             "supported sliceable vector or list type.",
+             match_idx, Rf_type2char(type));
+  }
+
+  R_xlen_t xlen = XLENGTH(x);
+  offset avail = xlen > 0 ? (offset)xlen : 0;
+  if (avail == 0 || start > avail || n_vec_elts > avail - (start - 1) ||
+      n_vec_elts > (offset)R_XLEN_T_MAX) {
+    Rf_error("Requested slice [start=%llu, n=%llu] out of bounds for match "
+             "%u (length %llu)",
+             (unsigned long long)start, (unsigned long long)n_vec_elts,
+             match_idx, (unsigned long long)avail);
+  }
+
+  R_xlen_t start_0 = (R_xlen_t)(start - 1);
+  R_xlen_t n = (R_xlen_t)n_vec_elts;
+  SEXP out = PROTECT(Rf_allocVector(type, n));
+
+  if (is_atomic) {
+#define SLICE_ALTREP_CASE(SEXPTYPE, ETYPE, VTYPE)                              \
+  case SEXPTYPE: {                                                             \
+    ETYPE *dst = VTYPE(out);                                                   \
+    ITERATE_BY_REGION_PARTIAL(                                                 \
+        x, px, elt_idx, nb, ETYPE, VTYPE, start_0, n,                          \
+        memcpy(dst + (elt_idx - start_0), px, (size_t)nb * sizeof(ETYPE)););   \
+    break;                                                                     \
+  }
+    switch (type) {
+      SLICE_ALTREP_CASE(INTSXP, int, INTEGER)
+      SLICE_ALTREP_CASE(LGLSXP, int, LOGICAL)
+      SLICE_ALTREP_CASE(REALSXP, double, REAL)
+      SLICE_ALTREP_CASE(CPLXSXP, Rcomplex, COMPLEX)
+      SLICE_ALTREP_CASE(RAWSXP, Rbyte, RAW)
+    default:
+      break;
+    }
+#undef SLICE_ALTREP_CASE
+  } else if (type == STRSXP) {
+    for (R_xlen_t i = 0; i < n; i++) {
+      SET_STRING_ELT(out, i, STRING_ELT(x, start_0 + i));
+    }
+  } else {
+    for (R_xlen_t i = 0; i < n; i++) {
+      SET_VECTOR_ELT(out, i, VECTOR_ELT(x, start_0 + i));
+    }
+  }
+
+  UNPROTECT(1);
+  return out;
+}
+
 static SEXP extract_slice_body(void *data) {
   rdsi_extract_ctx_t *ctx = (rdsi_extract_ctx_t *)data;
   if (ctx->matches.elts.n_used == 0) {
@@ -265,11 +325,16 @@ static SEXP extract_slice_body(void *data) {
     int type = RDS_SXPTYPE(elt_row.packed_flags);
     bool is_atomic = RDSI_ATOMIC_EXTRACTABLE(type);
     bool is_list = (type == VECSXP || type == STRSXP);
+    bool is_altrep = (type == ALTREP_SXP);
     uint32_t eltsize = is_atomic ? rdsi_atomic_elt_size(type) : 0;
-    if ((!is_atomic && !is_list) || (is_atomic && eltsize == UINT32_MAX)) {
+    if ((!is_atomic && !is_list && !is_altrep) ||
+        (is_atomic && eltsize == UINT32_MAX)) {
       Rf_error("rdsi_extract_slice: match %u (SEXP type '%s') is not a "
                "supported sliceable vector or list type.",
-               i, Rf_type2char(type));
+               i, rds_type_to_sxpstr((uint32_t)type));
+    }
+    if (is_altrep) {
+      continue;
     }
     offset avail = (type == VECSXP)
                        ? (offset)elt_row.n_kids
@@ -313,6 +378,22 @@ static SEXP extract_slice_body(void *data) {
                  i, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
       }
       SET_VECTOR_ELT(ans, (R_xlen_t)i, elt);
+      UNPROTECT(1);
+    } else if (type == ALTREP_SXP) {
+      rdsi_return_t failure = init_extractor(
+          ctx->index, ctx->stream, (uint32_t)elt_row_idx, &ctx->extractor);
+      if (failure) {
+        Rf_error("rdsi_extract_slice failed for match %u (element index "
+                 "%llu, rc=%s)",
+                 i, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
+      }
+      R_InitInPStream(&rinpstream, (R_pstream_data_t)&ctx->extractor,
+                      R_pstream_any_format, rdsi_inchar, rdsi_inbytes, NULL,
+                      R_NilValue);
+      SEXP full_altrep = PROTECT(R_Unserialize(&rinpstream));
+      SEXP sliced =
+          slice_altrep_sexp(full_altrep, ctx->start, ctx->n_vec_elts, i);
+      SET_VECTOR_ELT(ans, (R_xlen_t)i, sliced);
       UNPROTECT(1);
     } else {
       rdsi_return_t failure = rdsi_extract_list_data(
@@ -663,6 +744,13 @@ SEXP R_rdsi_recompress(SEXP srcsxp, SEXP dstsxp, SEXP modesxp,
   return R_NilValue;
 }
 
+SEXP R_make_weak_ref(SEXP key, SEXP val) {
+  if (TYPEOF(key) != ENVSXP && TYPEOF(key) != EXTPTRSXP && key != R_NilValue) {
+    Rf_error("weak reference key must be an environment, externalptr, or NULL");
+  }
+  return R_MakeWeakRef(key, val, R_NilValue, FALSE);
+}
+
 static const R_CallMethodDef CallEntries[] = {
     {"R_build_rdsi_index", (DL_FUNC)&R_build_rdsi_index, 2},
     {"R_read_rdsi_file", (DL_FUNC)&R_read_rdsi_file, 2},
@@ -676,6 +764,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"R_save_rds_bgzf", (DL_FUNC)&R_save_rds_bgzf, 4},
     {"R_save_rds_blockxz", (DL_FUNC)&R_save_rds_blockxz, 5},
     {"R_rdsi_recompress", (DL_FUNC)&R_rdsi_recompress, 5},
+    {"R_make_weak_ref", (DL_FUNC)&R_make_weak_ref, 2},
     {NULL, NULL, 0}};
 
 attribute_visible void R_init_indexrds(DllInfo *dll) {

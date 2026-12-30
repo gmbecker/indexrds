@@ -381,12 +381,6 @@ void free_rdsi_index(rdsi_index_t *index) {
     return;
 }
 
-rdsi_return_t write_rdsi_index(const char *filename, const rdsi_index_t *index) {
-    (void)filename;
-    (void)index;
-    return RDSI_SUCCESS;
-}
-
 static rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index) {
     offset tmppos;
     uint8_t hdr_prefix[18];
@@ -576,16 +570,6 @@ rdsi_return_t read_i32(rdsi_input_t *stream, int32_t *out) {
     uint32_t u32;
     RDSI_RET_ON_ERR(read_u32(stream, &u32));
     *out = (int32_t)u32;
-    return RDSI_SUCCESS;
-}
-
-rdsi_return_t read_u64(rdsi_input_t *stream, uint64_t *out) {
-    uint8_t b[8];
-    RDSI_RET_ON_ERR(stream->read(stream, b, 8));
-    if (stream->serial_mode == 'X')
-        *out = decode_u64_be(b);
-    else
-        memcpy(out, b, 8);
     return RDSI_SUCCESS;
 }
 

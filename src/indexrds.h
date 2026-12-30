@@ -513,7 +513,6 @@ rdsi_return_t rdsi_check_freshness(const rdsi_index_t *index, const char *filena
 // Stream readers & integer decoding
 rdsi_return_t read_u32(rdsi_input_t *stream, uint32_t *out);
 rdsi_return_t read_i32(rdsi_input_t *stream, int32_t *out);
-rdsi_return_t read_u64(rdsi_input_t *stream, uint64_t *out);
 void decode_int32_block(void *buf, size_t n, serial_mode_t mode);
 void decode_int64_block(void *buf, size_t n, serial_mode_t mode);
 rdsi_return_t read_r_xlen_t(rdsi_input_t *stream, rdsi_index_t *index, R_xlen_t *r_xlen_out);

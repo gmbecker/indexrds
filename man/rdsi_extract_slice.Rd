@@ -2,9 +2,24 @@
 % Please edit documentation in R/indexrds.R
 \name{rdsi_extract_slice}
 \alias{rdsi_extract_slice}
+\alias{rdsi_extract_df_slice}
 \title{Extract Contiguous Slice(s) From Vector(s) or List(s)}
 \usage{
-rdsi_extract_slice(index, rdsipath, start, n)
+rdsi_extract_slice(
+  index,
+  rdsipath,
+  start,
+  n,
+  keep_attrs = c("auto", "all", "none")
+)
+
+rdsi_extract_df_slice(
+  index,
+  rdsipath,
+  start,
+  n,
+  keep_attrs = c("auto", "all", "none")
+)
 }
 \arguments{
 \item{index}{(\code{indexRDS} or \code{character(1)})\cr A loaded \code{indexRDS}

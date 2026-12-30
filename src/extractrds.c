@@ -455,6 +455,7 @@ rdsi_return_t init_extractor_str_multi(rdsi_index_t *index, rdsi_input_t *stream
   if (!index || !stream || !extractor) return RDSI_FORMAT_ERR;
   if (elt_idx >= index->elt_table.extent.n_used) return RDSI_FORMAT_ERR;
   rdsi_elt_row_t strrow = index->elt_table.elt_table[elt_idx];
+  if (RDS_SXPTYPE(strrow.packed_flags) != STRSXP) return RDSI_UNSUPPORTED_ERR;
   if (strrow.length < 0 || str_pos > (offset)strrow.length ||
       n_elts > (offset)strrow.length - str_pos)
     return RDSI_FORMAT_ERR;
