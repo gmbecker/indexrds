@@ -18,7 +18,8 @@ Imports: methods, stats, utils
 SystemRequirements: zlib, libbz2, liblzma
 Suggests:
     knitr,
-    rmarkdown
+    rmarkdown,
+    tinytest
 VignetteBuilder: knitr
 Encoding: UTF-8
 Config/roxygen2/version: 8.0.0

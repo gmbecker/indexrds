@@ -46,7 +46,7 @@ R_MAKEVARS_USER="$WORK_DIR/Makevars" \
 echo "==> Running R test suite..."
 LLVM_PROFILE_FILE="$WORK_DIR/r-%m-%p.profraw" \
   R_LIBS="$WORK_DIR/rlib" \
-  Rscript "$REPO_ROOT/tests/tests.R"
+  Rscript "$REPO_ROOT/tests/tinytest.R"
 
 SO_PATH="$WORK_DIR/rlib/indexrds/libs/indexrds.so"
 COV_OBJECTS=("$SO_PATH")
