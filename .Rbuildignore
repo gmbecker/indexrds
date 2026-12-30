@@ -1,3 +1,5 @@
+^bench_data$
+^bench_data/
 ^inst/bench/data$
 ^inst/bench/data/
 ^\.clangd$

@@ -1,0 +1,2 @@
+timestamp	git_sha	r_version	os	arch	n_reps	data_dir
+2026-12-30T11:54:55-0800	8315a4b	4.5.1	Darwin	arm64	3	inst/bench/data

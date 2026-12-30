@@ -6,8 +6,7 @@ cases <- list(
   wide_df = list(
     file = "01_wide_df.rds",
     label = "01_wide_df (arm summary)",
-    base = function(f) {
-      df <- readRDS(f)
+    base_obj = function(df) {
       nms <- names(df)
       stopifnot(all(c("arm", "lab_01", "lab_15") %in% nms))
       list(
@@ -16,6 +15,7 @@ cases <- list(
         lab_15 = tapply(df$lab_15, df$arm, sd)
       )
     },
+    base = function(f) cases$wide_df$base_obj(readRDS(f)),
     # interrogate the object for available columns
     # then retrieve only the 3 columns required for a particular
     rdsi_extract = function(idx) {
@@ -35,8 +35,7 @@ cases <- list(
   s4_genomics = list(
     file = "02_s4_genomics.rds",
     label = "02_s4_genomics (QC audit)",
-    base = function(f) {
-      se <- readRDS(f)
+    base_obj = function(se) {
       meta <- attr(se, "metadata")
       cd <- attr(se, "colData")
       biotype <- attr(se, "rowData")$biotype
@@ -47,6 +46,7 @@ cases <- list(
         biotypes = table(biotype)
       )
     },
+    base = function(f) cases$s4_genomics$base_obj(readRDS(f)),
     rdsi_extract = function(idx) {
       meta <- rdsi_extract_objs(idx, "/@metadata")[[1L]]
       cd <- rdsi_extract_objs(idx, "/@colData")[[1L]]
@@ -63,8 +63,7 @@ cases <- list(
   lm_model = list(
     file = "03_lm_model.rds",
     label = "03_lm_model (registry)",
-    base = function(f) {
-      fit <- readRDS(f)
+    base_obj = function(fit) {
       list(
         call = fit$call,
         coefficients = fit$coefficients,
@@ -72,6 +71,7 @@ cases <- list(
         df.residual = fit$df.residual
       )
     },
+    base = function(f) cases$lm_model$base_obj(readRDS(f)),
     rdsi_extract = function(idx) {
       list(
         call = rdsi_extract_objs(idx, "/call")[[1L]],
@@ -85,13 +85,11 @@ cases <- list(
   sim_archive = list(
     file = "04_sim_archive.rds",
     label = "04_sim_archive (best run)",
-    base = function(f) {
-      runs <- readRDS(f)
+    base_obj = function(runs) {
       conv <- vapply(runs, function(r) !is.null(r$converged), logical(1L))
       conv_runs <- runs[conv]
       rmses <- vapply(conv_runs, function(r) r$metrics$rmse, numeric(1L))
       best_i <- which.min(rmses)
-      best_name <- names(conv_runs)[best_i]
       best_draws <- conv_runs[[best_i]]$draws
       list(
         n_converged = length(conv_runs),
@@ -101,6 +99,7 @@ cases <- list(
         draws_mean = mean(best_draws)
       )
     },
+    base = function(f) cases$sim_archive$base_obj(readRDS(f)),
     rdsi_extract = function(idx) {
       metrics <- rdsi_extract_objs(idx, "/*[converged]/metrics")
       params <- rdsi_extract_objs(idx, "/*[converged]/params")
@@ -124,14 +123,14 @@ cases <- list(
   string_heavy = list(
     file = "05_string_heavy.rds",
     label = "05_string_heavy (QA+scores)",
-    base = function(f) {
-      obj <- readRDS(f)
+    base_obj = function(obj) {
       list(
         schema = obj$metadata$schema_version,
         mean_score = obj$summary$mean_score,
         pct_above_120 = mean(obj$scores > 120)
       )
     },
+    base = function(f) cases$string_heavy$base_obj(readRDS(f)),
     rdsi_extract = function(idx) {
       meta <- rdsi_extract_objs(idx, "/metadata")[[1L]]
       summ <- rdsi_extract_objs(idx, "/summary")[[1L]]
@@ -154,6 +153,12 @@ storage_file <- function(cs, storage) {
   }
   if (identical(storage, "bzip2")) {
     return(sub("\\.rds$", "_bz2.rds", cs$file))
+  }
+  if (identical(storage, "xz")) {
+    return(sub("\\.rds$", "_xz.rds", cs$file))
+  }
+  if (identical(storage, "blockxz")) {
+    return(sub("\\.rds$", "_blockxz.rds", cs$file))
   }
   cs$file
 }

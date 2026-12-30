@@ -36,7 +36,7 @@ if (length(args) >= 5L && identical(args[1L], "--single")) {
   quit(save = "no", status = 0L)
 }
 
-data_dir <- if (length(args) >= 1L) args[1L] else "inst/bench/data"
+data_dir <- if (length(args) >= 1L) args[1L] else "bench_data"
 n_reps <- if (length(args) >= 2L) as.integer(args[2L]) else 3L
 
 measure_subprocess <- function(case_id, storage, mode) {

@@ -74,12 +74,119 @@ static rdsi_return_t init_extractor_header(rdsi_index_t *index,
                            .nbytes = index->header.raw_header_nbytes});
 }
 
-static void finish_extractor_init(rdsi_extractor_t *extractor,
-                                  rdsi_input_t *stream) {
+#define RDSI_PREFETCH_MAX_NBYTES (16u * 1024u * 1024u) // tunable
+
+typedef struct {
+  uint32_t plan_idx;
+  offset file_offset;
+} rdsi_prefetch_entry_t;
+
+static int cmp_prefetch_entry(const void *a, const void *b) {
+  const rdsi_prefetch_entry_t *ea = (const rdsi_prefetch_entry_t *)a;
+  const rdsi_prefetch_entry_t *eb = (const rdsi_prefetch_entry_t *)b;
+  if (ea->file_offset < eb->file_offset)
+    return -1;
+  if (ea->file_offset > eb->file_offset)
+    return 1;
+  return (ea->plan_idx < eb->plan_idx) ? -1 : (ea->plan_idx > eb->plan_idx);
+}
+
+// Pre-reads backward-jumping REDIR_FILE_BYTES plan entries (e.g. inlined REFSXP
+// definitions scattered earlier in the file) in a single monotonic forward pass
+// into extractor->lit_pool and converts them to REDIR_LITERAL. This eliminates
+// block-cache thrashing and repeated full-stream decompression on compressed
+// streams.
+static rdsi_return_t prefetch_backward_blocks(rdsi_extractor_t *extractor,
+                                              rdsi_input_t *stream,
+                                              offset *file_pos_out) {
+  rdsi_redir_block_t *blocks = extractor->plan->redir_blocks;
+  uint32_t n_blocks = extractor->plan->blocks.n_used;
+  offset max_end = 0;
+  uint32_t n_back = 0;
+  offset total_back_nbytes = 0;
+
+  for (uint32_t i = 0; i < n_blocks; i++) {
+    if (blocks[i].redir_type != REDIR_FILE_BYTES)
+      continue;
+    if (blocks[i].offset < max_end) {
+      if (blocks[i].nbytes <= RDSI_PREFETCH_MAX_NBYTES - total_back_nbytes) {
+        total_back_nbytes += blocks[i].nbytes;
+        n_back++;
+      }
+    } else {
+      offset end = blocks[i].offset + blocks[i].nbytes;
+      if (end > max_end)
+        max_end = end;
+    }
+  }
+  if (n_back == 0) {
+    *file_pos_out = UINT64_MAX;
+    return RDSI_SUCCESS;
+  }
+
+  rdsi_prefetch_entry_t *entries =
+      (rdsi_prefetch_entry_t *)malloc((size_t)n_back * sizeof(*entries));
+  if (!entries)
+    return RDSI_MEM_ERR;
+
+  max_end = 0;
+  uint32_t k = 0;
+  total_back_nbytes = 0;
+  for (uint32_t i = 0; i < n_blocks; i++) {
+    if (blocks[i].redir_type != REDIR_FILE_BYTES)
+      continue;
+    if (blocks[i].offset < max_end) {
+      if (blocks[i].nbytes <= RDSI_PREFETCH_MAX_NBYTES - total_back_nbytes) {
+        total_back_nbytes += blocks[i].nbytes;
+        entries[k].plan_idx = i;
+        entries[k].file_offset = blocks[i].offset;
+        k++;
+      }
+    } else {
+      offset end = blocks[i].offset + blocks[i].nbytes;
+      if (end > max_end)
+        max_end = end;
+    }
+  }
+
+  qsort(entries, (size_t)n_back, sizeof(*entries), cmp_prefetch_entry);
+
+  offset cur_pos = UINT64_MAX;
+  for (uint32_t j = 0; j < n_back; j++) {
+    rdsi_redir_block_t *blk = &blocks[entries[j].plan_idx];
+    if (cur_pos != blk->offset) {
+      RDSI_FREE_RET_ON_ERR(entries, stream->seek(stream, blk->offset));
+      cur_pos = blk->offset;
+    }
+    offset lit_off =
+        rdsi_pool_reserve(&extractor->lit_pool, (int64_t)blk->nbytes);
+    if (lit_off == UINT64_MAX) {
+      free(entries);
+      return RDSI_MEM_ERR;
+    }
+    RDSI_FREE_RET_ON_ERR(
+        entries,
+        stream->read(stream, extractor->lit_pool.pool + lit_off, blk->nbytes));
+    extractor->lit_pool.pool_nbytes += (int64_t)blk->nbytes;
+    cur_pos += blk->nbytes;
+    blk->redir_type = REDIR_LITERAL;
+    blk->offset = lit_off;
+  }
+
+  free(entries);
+  *file_pos_out = cur_pos;
+  return RDSI_SUCCESS;
+}
+
+static rdsi_return_t finish_extractor_init(rdsi_extractor_t *extractor,
+                                           rdsi_input_t *stream) {
+  offset file_pos = UINT64_MAX;
+  RDSI_RET_ON_ERR(prefetch_backward_blocks(extractor, stream, &file_pos));
   extractor->cur_offset_in_block = 0;
   extractor->curblock_idx = 0;
-  extractor->file_pos = UINT64_MAX; // always assume we need a seek the first time
+  extractor->file_pos = file_pos;
   extractor->stream = stream;
+  return RDSI_SUCCESS;
 }
 
 static uint32_t find_ref_event_idx(rdsi_index_t *index, offset target_start,
@@ -374,7 +481,7 @@ rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
   free(idx_remapper);
   RDSI_RET_ON_ERR(failure);
 
-  finish_extractor_init(extractor, stream);
+  RDSI_RET_ON_ERR(finish_extractor_init(extractor, stream));
   return RDSI_SUCCESS;
 }
 
@@ -419,7 +526,7 @@ rdsi_return_t init_extractor_multi(rdsi_index_t *index, rdsi_input_t *stream,
     free(idx_remapper);
   }
 
-  finish_extractor_init(extractor, stream);
+  RDSI_RET_ON_ERR(finish_extractor_init(extractor, stream));
   return RDSI_SUCCESS;
 }
 
@@ -470,7 +577,7 @@ rdsi_return_t init_extractor_str_multi(rdsi_index_t *index, rdsi_input_t *stream
   }
   byte_end = stream->position(stream);
   RDSI_RET_ON_ERR(append_redir_to_plan(extractor, (rdsi_redir_block_t){.redir_type = REDIR_FILE_BYTES, .offset = byte_start, .nbytes = byte_end - byte_start}));
-  finish_extractor_init(extractor, stream);
+  RDSI_RET_ON_ERR(finish_extractor_init(extractor, stream));
   return RDSI_SUCCESS;
 }
 

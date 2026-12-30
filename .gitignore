@@ -9,6 +9,7 @@ src/*.so
 src/*.dll
 
 # Benchmark generated RDS files
+bench_data/
 inst/bench/data/
 
 # Editor / OS clutter
