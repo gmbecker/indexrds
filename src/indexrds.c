@@ -1,4 +1,5 @@
 #include "indexrds.h"
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <sys/stat.h>
@@ -352,6 +353,14 @@ rdsi_index_t *build_rdsi_index(rdsi_input_t *stream) {
     free(index->string_hash_table.hash_array);
     index->string_hash_table.hash_array = NULL;
     index->string_hash_table.hashes = (rdsi_table_extent_t){0, 0};
+    if (index->first_error.err_code == RDSI_SUCCESS) {
+        char val_err[ERR_BUFF_SIZE] = {0};
+        if (rdsi_validate_index(index, stream->position(stream),
+                                val_err, sizeof(val_err)) != RDSI_SUCCESS) {
+            rdsi_ok_or_fail(stream->position(stream), index,
+                            RDSI_INTERNAL_ERR, val_err);
+        }
+    }
     return index;
 }
 
@@ -2033,9 +2042,7 @@ rdsi_pool_slice_t rdsi_lookup_attr_name(const rdsi_index_t *index,
     rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
     rdsi_ref_row_t tag_ref =
         index->ref_table.ref_table[elt_row.attr_tag_ref_idx - 1];
-    if (tag_ref.str_nbytes <= 0 ||
-        !rdsi_valid_pool_slice(tag_ref.str_pool_offset, tag_ref.str_nbytes,
-                               index->string_pool.pool_nbytes))
+    if (tag_ref.str_pool_offset == UINT64_MAX || tag_ref.str_nbytes <= 0)
         return (rdsi_pool_slice_t){NULL, 0};
     return (rdsi_pool_slice_t){
         (const char *)(index->string_pool.pool + tag_ref.str_pool_offset),
@@ -2048,18 +2055,12 @@ rdsi_pool_slice_t rdsi_lookup_elt_name(const rdsi_index_t *index,
     if (dup_pos_out) *dup_pos_out = 0;
     rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
     rdsi_elt_row_t parent_row = index->elt_table.elt_table[elt_row.parent_idx];
-    if (parent_row.first_names_idx == RDSI_NO_IDX ||
-        parent_row.first_elt_idx == RDSI_NO_IDX ||
-        elt_idx < parent_row.first_elt_idx)
+    if (parent_row.first_names_idx == RDSI_NO_IDX)
         return (rdsi_pool_slice_t){NULL, 0};
     uint32_t name_idx =
         parent_row.first_names_idx + (elt_idx - parent_row.first_elt_idx);
-    if (!rdsi_valid_idx_0base(name_idx, index->name_table.extent.n_used))
-        return (rdsi_pool_slice_t){NULL, 0};
     rdsi_name_row_t name_row = index->name_table.name_table[name_idx];
-    if (name_row.str_nbytes <= 0 ||
-        !rdsi_valid_pool_slice(name_row.str_offset, name_row.str_nbytes,
-                               index->string_pool.pool_nbytes))
+    if (name_row.str_offset == UINT64_MAX || name_row.str_nbytes <= 0)
         return (rdsi_pool_slice_t){NULL, 0};
     if (dup_pos_out) *dup_pos_out = name_row.dup_name_pos;
     return (rdsi_pool_slice_t){
@@ -2073,23 +2074,17 @@ const rdsi_name_row_t *rdsi_lookup_elt_class(const rdsi_index_t *index,
     if (n_out) *n_out = 0;
     if (index->class_ref_idx == RDSI_NO_IDX) return NULL;
     rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
-    if (elt_row.n_attrib == 0 || elt_row.first_attr_elt_idx == RDSI_NO_IDX)
+    if (elt_row.n_attrib == 0)
         return NULL;
     for (uint32_t k = 0; k < elt_row.n_attrib; k++) {
-        uint32_t attr_idx = elt_row.first_attr_elt_idx + k;
-        if (!rdsi_valid_idx_0base(attr_idx, index->elt_table.extent.n_used))
-            return NULL;
-        rdsi_elt_row_t attr_row = index->elt_table.elt_table[attr_idx];
+        rdsi_elt_row_t attr_row =
+            index->elt_table.elt_table[elt_row.first_attr_elt_idx + k];
         if (attr_row.attr_tag_ref_idx != index->class_ref_idx)
             continue;
         if (RDS_SXPTYPE(attr_row.packed_flags) != STRSXP ||
-            attr_row.first_class_idx == RDSI_NO_IDX || attr_row.length <= 0 ||
-            attr_row.length > (int64_t)index->class_table.extent.n_used)
+            attr_row.first_class_idx == RDSI_NO_IDX || attr_row.length <= 0)
             return NULL;
-        uint32_t n = (uint32_t)attr_row.length;
-        if ((uint64_t)attr_row.first_class_idx + n > index->class_table.extent.n_used)
-            return NULL;
-        if (n_out) *n_out = n;
+        if (n_out) *n_out = (uint32_t)attr_row.length;
         return index->class_table.name_table + attr_row.first_class_idx;
     }
     return NULL;
@@ -2102,3 +2097,369 @@ static rdsi_return_t close_bz2(void *rdsi_in) {
     free(bz->synbuf);
     return RDSI_SUCCESS;
 }
+
+#define VAL_FAIL(...) do { \
+    if (err_msg && err_msg_size > 0) snprintf(err_msg, err_msg_size, __VA_ARGS__); \
+    return RDSI_FORMAT_ERR; \
+} while (0)
+
+static rdsi_return_t validate_elt_and_name_tables(const rdsi_index_t *index,
+                                                  offset max_voffset,
+                                                  uint8_t *elt_seen,
+                                                  uint8_t *name_seen,
+                                                  char *err_msg,
+                                                  size_t err_msg_size) {
+    uint32_t n_elts = index->elt_table.extent.n_used;
+    uint32_t n_names = index->name_table.extent.n_used;
+    uint32_t n_classes = index->class_table.extent.n_used;
+    elt_seen[0] = 1; /* root is owned by tree root */
+
+    for (uint32_t i = 0; i < n_elts; i++) {
+        const rdsi_elt_row_t *r = &index->elt_table.elt_table[i];
+
+        if (r->start_voffset < index->header.data_start_voffset ||
+            r->start_voffset > r->body_end_voffset ||
+            r->body_end_voffset > max_voffset) {
+            VAL_FAIL("elt[%u] invalid payload voff [%" PRIu64 ", %" PRIu64 ") for [%" PRIu64 ", %" PRIu64 "]",
+                     i, r->start_voffset, r->body_end_voffset,
+                     index->header.data_start_voffset, max_voffset);
+        }
+
+        if (r->attrib_end_voffset != UINT64_MAX) {
+            if (r->attrib_end_voffset < index->header.data_start_voffset ||
+                r->attrib_end_voffset > max_voffset) {
+                VAL_FAIL("elt[%u] invalid attrib_end_voffset %" PRIu64,
+                         i, r->attrib_end_voffset);
+            }
+        }
+        uint32_t sxp = RDS_SXPTYPE(r->packed_flags);
+        bool is_vec = (sxp == LGLSXP || sxp == INTSXP || sxp == REALSXP ||
+                       sxp == CPLXSXP || sxp == STRSXP || sxp == RAWSXP ||
+                       sxp == VECSXP || sxp == EXPRSXP);
+        if (is_vec && RDS_HASATTR(r->packed_flags) &&
+            (r->attrib_end_voffset == UINT64_MAX ||
+             r->attrib_end_voffset <= r->body_end_voffset)) {
+            VAL_FAIL("elt[%u] vector with HASATTR has invalid attrib_end_voffset %" PRIu64,
+                     i, r->attrib_end_voffset);
+        }
+
+        if (i == 0) {
+            if (r->parent_idx != RDSI_NO_IDX) {
+                VAL_FAIL("root elt[0] has parent_idx=%u", r->parent_idx);
+            }
+        } else {
+            if (!rdsi_valid_idx_0base(r->parent_idx, n_elts) || r->parent_idx == i) {
+                VAL_FAIL("elt[%u] invalid parent_idx=%u (n_elts=%u)",
+                         i, r->parent_idx, n_elts);
+            }
+        }
+
+        if (r->n_kids > 0) {
+            if (r->first_elt_idx == RDSI_NO_IDX ||
+                (uint64_t)r->first_elt_idx + r->n_kids > n_elts) {
+                VAL_FAIL("elt[%u] kids [%u, +%u) exceed n_elts=%u",
+                         i, r->first_elt_idx, r->n_kids, n_elts);
+            }
+            offset prev_end = r->start_voffset;
+            for (uint32_t k = 0; k < r->n_kids; k++) {
+                uint32_t kid_idx = r->first_elt_idx + k;
+                const rdsi_elt_row_t *kid = &index->elt_table.elt_table[kid_idx];
+                if (kid->parent_idx != i) {
+                    VAL_FAIL("elt[%u] kid[%u]=elt[%u] has parent_idx=%u != %u",
+                             i, k, kid_idx, kid->parent_idx, i);
+                }
+                if (kid->attr_tag_ref_idx != RDSI_NO_IDX) {
+                    VAL_FAIL("elt[%u] kid[%u]=elt[%u] has non-empty attr_tag_ref_idx=%u",
+                             i, k, kid_idx, kid->attr_tag_ref_idx);
+                }
+                if (elt_seen[kid_idx]) {
+                    VAL_FAIL("elt[%u] claimed more than once (overlap in elt_table)", kid_idx);
+                }
+                elt_seen[kid_idx] = 1;
+                if (kid->start_voffset < prev_end ||
+                    kid->body_end_voffset > r->body_end_voffset) {
+                    VAL_FAIL("elt[%u] kid[%u]=elt[%u] voff [%" PRIu64 ", %" PRIu64 ") not monotonic within [%" PRIu64 ", %" PRIu64 ")",
+                             i, k, kid_idx, kid->start_voffset, kid->body_end_voffset,
+                             prev_end, r->body_end_voffset);
+                }
+                prev_end = (kid->attrib_end_voffset != UINT64_MAX &&
+                            kid->attrib_end_voffset > kid->body_end_voffset)
+                           ? kid->attrib_end_voffset
+                           : kid->body_end_voffset;
+            }
+        } else if (r->first_elt_idx != RDSI_NO_IDX) {
+            VAL_FAIL("elt[%u] n_kids=0 but first_elt_idx=%u", i, r->first_elt_idx);
+        }
+
+        if (r->n_attrib > 0) {
+            if (r->first_attr_elt_idx == RDSI_NO_IDX ||
+                (uint64_t)r->first_attr_elt_idx + r->n_attrib > n_elts) {
+                VAL_FAIL("elt[%u] attrs [%u, +%u) exceed n_elts=%u",
+                         i, r->first_attr_elt_idx, r->n_attrib, n_elts);
+            }
+            for (uint32_t k = 0; k < r->n_attrib; k++) {
+                uint32_t attr_idx = r->first_attr_elt_idx + k;
+                if (index->elt_table.elt_table[attr_idx].parent_idx != i) {
+                    VAL_FAIL("elt[%u] attr[%u]=elt[%u] has parent_idx=%u != %u",
+                             i, k, attr_idx,
+                             index->elt_table.elt_table[attr_idx].parent_idx, i);
+                }
+                if (elt_seen[attr_idx]) {
+                    VAL_FAIL("elt[%u] claimed more than once (overlap in elt_table)", attr_idx);
+                }
+                elt_seen[attr_idx] = 1;
+            }
+        } else if (r->first_attr_elt_idx != RDSI_NO_IDX) {
+            VAL_FAIL("elt[%u] n_attrib=0 but first_attr_elt_idx=%u",
+                     i, r->first_attr_elt_idx);
+        }
+
+        bool is_class_attr = (index->class_ref_idx != RDSI_NO_IDX &&
+                              r->attr_tag_ref_idx == index->class_ref_idx &&
+                              RDS_SXPTYPE(r->packed_flags) == STRSXP);
+        if (is_class_attr) {
+            if (r->first_class_idx != RDSI_NO_IDX) {
+                if (r->length < 0 ||
+                    (uint64_t)r->first_class_idx + (uint64_t)r->length > n_classes) {
+                    VAL_FAIL("elt[%u] class [%u, +%" PRId64 ") exceed n_classes=%u",
+                             i, r->first_class_idx, r->length, n_classes);
+                }
+            }
+        } else if (r->first_names_idx != RDSI_NO_IDX) {
+            if (r->n_kids == 0 ||
+                (uint64_t)r->first_names_idx + r->n_kids > n_names) {
+                VAL_FAIL("elt[%u] names [%u, +%u) exceed n_names=%u",
+                         i, r->first_names_idx, r->n_kids, n_names);
+            }
+            for (uint32_t k = 0; k < r->n_kids; k++) {
+                uint32_t nm_idx = r->first_names_idx + k;
+                if (name_seen[nm_idx]) {
+                    VAL_FAIL("name[%u] claimed more than once (overlap in name_table)", nm_idx);
+                }
+                name_seen[nm_idx] = 1;
+            }
+        }
+
+        if (r->attr_tag_ref_idx != RDSI_NO_IDX) {
+            if (!rdsi_valid_idx_1base(r->attr_tag_ref_idx, index->ref_table.extent.n_used)) {
+                VAL_FAIL("elt[%u] attr_tag_ref_idx=%u out of range (n_refs=%u)",
+                         i, r->attr_tag_ref_idx, index->ref_table.extent.n_used);
+            }
+            if (index->ref_table.ref_table[r->attr_tag_ref_idx - 1].ref_kind != SYMSXP) {
+                VAL_FAIL("elt[%u] attr_tag_ref_idx=%u does not refer to SYMSXP",
+                         i, r->attr_tag_ref_idx);
+            }
+        }
+    }
+
+    for (uint32_t i = 0; i < n_elts; i++) {
+        if (!elt_seen[i]) {
+            VAL_FAIL("orphan elt[%u] not covered by any parent's contiguous block", i);
+        }
+    }
+    for (uint32_t i = 0; i < n_names; i++) {
+        if (!name_seen[i]) {
+            VAL_FAIL("orphan name[%u] not covered by any container's names block", i);
+        }
+    }
+    return RDSI_SUCCESS;
+}
+
+rdsi_return_t rdsi_validate_index(const rdsi_index_t *index, offset max_voffset,
+                                  char *err_msg, size_t err_msg_size) {
+    if (!index) VAL_FAIL("index is NULL");
+    if (index->first_error.err_code != RDSI_SUCCESS) {
+        VAL_FAIL("index has non-zero first_error (%d: %s)",
+                 (int)index->first_error.err_code, index->first_error.msg);
+    }
+    if (index->elt_table.extent.n_used == 0 ||
+        index->elt_table.extent.n_used > index->elt_table.extent.n_alloc ||
+        !index->elt_table.elt_table) {
+        VAL_FAIL("invalid elt_table counts: n_elts=%" PRIu32 " max=%" PRIu32,
+                 index->elt_table.extent.n_used, index->elt_table.extent.n_alloc);
+    }
+    if (index->ref_table.extent.n_used > index->ref_table.extent.n_alloc) {
+        VAL_FAIL("invalid ref_table counts: n_refs=%" PRIu32 " max=%" PRIu32,
+                 index->ref_table.extent.n_used, index->ref_table.extent.n_alloc);
+    }
+    if (index->ref_event_table.extent.n_used > index->ref_event_table.extent.n_alloc) {
+        VAL_FAIL("invalid ref_event_table counts: n_events=%" PRIu32 " max=%" PRIu32,
+                 index->ref_event_table.extent.n_used, index->ref_event_table.extent.n_alloc);
+    }
+    if (index->name_table.extent.n_used > index->name_table.extent.n_alloc) {
+        VAL_FAIL("invalid name_table counts: n_names=%" PRIu32 " max=%" PRIu32,
+                 index->name_table.extent.n_used, index->name_table.extent.n_alloc);
+    }
+    if (index->class_table.extent.n_used > index->class_table.extent.n_alloc) {
+        VAL_FAIL("invalid class_table counts: n_classes=%" PRIu32 " max=%" PRIu32,
+                 index->class_table.extent.n_used, index->class_table.extent.n_alloc);
+    }
+    if (index->string_pool.pool_nbytes < 0 ||
+        index->string_pool.pool_nbytes > index->string_pool.max_pool_nbytes) {
+        VAL_FAIL("invalid string_pool counts: nbytes=%" PRId64 " max=%" PRId64,
+                 index->string_pool.pool_nbytes, index->string_pool.max_pool_nbytes);
+    }
+    if (index->seek_table.n_seek_rows > index->seek_table.max_n_seek_rows ||
+        (index->seek_table.n_seek_rows > 0 && !index->seek_table.seek_data)) {
+        VAL_FAIL("invalid seek_table counts: n_rows=%" PRIu64 " max=%" PRIu64,
+                 index->seek_table.n_seek_rows, index->seek_table.max_n_seek_rows);
+    }
+
+    if (max_voffset == 0) {
+        if (index->header.seek_mode == raw) {
+            max_voffset = index->header.target_size;
+        } else {
+            const rdsi_elt_row_t *root = &index->elt_table.elt_table[0];
+            max_voffset = (root->attrib_end_voffset != UINT64_MAX &&
+                           root->attrib_end_voffset > root->body_end_voffset)
+                          ? root->attrib_end_voffset
+                          : root->body_end_voffset;
+        }
+    } else if (index->header.seek_mode == raw &&
+               index->header.target_size != max_voffset) {
+        VAL_FAIL("header.target_size %" PRIu64 " != max_voffset %" PRIu64,
+                 index->header.target_size, max_voffset);
+    }
+
+    if (index->header.data_start_voffset > max_voffset) {
+        VAL_FAIL("data_start_voffset %" PRIu64 " > max_voffset %" PRIu64,
+                 index->header.data_start_voffset, max_voffset);
+    }
+    uint64_t expected_hdr_len = index->header.data_start_voffset -
+                                (index->header.serial_type == rda ? 5u : 0u);
+    if (!index->header.raw_header ||
+        index->header.raw_header_nbytes != expected_hdr_len ||
+        index->header.raw_header_nbytes < 14 ||
+        index->header.raw_header[0] != (uint8_t)index->header.serial_mode ||
+        index->header.raw_header[1] != '\n') {
+        VAL_FAIL("invalid raw_header (nbytes=%" PRIu32 ", expected=%" PRIu64 ")",
+                 index->header.raw_header_nbytes, expected_hdr_len);
+    }
+
+    if (index->names_ref_idx != RDSI_NO_IDX) {
+        if (!rdsi_valid_idx_1base(index->names_ref_idx, index->ref_table.extent.n_used)) {
+            VAL_FAIL("names_ref_idx %" PRIu32 " out of range (n_refs=%" PRIu32 ")",
+                     index->names_ref_idx, index->ref_table.extent.n_used);
+        }
+        if (index->ref_table.ref_table[index->names_ref_idx - 1].ref_kind != SYMSXP) {
+            VAL_FAIL("names_ref_idx %" PRIu32 " does not point to SYMSXP",
+                     index->names_ref_idx);
+        }
+    }
+    if (index->class_ref_idx != RDSI_NO_IDX) {
+        if (!rdsi_valid_idx_1base(index->class_ref_idx, index->ref_table.extent.n_used)) {
+            VAL_FAIL("class_ref_idx %" PRIu32 " out of range (n_refs=%" PRIu32 ")",
+                     index->class_ref_idx, index->ref_table.extent.n_used);
+        }
+        if (index->ref_table.ref_table[index->class_ref_idx - 1].ref_kind != SYMSXP) {
+            VAL_FAIL("class_ref_idx %" PRIu32 " does not point to SYMSXP",
+                     index->class_ref_idx);
+        }
+    }
+
+    int64_t pool_nbytes = index->string_pool.pool_nbytes;
+
+    for (uint32_t i = 0; i < index->ref_table.extent.n_used; i++) {
+        const rdsi_ref_row_t *rf = &index->ref_table.ref_table[i];
+        if (rf->ref_voffset < index->header.data_start_voffset || rf->ref_voffset >= max_voffset) {
+            VAL_FAIL("ref[%u].ref_voffset=%" PRIu64 " out of bounds [%" PRIu64 ", %" PRIu64 ")",
+                     i, rf->ref_voffset, index->header.data_start_voffset, max_voffset);
+        }
+        if (rf->ref_end_voffset <= rf->ref_voffset || rf->ref_end_voffset > max_voffset) {
+            VAL_FAIL("ref[%u].ref_end_voffset=%" PRIu64 " invalid for ref_voffset=%" PRIu64 " (max=%" PRIu64 ")",
+                     i, rf->ref_end_voffset, rf->ref_voffset, max_voffset);
+        }
+        if (rf->str_pool_offset != UINT64_MAX) {
+            if (!rdsi_valid_pool_slice(rf->str_pool_offset, rf->str_nbytes, pool_nbytes)) {
+                VAL_FAIL("ref[%u] string [%" PRIu64 ", +%" PRId32 ") exceeds pool %" PRId64,
+                         i, rf->str_pool_offset, rf->str_nbytes, pool_nbytes);
+            }
+        }
+        if (rf->ref_kind == SYMSXP && rf->str_nbytes < 0) {
+            VAL_FAIL("ref[%u] SYMSXP has negative str_nbytes %" PRId32, i, rf->str_nbytes);
+        }
+    }
+
+    uint32_t n_def_events = 0;
+    for (uint32_t i = 0; i < index->ref_event_table.extent.n_used; i++) {
+        const rdsi_ref_event_t *ev = &index->ref_event_table.events[i];
+        if (ev->voffset < index->header.data_start_voffset || ev->voffset >= max_voffset) {
+            VAL_FAIL("ref_event[%u].voffset=%" PRIu64 " out of bounds", i, ev->voffset);
+        }
+        if (i > 0 && ev->voffset <= index->ref_event_table.events[i - 1].voffset) {
+            VAL_FAIL("ref_event[%u].voffset=%" PRIu64 " not strictly increasing (prev=%" PRIu64 ")",
+                     i, ev->voffset, index->ref_event_table.events[i - 1].voffset);
+        }
+        if (!rdsi_valid_idx_1base(ev->ref_idx, index->ref_table.extent.n_used)) {
+            VAL_FAIL("ref_event[%u].ref_idx=%u out of range (n_refs=%u)",
+                     i, ev->ref_idx, index->ref_table.extent.n_used);
+        }
+        const rdsi_ref_row_t *rf = &index->ref_table.ref_table[ev->ref_idx - 1];
+        if (ev->is_def == 1) {
+            if (ev->nbytes != 0 || ev->voffset != rf->ref_voffset) {
+                VAL_FAIL("ref_event[%u] def mismatch (voff=%" PRIu64 ", ref_voff=%" PRIu64 ", nbytes=%u)",
+                         i, ev->voffset, rf->ref_voffset, ev->nbytes);
+            }
+            n_def_events++;
+        } else if (ev->is_def == 0) {
+            if ((ev->nbytes != 4 && ev->nbytes != 8) || ev->voffset + ev->nbytes > max_voffset) {
+                VAL_FAIL("ref_event[%u] invalid REFSXP nbytes=%u at voff=%" PRIu64,
+                         i, ev->nbytes, ev->voffset);
+            }
+            if (ev->voffset <= rf->ref_voffset) {
+                VAL_FAIL("ref_event[%u] REFSXP at %" PRIu64 " precedes def at %" PRIu64,
+                         i, ev->voffset, rf->ref_voffset);
+            }
+        } else {
+            VAL_FAIL("ref_event[%u] invalid is_def=%u", i, ev->is_def);
+        }
+    }
+    if (n_def_events != index->ref_table.extent.n_used) {
+        VAL_FAIL("ref_event_table has %u def events, expected n_refs=%u",
+                 n_def_events, index->ref_table.extent.n_used);
+    }
+
+    for (uint32_t i = 0; i < index->name_table.extent.n_used; i++) {
+        const rdsi_name_row_t *nm = &index->name_table.name_table[i];
+        if (nm->str_offset != UINT64_MAX) {
+            if (!rdsi_valid_pool_slice(nm->str_offset, nm->str_nbytes, pool_nbytes)) {
+                VAL_FAIL("name[%u] string [%" PRIu64 ", +%" PRId32 ") exceeds pool %" PRId64,
+                         i, nm->str_offset, nm->str_nbytes, pool_nbytes);
+            }
+        } else if (nm->str_nbytes != 0) {
+            VAL_FAIL("name[%u] has UINT64_MAX offset with non-zero len %" PRId32,
+                     i, nm->str_nbytes);
+        }
+    }
+
+    for (uint32_t i = 0; i < index->class_table.extent.n_used; i++) {
+        const rdsi_name_row_t *cl = &index->class_table.name_table[i];
+        if (cl->str_offset != UINT64_MAX) {
+            if (!rdsi_valid_pool_slice(cl->str_offset, cl->str_nbytes, pool_nbytes)) {
+                VAL_FAIL("class[%u] string [%" PRIu64 ", +%" PRId32 ") exceeds pool %" PRId64,
+                         i, cl->str_offset, cl->str_nbytes, pool_nbytes);
+            }
+        } else if (cl->str_nbytes > 0) {
+            VAL_FAIL("class[%u] has UINT64_MAX offset with positive len %" PRId32,
+                     i, cl->str_nbytes);
+        }
+    }
+
+    uint32_t n_elts = index->elt_table.extent.n_used;
+    uint32_t n_names = index->name_table.extent.n_used;
+    uint8_t *elt_seen = calloc(n_elts, 1);
+    uint8_t *name_seen = n_names ? calloc(n_names, 1) : NULL;
+    if (!elt_seen || (n_names && !name_seen)) {
+        free(elt_seen);
+        free(name_seen);
+        if (err_msg && err_msg_size > 0) snprintf(err_msg, err_msg_size, "validator OOM");
+        return RDSI_MEM_ERR;
+    }
+
+    rdsi_return_t rc = validate_elt_and_name_tables(index, max_voffset, elt_seen,
+                                                    name_seen, err_msg, err_msg_size);
+    free(elt_seen);
+    free(name_seen);
+    return rc;
+}
+#undef VAL_FAIL

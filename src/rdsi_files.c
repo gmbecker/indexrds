@@ -202,6 +202,9 @@ rdsi_return_t read_rdsi_file(FILE *fp, const char *target_filename, rdsi_index_t
     }
 
     rdsi_return_t rc = read_rdsi_body(index, fp);
+    if (rc == RDSI_SUCCESS) {
+        rc = rdsi_validate_index(index, 0, NULL, 0);
+    }
     if (rc != RDSI_SUCCESS) {
         free_rdsi_index(index);
         return rc;

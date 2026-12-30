@@ -759,7 +759,7 @@ static uint32_t bgzf_frame_block(uint8_t *block_buf,
 static rdsi_return_t bgzf_emit_block(bgzf_writer_t *w,
                                      const uint8_t *raw_in,
                                      uint32_t raw_nbytes) {
-    uint32_t max_comp = BGZF_MAX_OUT_NBYTES - BGZF_HDR_NBYTES - BGZF_TRAILER_NBYTES;
+    uint32_t max_comp = BGZF_BLOCK_SIZE - BGZF_HDR_NBYTES - BGZF_TRAILER_NBYTES;
     uint32_t comp_nbytes = 0;
     RDSI_RET_ON_ERR(bgzf_compress_payload(&w->zstrm, raw_in, raw_nbytes,
                                          w->outbuf + BGZF_HDR_NBYTES,

@@ -61,16 +61,11 @@ int format_elt_label(const rdsi_index_t *index, uint32_t elt_idx,
   rdsi_elt_row_t elt_row = index->elt_table.elt_table[elt_idx];
   bool is_attr = (elt_row.attr_tag_ref_idx != RDSI_NO_IDX);
 
-  if (is_attr && !rdsi_valid_idx_1base(elt_row.attr_tag_ref_idx,
-                                       index->ref_table.extent.n_used))
-    return -1;
   if (!is_attr && elt_row.parent_idx == RDSI_NO_IDX) {
     if (!path_style) return snprintf(buf, buf_cap, "ROOT");
     if (buf && buf_cap > 0) buf[0] = '\0';
     return 0;
   }
-  if (!is_attr && elt_row.parent_idx >= index->elt_table.extent.n_used)
-    return -1;
 
   uint32_t dup_name_pos = 0;
   const char *prefix = is_attr ? (path_style ? "/@" : "- @")
@@ -99,23 +94,16 @@ int format_elt_label(const rdsi_index_t *index, uint32_t elt_idx,
     // determining quote character.
     if (!path_style) {
       ret = snprintf(buf, buf_cap, "%s<unnamed>", prefix);
-    } else if (elt_row.parent_idx < index->elt_table.extent.n_used) {
+    } else {
       rdsi_elt_row_t parent_row = index->elt_table.elt_table[elt_row.parent_idx];
-      if (parent_row.first_attr_elt_idx != RDSI_NO_IDX &&
-          elt_idx >= parent_row.first_attr_elt_idx) {
-        ret = snprintf(buf, buf_cap, "%s*[%u]", prefix,
-                       (elt_idx - parent_row.first_attr_elt_idx) + 1);
-      }
+      ret = snprintf(buf, buf_cap, "%s*[%u]", prefix,
+                     (elt_idx - parent_row.first_attr_elt_idx) + 1);
     }
   } else {
     // grab parent elt and emit positional label.
     rdsi_elt_row_t parent_row = index->elt_table.elt_table[elt_row.parent_idx];
-    if (parent_row.first_elt_idx != RDSI_NO_IDX) {
-      ret = snprintf(buf, buf_cap, "%s[%u]", prefix,
-                     (elt_idx - parent_row.first_elt_idx) + 1);
-    } else {
-      ret = snprintf(buf, buf_cap, "%s-", prefix);
-    }
+    ret = snprintf(buf, buf_cap, "%s[%u]", prefix,
+                   (elt_idx - parent_row.first_elt_idx) + 1);
   }
 
   return ret;
@@ -202,7 +190,7 @@ static rdsi_return_t str_lite_inner(rdsi_index_t *index, uint32_t elt_idx,
     return RDSI_SUCCESS;
   }
 
-  if (elt_row.n_kids > 0 && elt_row.first_elt_idx != RDSI_NO_IDX) {
+  if (elt_row.n_kids > 0) {
     bool trunc = (max_kids > 0 && elt_row.n_kids > max_kids);
     uint32_t head_n = trunc ? (max_kids + 1) / 2 : elt_row.n_kids;
     uint32_t tail_n = trunc ? max_kids - head_n : 0;
@@ -221,7 +209,7 @@ static rdsi_return_t str_lite_inner(rdsi_index_t *index, uint32_t elt_idx,
                                      max_depth, depth + 1, max_kids, out));
     }
   }
-  if (elt_row.n_attrib > 0 && elt_row.first_attr_elt_idx != RDSI_NO_IDX) {
+  if (elt_row.n_attrib > 0) {
     for (uint32_t j = 0; j < elt_row.n_attrib; j++) {
       RDSI_RET_ON_ERR(str_lite_inner(index, elt_row.first_attr_elt_idx + j,
                                      max_depth, depth + 1, max_kids, out));
@@ -279,8 +267,7 @@ rdsi_return_t rdsi_resolve_elt_path(const rdsi_index_t *index, uint32_t elt_idx,
   rdsi_return_t err = RDSI_SUCCESS;
 
   uint32_t cur = elt_idx;
-  while (rdsi_valid_idx_0base(cur, index->elt_table.extent.n_used) &&
-         chain_ext.n_used < index->elt_table.extent.n_used) {
+  while (cur != RDSI_NO_IDX) {
     RDSI_TABLE_PUSH(chain, chain_ext, cur, 64, err);
     RDSI_FREE_RET_ON_ERR(chain, err);
     cur = index->elt_table.elt_table[cur].parent_idx;

@@ -109,7 +109,7 @@ static rdsi_return_t apply_single_rdsipath(rdsi_index_t *index, const char *path
 
 rdsi_return_t apply_rdsipath(rdsi_index_t *index, const char *path_str,
                              rdsi_matchset_t *ms_out) {
-  if (!index || !path_str || !ms_out || index->elt_table.extent.n_used == 0)
+  if (!index || !path_str || !ms_out)
     return RDSI_FORMAT_ERR;
 
   size_t len = strlen(path_str);
@@ -374,7 +374,7 @@ static rdsi_return_t name_or_tag(rdsi_index_t *index, uint32_t elt_idx, uint32_t
             break;
         }
         case 1: {
-            if (i >= cur_elt.n_attrib || cur_elt.first_attr_elt_idx == RDSI_NO_IDX) return RDSI_FORMAT_ERR;
+            if (i >= cur_elt.n_attrib) return RDSI_FORMAT_ERR;
             uint32_t attr_idx = cur_elt.first_attr_elt_idx + i;
             uint32_t tag_ref_idx = index->elt_table.elt_table[attr_idx].attr_tag_ref_idx;
             if (tag_ref_idx == RDSI_NO_IDX)
@@ -653,8 +653,7 @@ static rdsi_return_t pred_string_comp(rdsi_index_t *index, uint32_t elt_idx,
                 matched = true;
                 break;
             }
-            if (!rdsi_valid_pool_slice(row.str_offset, row.str_nbytes,
-                                       index->string_pool.pool_nbytes))
+            if (row.str_offset == UINT64_MAX)
                 continue;
             if (memcmp(index->string_pool.pool + row.str_offset, rhs, val_len) == 0) {
                 matched = true;
@@ -706,7 +705,6 @@ static rdsi_return_t pred_bool_comp(rdsi_index_t *index, uint32_t elt_idx, rdsip
 rdsi_return_t rdsi_resolve_start_elts(rdsi_index_t *index, const char *rdsipath, rdsi_matchset_t *matches_out) {
   if (!index || !matches_out) return RDSI_UNSUPPORTED_ERR;
   if (!rdsipath) {
-    if (index->elt_table.extent.n_used == 0) return RDSI_FORMAT_ERR;
     rdsi_return_t failure;
     RDSI_TABLE_PUSH(matches_out->elt_idxs, matches_out->elts, 0, 16, failure);
     return failure;
