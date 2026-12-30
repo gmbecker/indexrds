@@ -371,6 +371,13 @@ typedef struct {
     rdsi_table_extent_t hashes;
 } string_hash_table_t;
 
+typedef struct {
+    offset *offsets;        // length == n_slots; UINT64_MAX = uncached
+    uint32_t *nbytes;       // length == n_slots
+    uint32_t n_slots;       // allocated slot count (0 until first cache use)
+    rdsi_string_pool_t pool;
+} rdsi_ref_cache_t;
+
 typedef struct rdsi_index {
     rdsi_header_t header;
     rdsi_seek_table_t seek_table;
@@ -385,6 +392,7 @@ typedef struct rdsi_index {
     uint32_t class_ref_idx; // index in ref table for "class" (RDSI_NO_IDX if not seen)
     char *filename; // target RDS/RDA file path
     string_hash_table_t string_hash_table;
+    rdsi_ref_cache_t ref_cache; // in-memory lazy cache of small self-contained ref definitions
 } rdsi_index_t;
 
 // --- Macros ---
@@ -673,6 +681,7 @@ typedef enum {
 
 typedef struct {
   rdsi_redirect_type_t redir_type;
+  uint32_t cache_ref_idx; // 1-based ref_idx to populate in index->ref_cache (0 = none)
   offset offset; // true file offset or literal-pool offset, dep on redir_type
   offset nbytes;
 } rdsi_redir_block_t;

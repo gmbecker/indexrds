@@ -373,6 +373,9 @@ void free_rdsi_index(rdsi_index_t *index) {
     free(index->class_table.name_table);
     free(index->ref_table.ref_table);
     free(index->ref_event_table.events);
+    free(index->ref_cache.offsets);
+    free(index->ref_cache.nbytes);
+    rdsi_pool_free(&index->ref_cache.pool);
     free(index->seek_table.seek_data);
     free(index->header.encod_str);
     free(index->header.raw_header);

@@ -554,12 +554,9 @@ rdsi_extract_slice <- function(index, rdsipath, start, n, keep_attrs = c("auto",
     ## ret here is the *list* of 1 or more extracted slices with no attributes
     ret <- .Call(R_rdsi_extract_slice, index@index, rdsipath, start, n)
     if (keep_attrs == "none") return(ret)
-    return(mapply(
-      .handle_slice_attrs,
-      ret = ret,
-      rdsipath = norm_paths,
-      MoreArgs = list(index = index, keep_attrs = keep_attrs, start = start, n = n),
-      SIMPLIFY = FALSE
+    return(.handle_slice_attrs_batch(
+      ret, index = index, norm_paths = norm_paths,
+      keep_attrs = keep_attrs, start = start, n = n
     ))
   }
 
@@ -676,6 +673,84 @@ path_to_sub_path <- function(rdsipath, names = "*", is_attr = FALSE) {
 
 .auto_attr_names <- c("names", "class", "levels", "label", "tzone", "balanced")
 .eltwise_attr_names <- c("names", "row.names")
+.handle_slice_attrs_batch <- function(ret, index, norm_paths, keep_attrs, start, n) {
+  k <- length(norm_paths)
+  other_nms_list <- vector("list", k)
+  other_paths_list <- vector("list", k)
+  name_paths <- character(0)
+  name_elt_idxs <- integer(0)
+
+  for (i in seq_len(k)) {
+    p <- norm_paths[i]
+    attrnms <- .get_attr_names(index, p)
+    if (keep_attrs == "auto") {
+      attrnms <- intersect(attrnms, .auto_attr_names)
+    }
+    if ("names" %in% attrnms) {
+      name_paths <- c(name_paths, path_to_sub_path(p, "names", is_attr = TRUE))
+      name_elt_idxs <- c(name_elt_idxs, i)
+    }
+    onms <- setdiff(attrnms, .eltwise_attr_names)
+    if (length(onms) > 0L) {
+      other_nms_list[[i]] <- onms
+      other_paths_list[[i]] <- vapply(
+        onms,
+        function(nm) path_to_sub_path(p, nm, is_attr = TRUE),
+        character(1L),
+        USE.NAMES = FALSE
+      )
+    }
+  }
+
+  retnames_list <- vector("list", k)
+  if (length(name_paths) > 0L) {
+    storage.mode(start) <- "double"
+    storage.mode(n) <- "double"
+    name_union <- paste(name_paths, collapse = "|")
+    norm_name_paths <- rdsi_normalize_path(name_union, index)
+    name_vals <- .Call(R_rdsi_extract_slice, index@index, name_union, start, n)
+    stopifnot(length(name_vals) == length(norm_name_paths))
+    for (j in seq_along(name_elt_idxs)) {
+      canon <- rdsi_normalize_path(name_paths[j], index)
+      idx_m <- match(canon, norm_name_paths)
+      if (!is.na(idx_m)) {
+        retnames_list[[name_elt_idxs[j]]] <- name_vals[[idx_m]]
+      }
+    }
+  }
+
+  all_other_paths <- unlist(other_paths_list, use.names = FALSE)
+  other_vals <- list()
+  norm_other_paths <- character(0)
+  if (length(all_other_paths) > 0L) {
+    other_union <- paste(all_other_paths, collapse = "|")
+    norm_other_paths <- rdsi_normalize_path(other_union, index)
+    other_vals <- rdsi_extract_objs(index, other_union)
+    stopifnot(length(other_vals) == length(norm_other_paths))
+  }
+
+  for (i in seq_len(k)) {
+    onms <- other_nms_list[[i]]
+    if (length(onms) > 0L) {
+      canons <- vapply(
+        other_paths_list[[i]],
+        function(ap) rdsi_normalize_path(ap, index)[1L],
+        character(1L),
+        USE.NAMES = FALSE
+      )
+      idxs <- match(canons, norm_other_paths)
+      stopifnot(!anyNA(idxs))
+      atvals <- other_vals[idxs]
+      names(atvals) <- onms
+      attributes(ret[[i]]) <- atvals
+    }
+    if (!is.null(retnames_list[[i]])) {
+      names(ret[[i]]) <- retnames_list[[i]]
+    }
+  }
+  ret
+}
+
 .handle_slice_attrs <- function(ret, index, rdsipath, keep_attrs, start, n) {
   attrnms <- .get_attr_names(index, rdsipath)
   if (keep_attrs == "auto")

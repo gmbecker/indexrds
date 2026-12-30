@@ -75,6 +75,57 @@ static rdsi_return_t init_extractor_header(rdsi_index_t *index,
 }
 
 #define RDSI_PREFETCH_MAX_NBYTES (16u * 1024u * 1024u) // tunable
+#define RDSI_REF_CACHE_MAX_ENTRY_NBYTES 4096u
+#define RDSI_REF_CACHE_MAX_TOTAL_NBYTES (2u * 1024u * 1024u)
+
+static bool ref_cache_lookup(const rdsi_index_t *index, uint32_t ref_idx,
+                             const uint8_t **bytes_out, uint32_t *nbytes_out) {
+  if (ref_idx == 0 || ref_idx > index->ref_cache.n_slots)
+    return false;
+  offset off = index->ref_cache.offsets[ref_idx - 1];
+  if (off == UINT64_MAX)
+    return false;
+  *bytes_out = index->ref_cache.pool.pool + off;
+  *nbytes_out = index->ref_cache.nbytes[ref_idx - 1];
+  return true;
+}
+
+static void ref_cache_store(rdsi_index_t *index, uint32_t ref_idx,
+                            const uint8_t *bytes, offset nbytes) {
+  uint32_t n_refs = index->ref_table.extent.n_used;
+  if (ref_idx == 0 || ref_idx > n_refs || nbytes == 0 ||
+      nbytes > RDSI_REF_CACHE_MAX_ENTRY_NBYTES)
+    return;
+  if ((offset)index->ref_cache.pool.pool_nbytes >
+      RDSI_REF_CACHE_MAX_TOTAL_NBYTES - nbytes)
+    return;
+
+  if (index->ref_cache.n_slots == 0) {
+    offset *offs = (offset *)malloc((size_t)n_refs * sizeof(*offs));
+    uint32_t *lens = (uint32_t *)calloc((size_t)n_refs, sizeof(*lens));
+    if (!offs || !lens) {
+      free(offs);
+      free(lens);
+      return;
+    }
+    for (uint32_t i = 0; i < n_refs; i++) {
+      offs[i] = UINT64_MAX;
+    }
+    index->ref_cache.offsets = offs;
+    index->ref_cache.nbytes = lens;
+    index->ref_cache.n_slots = n_refs;
+  }
+
+  if (index->ref_cache.offsets[ref_idx - 1] != UINT64_MAX)
+    return;
+
+  offset pool_off = UINT64_MAX;
+  if (rdsi_pool_append(&index->ref_cache.pool, bytes, (int64_t)nbytes,
+                       &pool_off) != RDSI_SUCCESS)
+    return;
+  index->ref_cache.offsets[ref_idx - 1] = pool_off;
+  index->ref_cache.nbytes[ref_idx - 1] = (uint32_t)nbytes;
+}
 
 typedef struct {
   uint32_t plan_idx;
@@ -96,7 +147,8 @@ static int cmp_prefetch_entry(const void *a, const void *b) {
 // into extractor->lit_pool and converts them to REDIR_LITERAL. This eliminates
 // block-cache thrashing and repeated full-stream decompression on compressed
 // streams.
-static rdsi_return_t prefetch_backward_blocks(rdsi_extractor_t *extractor,
+static rdsi_return_t prefetch_backward_blocks(rdsi_index_t *index,
+                                              rdsi_extractor_t *extractor,
                                               rdsi_input_t *stream,
                                               offset *file_pos_out) {
   rdsi_redir_block_t *blocks = extractor->plan->redir_blocks;
@@ -108,12 +160,13 @@ static rdsi_return_t prefetch_backward_blocks(rdsi_extractor_t *extractor,
   for (uint32_t i = 0; i < n_blocks; i++) {
     if (blocks[i].redir_type != REDIR_FILE_BYTES)
       continue;
-    if (blocks[i].offset < max_end) {
+    if (blocks[i].offset < max_end || blocks[i].cache_ref_idx != 0) {
       if (blocks[i].nbytes <= RDSI_PREFETCH_MAX_NBYTES - total_back_nbytes) {
         total_back_nbytes += blocks[i].nbytes;
         n_back++;
       }
-    } else {
+    }
+    if (blocks[i].offset >= max_end) {
       offset end = blocks[i].offset + blocks[i].nbytes;
       if (end > max_end)
         max_end = end;
@@ -135,14 +188,15 @@ static rdsi_return_t prefetch_backward_blocks(rdsi_extractor_t *extractor,
   for (uint32_t i = 0; i < n_blocks; i++) {
     if (blocks[i].redir_type != REDIR_FILE_BYTES)
       continue;
-    if (blocks[i].offset < max_end) {
+    if (blocks[i].offset < max_end || blocks[i].cache_ref_idx != 0) {
       if (blocks[i].nbytes <= RDSI_PREFETCH_MAX_NBYTES - total_back_nbytes) {
         total_back_nbytes += blocks[i].nbytes;
         entries[k].plan_idx = i;
         entries[k].file_offset = blocks[i].offset;
         k++;
       }
-    } else {
+    }
+    if (blocks[i].offset >= max_end) {
       offset end = blocks[i].offset + blocks[i].nbytes;
       if (end > max_end)
         max_end = end;
@@ -168,6 +222,11 @@ static rdsi_return_t prefetch_backward_blocks(rdsi_extractor_t *extractor,
         entries,
         stream->read(stream, extractor->lit_pool.pool + lit_off, blk->nbytes));
     extractor->lit_pool.pool_nbytes += (int64_t)blk->nbytes;
+    if (blk->cache_ref_idx != 0) {
+      ref_cache_store(index, blk->cache_ref_idx,
+                      extractor->lit_pool.pool + lit_off, blk->nbytes);
+      blk->cache_ref_idx = 0;
+    }
     cur_pos += blk->nbytes;
     blk->redir_type = REDIR_LITERAL;
     blk->offset = lit_off;
@@ -178,10 +237,11 @@ static rdsi_return_t prefetch_backward_blocks(rdsi_extractor_t *extractor,
   return RDSI_SUCCESS;
 }
 
-static rdsi_return_t finish_extractor_init(rdsi_extractor_t *extractor,
+static rdsi_return_t finish_extractor_init(rdsi_index_t *index,
+                                           rdsi_extractor_t *extractor,
                                            rdsi_input_t *stream) {
   offset file_pos = UINT64_MAX;
-  RDSI_RET_ON_ERR(prefetch_backward_blocks(extractor, stream, &file_pos));
+  RDSI_RET_ON_ERR(prefetch_backward_blocks(index, extractor, stream, &file_pos));
   extractor->cur_offset_in_block = 0;
   extractor->curblock_idx = 0;
   extractor->file_pos = file_pos;
@@ -265,13 +325,41 @@ static rdsi_return_t plan_refs_in_range(rdsi_index_t *index,
                                &block_out, idx_remapper[curevent.ref_idx]));
       RDSI_RET_ON_ERR(append_redir_to_plan(extractor, block_out));
     } else {
-      rdsi_ref_row_t refrow = index->ref_table.ref_table[curevent.ref_idx - 1];
-      // get all the refs in *that* range
-      // first use of this ref in this stream, emit file bytes + remapped
-      // literal
-      RDSI_RET_ON_ERR(plan_refs_in_range(index, extractor, refrow.ref_voffset,
-                                         refrow.ref_end_voffset, idx_remapper,
-                                         next_remap_ref_idx));
+      const uint8_t *cached_bytes = NULL;
+      uint32_t cached_nbytes = 0;
+      if (ref_cache_lookup(index, curevent.ref_idx, &cached_bytes,
+                           &cached_nbytes)) {
+        idx_remapper[curevent.ref_idx] = *next_remap_ref_idx;
+        *next_remap_ref_idx += 1;
+        offset lit_off;
+        RDSI_RET_ON_ERR(rdsi_pool_append(&extractor->lit_pool, cached_bytes,
+                                         (int64_t)cached_nbytes, &lit_off));
+        RDSI_RET_ON_ERR(append_redir_to_plan(
+            extractor, (rdsi_redir_block_t){.redir_type = REDIR_LITERAL,
+                                            .offset = lit_off,
+                                            .nbytes = cached_nbytes}));
+      } else {
+        rdsi_ref_row_t refrow = index->ref_table.ref_table[curevent.ref_idx - 1];
+        uint32_t blocks_before = extractor->plan->blocks.n_used;
+        uint32_t next_ref_before = *next_remap_ref_idx;
+        // get all the refs in *that* range
+        // first use of this ref in this stream, emit file bytes + remapped
+        // literal
+        RDSI_RET_ON_ERR(plan_refs_in_range(index, extractor, refrow.ref_voffset,
+                                           refrow.ref_end_voffset, idx_remapper,
+                                           next_remap_ref_idx));
+        if (extractor->plan->blocks.n_used == blocks_before + 1 &&
+            *next_remap_ref_idx == next_ref_before + 1) {
+          rdsi_redir_block_t *blk =
+              &extractor->plan->redir_blocks[blocks_before];
+          if (blk->redir_type == REDIR_FILE_BYTES &&
+              blk->offset == refrow.ref_voffset &&
+              blk->nbytes == refrow.ref_end_voffset - refrow.ref_voffset &&
+              blk->nbytes <= RDSI_REF_CACHE_MAX_ENTRY_NBYTES) {
+            blk->cache_ref_idx = curevent.ref_idx;
+          }
+        }
+      }
     }
     curpos = curevent.voffset + curevent.nbytes;
   }
@@ -481,7 +569,7 @@ rdsi_return_t init_extractor(rdsi_index_t *index, rdsi_input_t *stream,
   free(idx_remapper);
   RDSI_RET_ON_ERR(failure);
 
-  RDSI_RET_ON_ERR(finish_extractor_init(extractor, stream));
+  RDSI_RET_ON_ERR(finish_extractor_init(index, extractor, stream));
   return RDSI_SUCCESS;
 }
 
@@ -526,7 +614,7 @@ rdsi_return_t init_extractor_multi(rdsi_index_t *index, rdsi_input_t *stream,
     free(idx_remapper);
   }
 
-  RDSI_RET_ON_ERR(finish_extractor_init(extractor, stream));
+  RDSI_RET_ON_ERR(finish_extractor_init(index, extractor, stream));
   return RDSI_SUCCESS;
 }
 
@@ -577,7 +665,7 @@ rdsi_return_t init_extractor_str_multi(rdsi_index_t *index, rdsi_input_t *stream
   }
   byte_end = stream->position(stream);
   RDSI_RET_ON_ERR(append_redir_to_plan(extractor, (rdsi_redir_block_t){.redir_type = REDIR_FILE_BYTES, .offset = byte_start, .nbytes = byte_end - byte_start}));
-  RDSI_RET_ON_ERR(finish_extractor_init(extractor, stream));
+  RDSI_RET_ON_ERR(finish_extractor_init(index, extractor, stream));
   return RDSI_SUCCESS;
 }
 
