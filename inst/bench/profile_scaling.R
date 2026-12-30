@@ -236,20 +236,26 @@ meta_tsv <- file.path(out_dir, "run_meta.tsv")
 fixtures_tsv <- file.path(out_dir, "fixtures.tsv")
 timings_tsv <- file.path(out_dir, "timings.tsv")
 
-append_tsv <- function(df, path) {
-  exists_nonempty <- file.exists(path) && file.info(path)$size > 0
-  write.table(
-    df, file = path, sep = "\t", quote = FALSE, row.names = FALSE,
-    col.names = !exists_nonempty, append = exists_nonempty
-  )
-}
-
+run_timestamp <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
 git_sha <- tryCatch(
   trimws(system2("git", c("rev-parse", "--short", "HEAD"), stdout = TRUE, stderr = FALSE)[1L]),
   error = function(e) NA_character_
 )
+tsv_header_comment <- sprintf("# timestamp=%s\tcommit=%s", run_timestamp, git_sha)
+
+append_tsv <- function(df, path) {
+  exists_nonempty <- file.exists(path) && file.info(path)$size > 0
+  if (!exists_nonempty) {
+    writeLines(c(tsv_header_comment, paste(names(df), collapse = "\t")), con = path)
+  }
+  write.table(
+    df, file = path, sep = "\t", quote = FALSE, row.names = FALSE,
+    col.names = FALSE, append = TRUE
+  )
+}
+
 meta_row <- data.frame(
-  timestamp = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+  timestamp = run_timestamp,
   git_sha   = git_sha,
   r_version = paste(R.version$major, R.version$minor, sep = "."),
   os        = Sys.info()[["sysname"]],
@@ -264,7 +270,7 @@ append_tsv(meta_row, meta_tsv)
 done_cells <- character(0)
 done_index_only <- character(0)
 if (file.exists(timings_tsv) && file.info(timings_tsv)$size > 0) {
-  prev <- read.table(timings_tsv, header = TRUE, sep = "\t", stringsAsFactors = FALSE)
+  prev <- read.table(timings_tsv, header = TRUE, sep = "\t", comment.char = "#", stringsAsFactors = FALSE)
   done_cells <- unique(paste(prev$case, sprintf("%.2f", as.numeric(prev$scale)), prev$format, sep = "|"))
   prev_idx <- prev[prev$format == "index_only", , drop = FALSE]
   done_index_only <- unique(paste(prev_idx$case, sprintf("%.2f", as.numeric(prev_idx$scale)), sep = "|"))
@@ -272,7 +278,7 @@ if (file.exists(timings_tsv) && file.info(timings_tsv)$size > 0) {
 
 done_fixtures <- character(0)
 if (file.exists(fixtures_tsv) && file.info(fixtures_tsv)$size > 0) {
-  prev_f <- read.table(fixtures_tsv, header = TRUE, sep = "\t", stringsAsFactors = FALSE)
+  prev_f <- read.table(fixtures_tsv, header = TRUE, sep = "\t", comment.char = "#", stringsAsFactors = FALSE)
   done_fixtures <- unique(paste(prev_f$case, sprintf("%.2f", as.numeric(prev_f$scale)), prev_f$format, sep = "|"))
 }
 
