@@ -1,8 +1,6 @@
 #include "indexrds.h"
 #include <bzlib.h>
 
-static const rdsi_seek_header_t *scan_seek_table(rdsi_seek_table_t *seek, offset target);
-
 #define RDSI_RESET_ZLIB_INBUFF(stream) do { \
     if ((stream)->strm.avail_in != 0) return RDSI_READ_ERR; \
     size_t new_avail = fread((stream)->inbuf, 1, sizeof((stream)->inbuf), (stream)->fp); \
@@ -29,7 +27,7 @@ static inline void zran_update_window(uint8_t window[ZRAN_WINDOW_SIZE],
     }
 }
 
-static rdsi_return_t append_seek_row(rdsi_seek_table_t *st, const void *new_seek_dat, offset nbytes) {
+rdsi_return_t append_seek_row(rdsi_seek_table_t *st, const void *new_seek_dat, offset nbytes) {
     if (!st || nbytes != st->seek_row_bytes) return RDSI_INTERNAL_ERR;
     rdsi_return_t failure;
     offset newmax = st->max_n_seek_rows;
@@ -399,30 +397,31 @@ rdsi_return_t skip_block_stream(void *rdsi_in, offset n) {
 }
 
 
-#define SEEK_PT_HEADER(seek_tab, idx, hdrvar) do {\
-    hdrvar = (rdsi_seek_header_t *)((seek_tab)->seek_data + (idx) * (seek_tab)->seek_row_bytes); \
-} while(0)
-
+// binary search by raw offset for index of highest checkpoint <= target.
+// returns UINT64_MAX if empty or row 0 already exceeds target.
+offset scan_seek_table_idx(const rdsi_seek_table_t *seek, offset target) {
+    if (!seek || !seek->seek_data || seek->n_seek_rows == 0 ||
+        seek->seek_row_bytes < sizeof(offset))
+        return UINT64_MAX;
+    offset low = 0;
+    offset high = seek->n_seek_rows;
+    offset key = 0;
+    while (low + 1 < high) {
+        offset mid = low + (high - low) / 2;
+        memcpy(&key, seek->seek_data + mid * seek->seek_row_bytes, sizeof(key));
+        if (key <= target) low = mid;
+        else high = mid;
+    }
+    memcpy(&key, seek->seek_data + low * seek->seek_row_bytes, sizeof(key));
+    if (key > target) return UINT64_MAX;
+    return low;
+}
 
 // binary search by raw offset for highest checkpoint before target
-static const rdsi_seek_header_t *scan_seek_table(rdsi_seek_table_t *seek, offset target) {
-    if (!seek || !seek->seek_data) return NULL;
-    offset low, high;
-    low = 0;
-    high = seek->n_seek_rows;
-    if (high == 0) return NULL;
-    rdsi_seek_header_t *hdr;
-    // binary search through available checkpoints for
-    // latest one before target
-    while (low + 1 < high) {
-        SEEK_PT_HEADER(seek, (low + high)/2, hdr);
-        if (hdr->raw_offset <= target) low =  (low + high)/2;
-        else high = (low + high)/2;
-    }
-    SEEK_PT_HEADER(seek, (low + high)/2, hdr);
-    // we didn't find one
-    if (hdr->raw_offset > target) return NULL;
-    return (const rdsi_seek_header_t *)hdr;
+const rdsi_seek_header_t *scan_seek_table(rdsi_seek_table_t *seek, offset target) {
+    offset row_idx = scan_seek_table_idx(seek, target);
+    if (row_idx == UINT64_MAX) return NULL;
+    return (const rdsi_seek_header_t *)(seek->seek_data + row_idx * seek->seek_row_bytes);
 }
 
 static rdsi_return_t bz2_seek_comp_pos(rdsi_block_stream_t *base, const rdsi_seek_header_t *hdr) {

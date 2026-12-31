@@ -4,12 +4,6 @@
 #include <stdint.h>
 #include <sys/stat.h>
 
-#define RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, call, ...) do { \
-    (tmppos) = (stream)->position(stream); \
-    rdsi_return_t _rc = (call); \
-    if (_rc != RDSI_SUCCESS) return rdsi_failf((tmppos), (index), _rc, __VA_ARGS__); \
-} while (0)
-
 static const rdsi_elt_row_t RDSI_EMPTY_ELT_ROW = {
     .start_voffset = UINT64_MAX,
     .body_end_voffset   = UINT64_MAX,
@@ -37,7 +31,6 @@ static rdsi_return_t ref_event_add(rdsi_index_t *index, offset voffset, uint32_t
 static rdsi_return_t ref_row_add(rdsi_index_t *index, rdsi_ref_row_t *new_row, uint32_t *ref_idx_out);
 static rdsi_return_t elt_reserve_rows(rdsi_index_t *index, uint64_t nrows, uint32_t curstart, uint32_t *start_idx_out);
 static rdsi_return_t elt_row_add(rdsi_index_t *index, rdsi_elt_row_t *newrow, uint32_t idx);
-static rdsi_return_t rdsi_failf(offset fail_voffset, rdsi_index_t *index, rdsi_return_t code, const char *fmt, ...);
 static rdsi_return_t read_row_attribs(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx, bool skip, bool register_names, rdsi_elt_row_t *row);
 static rdsi_return_t read_attribs(rdsi_input_t *stream, rdsi_index_t *index, bool capture_names, uint32_t *name_idx_out, bool index_attrs, uint32_t parent_idx, uint32_t *first_attr_idx_out, uint32_t *n_attrs_out);
 static rdsi_return_t read_rdata_root(rdsi_input_t *stream, rdsi_index_t *index, uint32_t root_idx);
@@ -318,6 +311,10 @@ rdsi_index_t *build_rdsi_index(rdsi_input_t *stream) {
     }
     index->seek_table.seek_mode = stream->mode;
     index->seek_table.seek_row_bytes = (offset)seek_size;
+    // always raw scanning for these because they're in memory not in the rds file
+    index->strsxp_lookup = (rdsi_strsxp_lookup_t){
+        (rdsi_seek_table_t){raw, sizeof(strsxp_lookup_t), 0, 0, NULL},
+        (rdsi_seek_table_t){raw, sizeof(charsxp_lookup_t), 0, 0, NULL}};
     if (stream->mode == zran) {
       zran_stream_t *zstream = (zran_stream_t *)stream->stream;
       zstream->seek_table = &index->seek_table;
@@ -377,6 +374,8 @@ void free_rdsi_index(rdsi_index_t *index) {
     free(index->ref_cache.nbytes);
     rdsi_pool_free(&index->ref_cache.pool);
     free(index->seek_table.seek_data);
+    free(index->strsxp_lookup.strsxp_registry.seek_data);
+    free(index->strsxp_lookup.charsxp_chkpts.seek_data);
     free(index->header.encod_str);
     free(index->header.raw_header);
     free(index->filename);
@@ -899,7 +898,8 @@ static rdsi_return_t consume_instringvec(rdsi_input_t *stream, rdsi_index_t *ind
     }
     // skip any remaining strings (ie CHARSXP items, not useful to store in index)
     for (int32_t i = loop_start; i < n_strings; i++) {
-        RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true), "Read failure - InStringVec element");
+        RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true),
+                             "Read failure - InStringVec element %d", i);
     }
     uint32_t ref_idx = RDSI_NO_IDX;
     RDSI_LOG_RET_ON_ERR(tmppos, stream, index, ref_row_add(index, &new_ref, &ref_idx), "Index Failure - InStringVec ref");
@@ -1039,14 +1039,14 @@ static rdsi_return_t consume_atomic_vec(rdsi_input_t *stream, rdsi_index_t *inde
 
 static rdsi_return_t consume_container_vec(rdsi_input_t *stream, rdsi_index_t *index, uint32_t row_idx,
                               bool skip, rdsi_elt_row_t *new_row) {
-    rdsi_return_t failure;
     offset tmppos;
     int32_t type = RDS_SXPTYPE(new_row->packed_flags);
     R_xlen_t length;
     bool index_kids = (!skip && type != STRSXP);
     bool register_names;
     // read_r_xlen_t handles the 32 or 64 bit switch
-    RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_r_xlen_t(stream, index, &length), "Read Failure - STRSXP x_len_t length");
+    RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, read_r_xlen_t(stream, index, &length),
+                         "Read Failure - SEXPTYPE %d x_len_t length", (int)type);
     new_row->length = (int64_t) length;
     register_names = index_kids && length > 0 && length <= INTERN_NAMES_CUTOFF;
 
@@ -1056,19 +1056,23 @@ static rdsi_return_t consume_container_vec(rdsi_input_t *stream, rdsi_index_t *i
             tmppos = stream->position(stream);
             if (length >= (R_xlen_t) UINT32_MAX)
                 return rdsi_ok_or_fail(tmppos, index, RDSI_UNSUPPORTED_ERR, "Indexing Failure - container length exceeds 32-bit elt index limit");
-            RDSI_LOG_RET_ON_ERR(tmppos, stream, index, elt_reserve_rows(index, (uint64_t) length, RDSI_NO_IDX, &first_kid_idx), "Indexing Failure - failed to reserve child elt rows");
+            RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, elt_reserve_rows(index, (uint64_t) length, RDSI_NO_IDX, &first_kid_idx),
+                                 "Indexing Failure - failed to reserve %llu child elt rows", (unsigned long long) length);
             new_row->first_elt_idx = first_kid_idx;
             new_row->n_kids = (uint32_t) length;
         }
         if (type == STRSXP) {
+            strsxp_lookup_t strsxp_reg_row;
+            strsxp_reg_row.pos_in_strsxp = index->strsxp_lookup.charsxp_chkpts.n_seek_rows;
+            strsxp_reg_row.voffset = new_row->start_voffset;
+            RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, append_seek_row(&index->strsxp_lookup.strsxp_registry, &strsxp_reg_row, sizeof(strsxp_lookup_t)), 
+                "Failed to register STRSXP for CHARSXP checkpoint recording");
             RDSI_LOG_RET_ON_ERR(tmppos, stream, index, consume_strsxp(stream, index, length), "Read Failure - STRSXP elements");
         } else {
             for (R_xlen_t i = 0; i < length; i++) {
-                tmppos = stream->position(stream);
-                failure = read_item(stream, index, index_kids ? first_kid_idx + (uint32_t) i : RDSI_NO_IDX, row_idx, !index_kids);
-                if (failure) {
-                    return rdsi_failf(tmppos, index, failure, "Read failed - element %llu of SEXPTYPE %d", (unsigned long long) i, (int)type);
-                }
+                RDSI_LOGF_RET_ON_ERR(tmppos, stream, index,
+                                     read_item(stream, index, index_kids ? first_kid_idx + (uint32_t) i : RDSI_NO_IDX, row_idx, !index_kids),
+                                     "Read failed - element %llu of SEXPTYPE %d", (unsigned long long) i, (int)type);
             }
         }
     }
@@ -1266,7 +1270,7 @@ static rdsi_return_t read_strsxp_into_table(rdsi_input_t *stream, rdsi_index_t *
     return RDSI_SUCCESS;
 }
 
-static rdsi_return_t rdsi_failf(offset fail_voffset, rdsi_index_t *index, rdsi_return_t code, const char *fmt, ...) {
+rdsi_return_t rdsi_failf(offset fail_voffset, rdsi_index_t *index, rdsi_return_t code, const char *fmt, ...) {
     if (code == RDSI_SUCCESS || index->first_error.err_code != RDSI_SUCCESS) {
         return code;
     }
@@ -1615,10 +1619,12 @@ static rdsi_return_t consume_bc1( rdsi_input_t *stream, rdsi_index_t *index) {
     RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_i32(stream, &nconst), "Read Failure - Bytecode constant pool length");
     if (nconst < 0) return rdsi_ok_or_fail(tmppos, index, RDSI_FORMAT_ERR, "Read Failure - Bytecode constant pool length is negative");
     for (int32_t i = 0; i < nconst; i++) {
-        RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_i32(stream, &ctype), "Read Failure - constant pool type");
+        RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, read_i32(stream, &ctype),
+                             "Read Failure - constant pool[%d] type", i);
         switch (ctype) {
             case BCODESXP:
-                RDSI_LOG_RET_ON_ERR(tmppos, stream, index, consume_bc1(stream, index), "Read Failure - constant pool BCODESXP");
+                RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, consume_bc1(stream, index),
+                                     "Read Failure - constant pool[%d] BCODESXP", i);
                 break;
             case LANGSXP:
             case LISTSXP:
@@ -1626,10 +1632,12 @@ static rdsi_return_t consume_bc1( rdsi_input_t *stream, rdsi_index_t *index) {
             case BCREPREF:
             case ATTRLANGSXP:
             case ATTRLISTSXP:
-                RDSI_LOG_RET_ON_ERR(tmppos, stream, index, consume_bclang(stream, index, ctype), "Read Failure - constant pool LANGSXP");
+                RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, consume_bclang(stream, index, ctype),
+                                     "Read Failure - constant pool[%d] type %d", i, ctype);
                 break;
             default:
-                RDSI_LOG_RET_ON_ERR(tmppos, stream, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true), "Read Failure - constant pool value");
+                RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, read_item(stream, index, RDSI_NO_IDX, RDSI_NO_IDX, true),
+                                     "Read Failure - constant pool[%d] value (type %d)", i, ctype);
                 break;
         }
     }
@@ -1698,11 +1706,18 @@ static rdsi_return_t consume_strsxp(rdsi_input_t *stream, rdsi_index_t *index, R
                 if (max_safe < want) want = max_safe;
             }
             offset tmppos;
-            RDSI_LOG_RET_ON_ERR(tmppos, stream, index, stream->read(stream, buf + avail, (uint64_t)want), "Read Failure - CHARSXP header");
+            RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, stream->read(stream, buf + avail, (uint64_t)want),
+                                 "Read Failure - STRSXP[%llu] CHARSXP header", (unsigned long long) i);
             avail += want;
         }
 
         offset elt_voff = stream->position(stream) - (offset)avail;
+        if (i % STRSXP_CHKPT_STRIDE == 0) {
+            offset tmppos;
+            charsxp_lookup_t chk_row = { .pos_in_string = (offset)i, .voffset = elt_voff };
+            RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, append_seek_row(&index->strsxp_lookup.charsxp_chkpts, &chk_row, sizeof(charsxp_lookup_t)),
+                                 "Failed to record CHARSXP checkpoint at index %lu", (unsigned long) i);
+        }
         uint32_t cflags;
         int32_t nbytes;
         if (is_xdr) {
@@ -1731,10 +1746,13 @@ static rdsi_return_t consume_strsxp(rdsi_input_t *stream, rdsi_index_t *index, R
                 pos = 0;
                 avail = 0;
                 offset tmppos;
-                RDSI_LOG_RET_ON_ERR(tmppos, stream, index, stream->skip(stream, rem_skip), "Read Failure - CHARSXP payload");
+                RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, stream->skip(stream, rem_skip),
+                                     "Read Failure - STRSXP[%llu] CHARSXP payload (%llu bytes)",
+                                     (unsigned long long) i, (unsigned long long) rem_skip);
             }
         }
     }
+ 
     return RDSI_SUCCESS;
 }
 
@@ -2429,6 +2447,29 @@ rdsi_return_t rdsi_validate_index(const rdsi_index_t *index, offset max_voffset,
         } else if (cl->str_nbytes > 0) {
             VAL_FAIL("class[%u] has UINT64_MAX offset with positive len %" PRId32,
                      i, cl->str_nbytes);
+        }
+    }
+
+    const rdsi_seek_table_t *sreg = &index->strsxp_lookup.strsxp_registry;
+    const rdsi_seek_table_t *schk = &index->strsxp_lookup.charsxp_chkpts;
+    if ((sreg->n_seek_rows > 0 && (!sreg->seek_data || sreg->seek_row_bytes != sizeof(strsxp_lookup_t))) ||
+        (schk->n_seek_rows > 0 && (!schk->seek_data || schk->seek_row_bytes != sizeof(charsxp_lookup_t)))) {
+        VAL_FAIL("invalid strsxp_lookup table metadata");
+    }
+    const strsxp_lookup_t *sreg_rows = (const strsxp_lookup_t *)sreg->seek_data;
+    for (offset i = 0; i < sreg->n_seek_rows; i++) {
+        if (sreg_rows[i].voffset >= max_voffset || sreg_rows[i].pos_in_strsxp > schk->n_seek_rows) {
+            VAL_FAIL("strsxp_registry[%" PRIu64 "] out of bounds", i);
+        }
+        if (i > 0 && (sreg_rows[i].voffset <= sreg_rows[i - 1].voffset ||
+                      sreg_rows[i].pos_in_strsxp < sreg_rows[i - 1].pos_in_strsxp)) {
+            VAL_FAIL("strsxp_registry[%" PRIu64 "] not sorted", i);
+        }
+    }
+    const charsxp_lookup_t *schk_rows = (const charsxp_lookup_t *)schk->seek_data;
+    for (offset i = 0; i < schk->n_seek_rows; i++) {
+        if (schk_rows[i].voffset >= max_voffset) {
+            VAL_FAIL("charsxp_chkpts[%" PRIu64 "] voffset out of bounds", i);
         }
     }
 

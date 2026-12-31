@@ -84,6 +84,19 @@ static int compare_indexes(const rdsi_index_t *a, const rdsi_index_t *b, char *e
         snprintf(err, err_sz, "seek_table mismatch");
         return 1;
     }
+    const rdsi_seek_table_t *a_st[2] = { &a->strsxp_lookup.strsxp_registry, &a->strsxp_lookup.charsxp_chkpts };
+    const rdsi_seek_table_t *b_st[2] = { &b->strsxp_lookup.strsxp_registry, &b->strsxp_lookup.charsxp_chkpts };
+    for (int k = 0; k < 2; k++) {
+        if (a_st[k]->seek_mode != b_st[k]->seek_mode ||
+            a_st[k]->seek_row_bytes != b_st[k]->seek_row_bytes ||
+            a_st[k]->n_seek_rows != b_st[k]->n_seek_rows ||
+            (a_st[k]->n_seek_rows > 0 && a_st[k]->seek_row_bytes > 0 &&
+             memcmp(a_st[k]->seek_data, b_st[k]->seek_data,
+                    (size_t)a_st[k]->n_seek_rows * (size_t)a_st[k]->seek_row_bytes) != 0)) {
+            snprintf(err, err_sz, "strsxp_lookup[%d] mismatch", k);
+            return 1;
+        }
+    }
     if ((a->filename == NULL) != (b->filename == NULL) ||
         (a->filename && strcmp(a->filename, b->filename) != 0)) {
         snprintf(err, err_sz, "filename mismatch");

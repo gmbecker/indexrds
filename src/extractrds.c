@@ -635,10 +635,40 @@ rdsi_return_t string_elt_seek(rdsi_index_t *index, rdsi_input_t *stream, uint32_
   if (!out) return RDSI_FORMAT_ERR;
   rdsi_elt_row_t strrow = index->elt_table.elt_table[elt_idx];
   if (RDS_SXPTYPE(strrow.packed_flags) != STRSXP) return RDSI_INTERNAL_ERR;
-  RDSI_RET_ON_ERR(stream->seek(stream, rdsi_vector_payload_start(strrow)));
-  offset pos_in_char = 0;
 
-  for (offset i = 0; i < str_pos; i++) {
+  offset seek_voff = rdsi_vector_payload_start(strrow);
+  offset start_i = 0;
+
+  const rdsi_seek_table_t *reg = &index->strsxp_lookup.strsxp_registry;
+  const rdsi_seek_table_t *chkpts = &index->strsxp_lookup.charsxp_chkpts;
+  offset strsxp_lookup_idx = scan_seek_table_idx(reg, strrow.start_voffset);
+  if (strsxp_lookup_idx != UINT64_MAX) {
+    const strsxp_lookup_t *reg_rows = (const strsxp_lookup_t *)reg->seek_data;
+    strsxp_lookup_t parent_lookup = reg_rows[strsxp_lookup_idx];
+    if (parent_lookup.voffset == strrow.start_voffset) {
+      offset next_chkpt = (strsxp_lookup_idx + 1 < reg->n_seek_rows)
+                              ? reg_rows[strsxp_lookup_idx + 1].pos_in_strsxp
+                              : chkpts->n_seek_rows;
+      if (next_chkpt > parent_lookup.pos_in_strsxp) {
+        const rdsi_seek_table_t tmpseek = {
+            .seek_data = chkpts->seek_data + parent_lookup.pos_in_strsxp * chkpts->seek_row_bytes,
+            .seek_row_bytes = chkpts->seek_row_bytes,
+            .n_seek_rows = next_chkpt - parent_lookup.pos_in_strsxp
+        };
+        offset charsxp_chkpt_idx = scan_seek_table_idx(&tmpseek, str_pos);
+        if (charsxp_chkpt_idx != UINT64_MAX) {
+          charsxp_lookup_t charsxp_chkpt = ((const charsxp_lookup_t *)tmpseek.seek_data)[charsxp_chkpt_idx];
+          if (charsxp_chkpt.pos_in_string > str_pos) return RDSI_INTERNAL_ERR;
+          seek_voff = charsxp_chkpt.voffset;
+          start_i = charsxp_chkpt.pos_in_string;
+        }
+      }
+    }
+  }
+
+  RDSI_RET_ON_ERR(stream->seek(stream, seek_voff));
+  offset pos_in_char = 0;
+  for (offset i = start_i; i < str_pos; i++) {
     RDSI_RET_ON_ERR(handle_one_charsxp(stream, strrow, &pos_in_char));
   }
   *out = stream->position(stream);

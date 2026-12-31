@@ -146,6 +146,7 @@ typedef enum {
 // LOG - capture stream position in posvar before evaluating    //
 //        expr and on error, log error in index->first_error if //
 //        it's currently empty.                                 //
+// LOGF - as LOG, with printf-style format string + varargs.    //
 //                                                              //
 // Macro names can be read as sentences of the above tokens     //
 // and the behaviors occur in token order (left to right).      //
@@ -167,6 +168,13 @@ typedef enum {
     (posvar) = (strm)->position(strm); \
     rdsi_return_t _rdsi_err = rdsi_ok_or_fail((posvar), (idx), (expr), (msg)); \
     if (_rdsi_err != RDSI_SUCCESS) { return _rdsi_err; } \
+} while (0)
+
+// as RDSI_LOG_RET_ON_ERR, with printf-style format string + varargs.
+#define RDSI_LOGF_RET_ON_ERR(posvar, strm, idx, expr, ...) do { \
+    (posvar) = (strm)->position(strm); \
+    rdsi_return_t _rdsi_err = (expr); \
+    if (_rdsi_err != RDSI_SUCCESS) { return rdsi_failf((posvar), (idx), _rdsi_err, __VA_ARGS__); } \
 } while (0)
 
 // given ptr and fail (rdsi_return_t var name or value),
@@ -196,6 +204,10 @@ const char *rdsi_strerror(rdsi_return_t errcode);
 // --- Types, Enums & Structs ---
 // (Fixed buffer-size constants required by struct member array dimensions
 //  are kept immediately above the structs that use them.)
+
+// we record a seek checkpoint every STRSXP_CHKPT_STRIDE elements
+// of STRSXPs during indexing, minimum of 1 chkpt per SEXP
+#define STRSXP_CHKPT_STRIDE 10000
 
 typedef uint64_t offset;
 
@@ -378,6 +390,24 @@ typedef struct {
     rdsi_string_pool_t pool;
 } rdsi_ref_cache_t;
 
+// these are the same but its a nighmare to do the field tracking
+// accross the two different cases (strsxp lookup against voffset -> array idx,
+// charsxp lookup against pos -> voffset)
+typedef struct {
+    offset voffset;
+    offset pos_in_strsxp;
+} strsxp_lookup_t;
+
+typedef struct {
+    offset pos_in_string;
+    offset voffset;
+} charsxp_lookup_t;
+
+typedef struct {
+    rdsi_seek_table_t strsxp_registry;
+    rdsi_seek_table_t charsxp_chkpts;
+} rdsi_strsxp_lookup_t;
+
 typedef struct rdsi_index {
     rdsi_header_t header;
     rdsi_seek_table_t seek_table;
@@ -393,6 +423,7 @@ typedef struct rdsi_index {
     char *filename; // target RDS/RDA file path
     string_hash_table_t string_hash_table;
     rdsi_ref_cache_t ref_cache; // in-memory lazy cache of small self-contained ref definitions
+    rdsi_strsxp_lookup_t strsxp_lookup;
 } rdsi_index_t;
 
 // --- Macros ---
@@ -469,6 +500,7 @@ static inline uint64_t decode_u64_be(const uint8_t b[8]) {
 // --- Forward Declarations ---
 
 // Errors & growable arrays
+rdsi_return_t rdsi_failf(offset fail_voffset, rdsi_index_t *index, rdsi_return_t code, const char *fmt, ...);
 rdsi_return_t rdsi_ok_or_fail(offset voffset, rdsi_index_t *index, rdsi_return_t code, const char *msg);
 // inflect is inflection point where it changes from doubling to x1.2
 void *rdsi_grow_array(void *array, uint64_t curused, uint64_t curmax,
@@ -911,6 +943,9 @@ rdsi_return_t seek_zran(void *rdsi_in, offset target);
 rdsi_return_t read_block_stream(void *rdsi_in, void *dest, offset nbytes);
 rdsi_return_t skip_block_stream(void *rdsi_in, offset n);
 rdsi_return_t seek_block_stream(void *rdsi_in, offset n);
+rdsi_return_t append_seek_row(rdsi_seek_table_t *st, const void *new_seek_dat, offset nbytes);
+offset scan_seek_table_idx(const rdsi_seek_table_t *seek, offset target);
+const rdsi_seek_header_t *scan_seek_table(rdsi_seek_table_t *seek, offset target);
 
 void bgzf_init_block_stream(bgzf_stream_t *bstream, FILE *fp);
 rdsi_return_t bgzf_writer_init(bgzf_writer_t *w, FILE *fp, int level);

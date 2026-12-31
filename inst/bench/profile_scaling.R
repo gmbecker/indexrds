@@ -136,6 +136,78 @@ case_targets <- function(case_id, idx) {
   stop("Unknown case_id: ", case_id)
 }
 
+inmem_targets <- function(case_id, x) {
+  if (case_id == "wide_df") {
+    n_rows <- nrow(x)
+    return(list(
+      subobjs = list(
+        front = function(o) o$patient_id,
+        mid   = function(o) o$lab_15,
+        back  = function(o) o$notes_code
+      ),
+      vec_slice = list(get = function(o) o$lab_15, len = n_rows),
+      str_slice = list(get = function(o) o$notes_code, len = n_rows),
+      df_slice  = list(get = function(o) o, len = n_rows)
+    ))
+  }
+  if (case_id == "s4_genomics") {
+    meta <- attr(x, "metadata")
+    n_genes <- as.integer(meta$n_genes)
+    n_samples <- as.integer(meta$n_samples)
+    return(list(
+      subobjs = list(
+        front = function(o) attr(o, "assays")$counts,
+        mid   = function(o) attr(o, "colData"),
+        back  = function(o) attr(o, "metadata")
+      ),
+      vec_slice = list(get = function(o) attr(o, "assays")$logcounts, len = n_genes * n_samples),
+      str_slice = NULL,
+      df_slice  = list(get = function(o) attr(o, "rowData"), len = n_genes)
+    ))
+  }
+  if (case_id == "lm_model") {
+    n_rows <- length(x$residuals)
+    return(list(
+      subobjs = list(
+        front = function(o) o$coefficients,
+        mid   = function(o) o$qr$qr,
+        back  = function(o) o$model$y
+      ),
+      vec_slice = list(get = function(o) o$residuals, len = n_rows),
+      str_slice = NULL,
+      df_slice  = list(get = function(o) o$model, len = n_rows)
+    ))
+  }
+  if (case_id == "sim_archive") {
+    nr <- length(x)
+    mid_i <- max(1L, nr %/% 2L)
+    return(list(
+      subobjs = list(
+        front = function(o) o[[1L]]$draws,
+        mid   = function(o) o[[mid_i]]$draws,
+        back  = function(o) o[[nr]]$draws
+      ),
+      vec_slice = list(get = function(o) o[[mid_i]]$draws, len = length(x[[mid_i]]$draws)),
+      str_slice = NULL,
+      df_slice  = NULL
+    ))
+  }
+  if (case_id == "string_heavy") {
+    n_rec <- as.integer(x$summary$n_records)
+    return(list(
+      subobjs = list(
+        front = function(o) o$barcodes,
+        mid   = function(o) o$scores,
+        back  = function(o) o$metadata
+      ),
+      vec_slice = list(get = function(o) o$scores, len = n_rec),
+      str_slice = list(get = function(o) o$barcodes, len = n_rec),
+      df_slice  = NULL
+    ))
+  }
+  stop("Unknown case_id: ", case_id)
+}
+
 ## -------------------------------------------------------------------------
 ## Isolated subprocess worker mode (--worker) for peak RSS + cold timings
 ## -------------------------------------------------------------------------
@@ -269,11 +341,14 @@ append_tsv(meta_row, meta_tsv)
 ## Load already-completed keys for resumability
 done_cells <- character(0)
 done_index_only <- character(0)
+done_inmem <- character(0)
 if (file.exists(timings_tsv) && file.info(timings_tsv)$size > 0) {
   prev <- read.table(timings_tsv, header = TRUE, sep = "\t", comment.char = "#", stringsAsFactors = FALSE)
   done_cells <- unique(paste(prev$case, sprintf("%.2f", as.numeric(prev$scale)), prev$format, sep = "|"))
   prev_idx <- prev[prev$format == "index_only", , drop = FALSE]
   done_index_only <- unique(paste(prev_idx$case, sprintf("%.2f", as.numeric(prev_idx$scale)), sep = "|"))
+  prev_im <- prev[prev$format == "in_memory", , drop = FALSE]
+  done_inmem <- unique(paste(prev_im$case, sprintf("%.2f", as.numeric(prev_im$scale)), sep = "|"))
 }
 
 done_fixtures <- character(0)
@@ -436,6 +511,117 @@ for (scale_str in scale_strs) {
 
       append_tsv(do.call(rbind, idx_rows), timings_tsv)
       done_index_only <- c(done_index_only, idx_key)
+    }
+
+    ## Once per (case, scale): in-memory base-R baseline ops
+    if (!(idx_key %in% done_inmem)) {
+      im_t0 <- proc.time()[["elapsed"]]
+      cat(sprintf("=== [in-memory] %s scale=%s (raw=%.1f MB) [total %s] ===\n",
+                  cid, scale_str, uncomp_bytes / (1024^2),
+                  format_dur(im_t0 - run_t0)))
+      flush.console()
+      x <- readRDS(raw_path)
+      tgts <- inmem_targets(cid, x)
+      im_rows <- list()
+
+      for (r in seq_len(n_reps)) {
+        t0 <- proc.time()[["elapsed"]]
+        res <- cases[[cid]]$base_obj(x)
+        im_rows[[length(im_rows) + 1L]] <- make_row(
+          cid, scale_num, "in_memory", "workflow_inmem", rep = r,
+          elapsed_s = proc.time()[["elapsed"]] - t0
+        )
+
+        t0 <- proc.time()[["elapsed"]]
+        capture.output(utils::str(x, max.level = 0L))
+        im_rows[[length(im_rows) + 1L]] <- make_row(
+          cid, scale_num, "in_memory", "inspect_d0", rep = r,
+          elapsed_s = proc.time()[["elapsed"]] - t0
+        )
+
+        t0 <- proc.time()[["elapsed"]]
+        capture.output(utils::str(x, max.level = 3L))
+        im_rows[[length(im_rows) + 1L]] <- make_row(
+          cid, scale_num, "in_memory", "inspect_d3", rep = r,
+          elapsed_s = proc.time()[["elapsed"]] - t0
+        )
+      }
+
+      for (pos in names(tgts$subobjs)) {
+        fn <- tgts$subobjs[[pos]]
+        t_bytes <- NA_real_
+        tkey <- paste("subobj", pos, sep = "|")
+        for (r in seq_len(n_reps)) {
+          t0 <- proc.time()[["elapsed"]]
+          val <- fn(x)
+          dt <- proc.time()[["elapsed"]] - t0
+          if (r == 1L) t_bytes <- get_target_bytes(tkey, val)
+          im_rows[[length(im_rows) + 1L]] <- make_row(
+            cid, scale_num, "in_memory", "extract_subobj", position = pos, rep = r,
+            elapsed_s = dt, target_bytes = t_bytes
+          )
+        }
+      }
+
+      im_slice_specs <- list(
+        extract_vec_slice = tgts$vec_slice,
+        extract_str_slice = tgts$str_slice
+      )
+      for (sop in names(im_slice_specs)) {
+        sp <- im_slice_specs[[sop]]
+        if (is.null(sp)) next
+        for (w_req in c(100L, 10000L)) {
+          pos_list <- slice_positions(sp$len, w_req)
+          if (is.null(pos_list)) next
+          for (pos in names(pos_list)) {
+            ps <- pos_list[[pos]]
+            t_bytes <- NA_real_
+            tkey <- paste(sop, pos, ps$n, sep = "|")
+            for (r in seq_len(n_reps)) {
+              t0 <- proc.time()[["elapsed"]]
+              v <- sp$get(x)
+              val <- v[seq.int(ps$start, length.out = ps$n)]
+              dt <- proc.time()[["elapsed"]] - t0
+              if (r == 1L) t_bytes <- get_target_bytes(tkey, val)
+              im_rows[[length(im_rows) + 1L]] <- make_row(
+                cid, scale_num, "in_memory", sop, position = pos,
+                slice_n = ps$n, slice_start = ps$start, rep = r,
+                elapsed_s = dt, target_bytes = t_bytes
+              )
+            }
+          }
+        }
+      }
+
+      if (!is.null(tgts$df_slice)) {
+        sp <- tgts$df_slice
+        for (w_req in c(100L, 10000L)) {
+          pos_list <- slice_positions(sp$len, w_req)
+          if (is.null(pos_list)) next
+          for (pos in names(pos_list)) {
+            ps <- pos_list[[pos]]
+            t_bytes <- NA_real_
+            tkey <- paste("df_slice", pos, ps$n, sep = "|")
+            for (r in seq_len(n_reps)) {
+              t0 <- proc.time()[["elapsed"]]
+              df_obj <- sp$get(x)
+              val <- df_obj[seq.int(ps$start, length.out = ps$n), , drop = FALSE]
+              dt <- proc.time()[["elapsed"]] - t0
+              if (r == 1L) t_bytes <- get_target_bytes(tkey, val)
+              im_rows[[length(im_rows) + 1L]] <- make_row(
+                cid, scale_num, "in_memory", "extract_df_slice", position = pos,
+                slice_n = ps$n, slice_start = ps$start, rep = r,
+                elapsed_s = dt, target_bytes = t_bytes
+              )
+            }
+          }
+        }
+      }
+
+      append_tsv(do.call(rbind, im_rows), timings_tsv)
+      done_inmem <- c(done_inmem, idx_key)
+      rm(x)
+      gc(FALSE)
     }
 
     ## Per-format profiling

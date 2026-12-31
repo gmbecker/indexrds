@@ -322,3 +322,99 @@ with_temp_file(".rds", function(f_main) {
   expect_error(rdsi_extract_df_slice(idx, "/df_auto", 1L, 0L))
   expect_error(rdsi_extract_df_slice(idx, "/df_auto", 1L, 2L, keep_attrs = "bogus"))
 })
+
+## Comprehensive STRSXP seek-registry & checkpoint battery (short, empty, exact-stride,
+## multi-checkpoint, "", NA_character_, UTF-8, >32KB strings, vector @names, skipped ENVSXP,
+## and .rdsi save/load round-trip across codecs).
+local({
+  env_with_str <- new.env(parent = emptyenv())
+  env_with_str$hidden_big <- sprintf("env_%05d", seq_len(12000L))
+
+  s_mixed <- c("", NA_character_, "ascii", "caf\u00e9", "\U0001f600", "")
+  s_9999  <- sprintf("n9999_%05d", seq_len(9999L))
+  s_10000 <- sprintf("n10k_%05d", seq_len(10000L))
+  s_10001 <- sprintf("n10k1_%05d", seq_len(10001L))
+  s_all_empty <- rep("", 12000L)
+  s_all_na    <- rep(NA_character_, 12000L)
+  s_big <- sprintf("elt_%05d", seq_len(25005L))
+  ## >32KB string right before 10000 exercises consume_strsxp() rem_skip across a checkpoint
+  s_big[9999L] <- paste(rep("LONGSTR_", 5000L), collapse = "")
+  s_big[c(10000L, 10001L, 20000L, 20001L, 25005L)] <-
+    c("", NA_character_, "caf\u00e9_20k", "after_20k", "very_last")
+
+  long_named <- seq_len(12005L)
+  names(long_named) <- sprintf("nm_%05d", seq_len(12005L))
+  short_named <- setNames(as.list(seq_len(10L)), paste0("sn_", seq_len(10L)))
+
+  obj <- list(
+    empty       = character(0),
+    one_str     = "only",
+    one_empty   = "",
+    one_na      = NA_character_,
+    mixed       = s_mixed,
+    s_9999      = s_9999,
+    s_10000     = s_10000,
+    env_skip    = env_with_str,
+    s_10001     = s_10001,
+    all_empty   = s_all_empty,
+    all_na      = s_all_na,
+    big         = s_big,
+    long_named  = long_named,
+    short_named = short_named,
+    tail        = c("t1", "t2")
+  )
+
+  slice_checks <- list(
+    list(path = "/one_str",           orig = "only",                  starts = 1L,                                  n = 1L),
+    list(path = "/one_empty",         orig = "",                      starts = 1L,                                  n = 1L),
+    list(path = "/one_na",            orig = NA_character_,           starts = 1L,                                  n = 1L),
+    list(path = "/mixed",             orig = s_mixed,                 starts = c(1L, 2L, 4L, 6L),                   n = 1L),
+    list(path = "/mixed",             orig = s_mixed,                 starts = c(1L, 2L),                           n = 5L),
+    list(path = "/s_9999",            orig = s_9999,                  starts = c(1L, 5000L, 9995L),                 n = 5L),
+    list(path = "/s_10000",           orig = s_10000,                 starts = c(1L, 9996L, 10000L),                n = 1L),
+    list(path = "/s_10001",           orig = s_10001,                 starts = c(1L, 9999L, 10000L, 10001L),        n = 1L),
+    list(path = "/all_empty",         orig = s_all_empty,             starts = c(1L, 9999L, 10001L, 11996L),        n = 5L),
+    list(path = "/all_na",            orig = s_all_na,                starts = c(1L, 9999L, 10001L, 11996L),        n = 5L),
+    list(path = "/big",               orig = s_big,                   starts = c(1L, 9998L, 10000L, 10001L, 15000L, 20000L, 20001L, 24996L), n = 10L),
+    list(path = "/big",               orig = s_big,                   starts = 25005L,                              n = 1L),
+    list(path = "/long_named/@names", orig = names(long_named),       starts = c(1L, 9998L, 10001L, 12001L),        n = 5L),
+    list(path = "/short_named/@names",orig = names(short_named),      starts = c(1L, 5L, 10L),                      n = 1L),
+    list(path = "/tail",              orig = c("t1", "t2"),           starts = c(1L, 2L),                           n = 1L)
+  )
+
+  writers <- list(
+    raw     = function(x, f) saveRDS(x, f, compress = FALSE),
+    bgzf    = function(x, f) saveRDS_bgzf(x, f),
+    zran    = function(x, f) saveRDS(x, f, compress = "gzip"),
+    bzip2   = function(x, f) saveRDS(x, f, compress = "bzip2"),
+    blockxz = function(x, f) saveRDS_blockxz(x, f, block_size = 65536)
+  )
+
+  verify_index <- function(idx, tag) {
+    expect_identical(rdsi_extract_objs(idx, "/empty")[[1L]], character(0), info = paste(tag, "empty"))
+    expect_error(rdsi_extract_slice(idx, "/empty", 1L, 1L), info = paste(tag, "empty oob"))
+    for (chk in slice_checks) {
+      for (st in chk$starts) {
+        n_use <- min(chk$n, length(chk$orig) - st + 1L)
+        expect_identical(
+          rdsi_extract_slice(idx, chk$path, st, n_use)[[1L]],
+          chk$orig[seq.int(st, length.out = n_use)],
+          info = paste(tag, chk$path, "start", st, "n", n_use)
+        )
+      }
+    }
+  }
+
+  for (fmt in names(writers)) {
+    with_temp_file(".rds", function(f) {
+      writers[[fmt]](obj, f)
+      idx_mem <- indexRDS(f)
+      verify_index(idx_mem, paste(fmt, "mem"))
+      with_temp_file(".rdsi", function(idx_f) {
+        rdsi_save_index(idx_mem, idx_f)
+        idx_ld <- rdsi_load_index(f, idx_f)
+        verify_index(idx_ld, paste(fmt, "reloaded"))
+      })
+    })
+  }
+})

@@ -92,6 +92,8 @@ rdsi_return_t write_rdsi_file(rdsi_index_t *index, FILE *fp) {
     RDSI_WRITE_ARRAY_FIELD(&index->class_table, name_table, extent.n_used, fp);
     RDSI_WRITE_ARRAY_FIELD(&index->string_pool, pool, pool_nbytes, fp);
     RDSI_RET_ON_ERR(write_seek_table(&index->seek_table, fp));
+    RDSI_RET_ON_ERR(write_seek_table(&index->strsxp_lookup.strsxp_registry, fp));
+    RDSI_RET_ON_ERR(write_seek_table(&index->strsxp_lookup.charsxp_chkpts, fp));
     return RDSI_SUCCESS;
 }
 
@@ -181,6 +183,8 @@ static rdsi_return_t read_rdsi_body(rdsi_index_t *index, FILE *fp) {
     index->string_pool.max_pool_nbytes = index->string_pool.pool_nbytes;
 
     RDSI_RET_ON_ERR(read_seek_table(&index->seek_table, fp));
+    RDSI_RET_ON_ERR(read_seek_table(&index->strsxp_lookup.strsxp_registry, fp));
+    RDSI_RET_ON_ERR(read_seek_table(&index->strsxp_lookup.charsxp_chkpts, fp));
     return RDSI_SUCCESS;
 }
 
