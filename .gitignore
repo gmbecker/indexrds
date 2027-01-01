@@ -8,9 +8,10 @@ src/*.o
 src/*.so
 src/*.dll
 
-# Benchmark generated RDS files
+# Benchmark generated RDS files and run logs
 bench_data/
 inst/bench/data/
+inst/bench/results/*.log
 
 # Editor / OS clutter
 .clangd

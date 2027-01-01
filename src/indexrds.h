@@ -890,6 +890,8 @@ typedef struct {
     bool in_block;
     bool need_stream_hdr;
     offset fp_offset;         // current FILE * byte position
+    lzma_index *file_index;   // lazily parsed .xz index for skip_block
+    bool index_probed;
     uint8_t inbuf[XZ_INBUF_SIZE];
     offset in_pos;
     offset in_nbytes;

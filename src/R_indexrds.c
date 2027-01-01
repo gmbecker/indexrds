@@ -175,17 +175,49 @@ static rdsi_index_t *rdsi_apply_sexp_rpath(SEXP indexsxp, SEXP rdsipathsxp,
 }
 
 typedef struct {
+  uint32_t orig_idx;
+  offset start_voffset;
+} rdsi_extract_order_t;
+
+typedef struct {
   rdsi_index_t *index;
   rdsi_matchset_t matches;
+  rdsi_extract_order_t *order;
   rdsi_input_t *stream;
   rdsi_extractor_t extractor;
   offset start;
   offset n_vec_elts;
 } rdsi_extract_ctx_t;
 
+static int cmp_extract_order(const void *a, const void *b) {
+  const rdsi_extract_order_t *oa = (const rdsi_extract_order_t *)a;
+  const rdsi_extract_order_t *ob = (const rdsi_extract_order_t *)b;
+  if (oa->start_voffset < ob->start_voffset) return -1;
+  if (oa->start_voffset > ob->start_voffset) return 1;
+  return (oa->orig_idx < ob->orig_idx) ? -1 : (oa->orig_idx > ob->orig_idx);
+}
+
+static void build_extract_order(rdsi_extract_ctx_t *ctx) {
+  uint32_t n = ctx->matches.elts.n_used;
+  ctx->order = (rdsi_extract_order_t *)malloc((size_t)n * sizeof(*ctx->order));
+  if (!ctx->order) {
+    Rf_error("Out of memory allocating extraction order");
+  }
+  for (uint32_t i = 0; i < n; i++) {
+    uint32_t elt_idx = ctx->matches.elt_idxs[i];
+    ctx->order[i].orig_idx = i;
+    ctx->order[i].start_voffset = ctx->index->elt_table.elt_table[elt_idx].start_voffset;
+  }
+  if (n > 1) {
+    qsort(ctx->order, (size_t)n, sizeof(*ctx->order), cmp_extract_order);
+  }
+}
+
 static void rdsi_extract_cleanup(void *data) {
   rdsi_extract_ctx_t *ctx = (rdsi_extract_ctx_t *)data;
   free_extractor(&ctx->extractor);
+  free(ctx->order);
+  ctx->order = NULL;
   free(ctx->matches.elt_idxs);
   ctx->matches.elt_idxs = NULL;
   if (ctx->stream) {
@@ -199,6 +231,7 @@ static SEXP extract_subobjs_body(void *data) {
   if (ctx->matches.elts.n_used == 0) {
     return Rf_allocVector(VECSXP, 0);
   }
+  build_extract_order(ctx);
   ctx->stream =
       create_rdsi_stream(ctx->index->filename, ctx->index->header.seek_mode, 0);
   if (!ctx->stream) {
@@ -207,17 +240,18 @@ static SEXP extract_subobjs_body(void *data) {
 
   SEXP ans = PROTECT(Rf_allocVector(VECSXP, ctx->matches.elts.n_used));
   struct R_inpstream_st rinpstream = {0};
-  for (uint32_t i = 0; i < ctx->matches.elts.n_used; i++) {
+  for (uint32_t k = 0; k < ctx->matches.elts.n_used; k++) {
+    uint32_t orig_idx = ctx->order[k].orig_idx;
     rdsi_return_t failure = init_extractor(
-        ctx->index, ctx->stream, (uint32_t)ctx->matches.elt_idxs[i],
+        ctx->index, ctx->stream, (uint32_t)ctx->matches.elt_idxs[orig_idx],
         &ctx->extractor);
     if (failure) {
-      Rf_error("init_extractor failed for match %u (rc=%d)", i, (int)failure);
+      Rf_error("init_extractor failed for match %u (rc=%d)", orig_idx, (int)failure);
     }
     R_InitInPStream(&rinpstream, (R_pstream_data_t)&ctx->extractor,
                     R_pstream_any_format, rdsi_inchar, rdsi_inbytes, NULL,
                     R_NilValue);
-    SET_VECTOR_ELT(ans, (R_xlen_t)i, R_Unserialize(&rinpstream));
+    SET_VECTOR_ELT(ans, (R_xlen_t)orig_idx, R_Unserialize(&rinpstream));
   }
   UNPROTECT(1);
   return ans;
@@ -351,6 +385,7 @@ static SEXP extract_slice_body(void *data) {
     }
   }
 
+  build_extract_order(ctx);
   ctx->stream =
       create_rdsi_stream(ctx->index->filename, ctx->index->header.seek_mode, 0);
   if (!ctx->stream) {
@@ -359,8 +394,9 @@ static SEXP extract_slice_body(void *data) {
 
   SEXP ans = PROTECT(Rf_allocVector(VECSXP, ctx->matches.elts.n_used));
   struct R_inpstream_st rinpstream = {0};
-  for (uint32_t i = 0; i < ctx->matches.elts.n_used; i++) {
-    offset elt_row_idx = ctx->matches.elt_idxs[i];
+  for (uint32_t k = 0; k < ctx->matches.elts.n_used; k++) {
+    uint32_t orig_idx = ctx->order[k].orig_idx;
+    offset elt_row_idx = ctx->matches.elt_idxs[orig_idx];
     rdsi_elt_row_t elt_row = ctx->index->elt_table.elt_table[elt_row_idx];
     int type = RDS_SXPTYPE(elt_row.packed_flags);
 
@@ -375,9 +411,9 @@ static SEXP extract_slice_body(void *data) {
       if (failure) {
         Rf_error("rdsi_extract_slice failed for match %u (element index "
                  "%llu, rc=%s)",
-                 i, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
+                 orig_idx, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
       }
-      SET_VECTOR_ELT(ans, (R_xlen_t)i, elt);
+      SET_VECTOR_ELT(ans, (R_xlen_t)orig_idx, elt);
       UNPROTECT(1);
     } else if (type == ALTREP_SXP) {
       rdsi_return_t failure = init_extractor(
@@ -385,15 +421,15 @@ static SEXP extract_slice_body(void *data) {
       if (failure) {
         Rf_error("rdsi_extract_slice failed for match %u (element index "
                  "%llu, rc=%s)",
-                 i, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
+                 orig_idx, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
       }
       R_InitInPStream(&rinpstream, (R_pstream_data_t)&ctx->extractor,
                       R_pstream_any_format, rdsi_inchar, rdsi_inbytes, NULL,
                       R_NilValue);
       SEXP full_altrep = PROTECT(R_Unserialize(&rinpstream));
       SEXP sliced =
-          slice_altrep_sexp(full_altrep, ctx->start, ctx->n_vec_elts, i);
-      SET_VECTOR_ELT(ans, (R_xlen_t)i, sliced);
+          slice_altrep_sexp(full_altrep, ctx->start, ctx->n_vec_elts, orig_idx);
+      SET_VECTOR_ELT(ans, (R_xlen_t)orig_idx, sliced);
       UNPROTECT(1);
     } else {
       rdsi_return_t failure = rdsi_extract_list_data(
@@ -402,12 +438,12 @@ static SEXP extract_slice_body(void *data) {
       if (failure) {
         Rf_error("rdsi_extract_slice failed for match %u (element index "
                  "%llu, rc=%s)",
-                 i, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
+                 orig_idx, (unsigned long long)elt_row_idx, rdsi_strerror(failure));
       }
       R_InitInPStream(&rinpstream, (R_pstream_data_t)&ctx->extractor,
                       R_pstream_any_format, rdsi_inchar, rdsi_inbytes, NULL,
                       R_NilValue);
-      SET_VECTOR_ELT(ans, (R_xlen_t)i, R_Unserialize(&rinpstream));
+      SET_VECTOR_ELT(ans, (R_xlen_t)orig_idx, R_Unserialize(&rinpstream));
     }
   }
   UNPROTECT(1);

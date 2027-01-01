@@ -410,6 +410,16 @@ local({
       writers[[fmt]](obj, f)
       idx_mem <- indexRDS(f)
       verify_index(idx_mem, paste(fmt, "mem"))
+      expect_identical(
+        rdsi_extract_objs(idx_mem, "/tail|/one_str|/mixed"),
+        list(obj$tail, obj$one_str, obj$mixed),
+        info = paste(fmt, "out-of-order | objs")
+      )
+      expect_identical(
+        rdsi_extract_slice(idx_mem, "/big|/s_10001|/s_9999", 5L, 3L),
+        list(s_big[5:7], s_10001[5:7], s_9999[5:7]),
+        info = paste(fmt, "out-of-order | slice")
+      )
       with_temp_file(".rdsi", function(idx_f) {
         rdsi_save_index(idx_mem, idx_f)
         idx_ld <- rdsi_load_index(f, idx_f)

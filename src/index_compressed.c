@@ -1037,12 +1037,170 @@ static rdsi_return_t xz_load_next_block(rdsi_block_stream_t *base) {
     return RDSI_SUCCESS;
 }
 
+static lzma_index *xz_parse_one_stream(FILE *fp, offset end_pos, offset padding,
+                                       offset *stream_nbytes_out) {
+    if (end_pos < (offset)(2u * LZMA_STREAM_HEADER_SIZE))
+        return NULL;
+
+    uint8_t hdr_buf[LZMA_STREAM_HEADER_SIZE];
+    lzma_stream_flags fflags, hflags;
+    if (RDSI_FSEEK(fp, (int64_t)(end_pos - LZMA_STREAM_HEADER_SIZE), SEEK_SET) != 0 ||
+        fread(hdr_buf, 1, sizeof(hdr_buf), fp) != sizeof(hdr_buf) ||
+        lzma_stream_footer_decode(&fflags, hdr_buf) != LZMA_OK ||
+        fflags.backward_size > end_pos - (offset)(2u * LZMA_STREAM_HEADER_SIZE)) {
+        return NULL;
+    }
+
+    offset idx_off = end_pos - LZMA_STREAM_HEADER_SIZE - fflags.backward_size;
+    if (RDSI_FSEEK(fp, (int64_t)idx_off, SEEK_SET) != 0)
+        return NULL;
+
+    lzma_stream strm = LZMA_STREAM_INIT;
+    lzma_index *idx = NULL;
+    if (lzma_index_decoder(&strm, &idx, UINT64_MAX) != LZMA_OK)
+        return NULL;
+
+    uint8_t buf[4096];
+    offset left = fflags.backward_size;
+    lzma_ret lret = LZMA_OK;
+    while (lret == LZMA_OK && left > 0) {
+        size_t want = (left < sizeof(buf)) ? (size_t)left : sizeof(buf);
+        if (fread(buf, 1, want, fp) != want) {
+            lret = LZMA_DATA_ERROR;
+            break;
+        }
+        left -= (offset)want;
+        strm.next_in = buf;
+        strm.avail_in = want;
+        lret = lzma_code(&strm, LZMA_RUN);
+    }
+    lzma_end(&strm);
+
+    offset stream_nbytes = (lret == LZMA_STREAM_END && left == 0)
+                               ? (offset)lzma_index_stream_size(idx)
+                               : 0;
+    if (stream_nbytes == 0 || stream_nbytes > end_pos ||
+        RDSI_FSEEK(fp, (int64_t)(end_pos - stream_nbytes), SEEK_SET) != 0 ||
+        fread(hdr_buf, 1, sizeof(hdr_buf), fp) != sizeof(hdr_buf) ||
+        lzma_stream_header_decode(&hflags, hdr_buf) != LZMA_OK ||
+        lzma_stream_flags_compare(&hflags, &fflags) != LZMA_OK ||
+        lzma_index_stream_flags(idx, &fflags) != LZMA_OK ||
+        lzma_index_stream_padding(idx, padding) != LZMA_OK) {
+        lzma_index_end(idx, NULL);
+        return NULL;
+    }
+
+    *stream_nbytes_out = stream_nbytes;
+    return idx;
+}
+
+static lzma_index *xz_parse_file_index(FILE *fp) {
+    if (RDSI_FSEEK(fp, 0, SEEK_END) != 0)
+        return NULL;
+    int64_t fsz = RDSI_FTELL(fp);
+    if (fsz < (int64_t)(2u * LZMA_STREAM_HEADER_SIZE))
+        return NULL;
+
+    offset pos = (offset)fsz;
+    lzma_index *combined = NULL;
+    while (pos > 0) {
+        offset padding = 0;
+        while (pos >= 4u) {
+            uint8_t pad[4];
+            if (RDSI_FSEEK(fp, (int64_t)(pos - 4u), SEEK_SET) != 0 ||
+                fread(pad, 1, 4, fp) != 4) {
+                lzma_index_end(combined, NULL);
+                return NULL;
+            }
+            if (pad[0] || pad[1] || pad[2] || pad[3])
+                break;
+            pos -= 4u;
+            padding += 4u;
+        }
+        if (pos == 0)
+            break;
+
+        offset stream_nbytes = 0;
+        lzma_index *one = xz_parse_one_stream(fp, pos, padding, &stream_nbytes);
+        if (!one || (combined && lzma_index_cat(one, combined, NULL) != LZMA_OK)) {
+            lzma_index_end(one, NULL);
+            lzma_index_end(combined, NULL);
+            return NULL;
+        }
+        combined = one;
+        pos -= stream_nbytes;
+    }
+    return combined;
+}
+
+static rdsi_return_t xz_skip_block(rdsi_block_stream_t *base) {
+    xz_stream_t *xz = (xz_stream_t *)base;
+    if (!xz->index_probed) {
+        xz->index_probed = true;
+        int64_t saved = RDSI_FTELL(base->fp);
+        if (saved >= 0) {
+            xz->file_index = xz_parse_file_index(base->fp);
+            if (RDSI_FSEEK(base->fp, saved, SEEK_SET) != 0) {
+                lzma_index_end(xz->file_index, NULL);
+                xz->file_index = NULL;
+                return RDSI_READ_ERR;
+            }
+        }
+    }
+    if (!xz->file_index || lzma_index_block_count(xz->file_index) <= 1u) {
+        return xz_load_next_block(base);
+    }
+
+    lzma_index_iter iter;
+    lzma_index_iter_init(&iter, xz->file_index);
+    if (lzma_index_iter_locate(&iter, base->next_raw_block)) {
+        return RDSI_READ_ERR;
+    }
+
+    offset raw_off   = (offset)iter.block.uncompressed_file_offset;
+    offset comp_off  = (offset)iter.block.compressed_file_offset;
+    offset raw_len   = (offset)iter.block.uncompressed_size;
+    offset comp_end  = comp_off + (offset)iter.block.total_size;
+    uint8_t check    = (uint8_t)iter.stream.flags->check;
+
+    if (!(xz->in_block && base->next_raw_block > raw_off)) {
+        if (raw_off != base->next_raw_block) {
+            return xz_load_next_block(base);
+        }
+        if (base->indexing && base->seek_table != NULL) {
+            rdsi_xz_point_t pt = { .hdr = { raw_off, comp_off }, .check = check };
+            RDSI_RET_ON_ERR(append_seek_row(base->seek_table, &pt, sizeof(pt)));
+        }
+    }
+
+    bool has_next = !lzma_index_iter_next(&iter, LZMA_INDEX_ITER_BLOCK);
+    offset next_comp = has_next ? (offset)iter.block.compressed_file_offset : comp_end;
+    if (RDSI_FSEEK(base->fp, (int64_t)next_comp, SEEK_SET) != 0)
+        return RDSI_READ_ERR;
+
+    xz->fp_offset       = next_comp;
+    xz->in_pos          = 0;
+    xz->in_nbytes       = 0;
+    xz->in_block        = false;
+    xz->need_stream_hdr = false;
+    if (has_next) {
+        xz->check = iter.stream.flags->check;
+    }
+
+    base->block_comp_start = comp_off;
+    base->block_raw_start  = raw_off;
+    base->next_raw_block   = raw_off + raw_len;
+    base->block_nbytes     = 0;
+    base->out_pos          = 0;
+    return RDSI_SUCCESS;
+}
+
 void xz_init_block_stream(xz_stream_t *xstream, FILE *fp) {
     xstream->base.fp              = fp;
     xstream->base.outbuf          = xstream->outbuf;
     xstream->base.indexing        = false;
     xstream->base.load_next_block = &xz_load_next_block;
-    xstream->base.skip_block      = NULL;
+    xstream->base.skip_block      = &xz_skip_block;
     xstream->base.seek_comp_pos   = &xz_seek_comp_pos;
     xstream->strm                 = (lzma_stream)LZMA_STREAM_INIT;
     memset(&xstream->block, 0, sizeof(xstream->block));
@@ -1050,6 +1208,8 @@ void xz_init_block_stream(xz_stream_t *xstream, FILE *fp) {
     xstream->in_block             = false;
     xstream->need_stream_hdr      = true;
     xstream->fp_offset            = 0;
+    xstream->file_index           = NULL;
+    xstream->index_probed         = false;
     xstream->in_pos               = 0;
     xstream->in_nbytes            = 0;
 }
@@ -1057,6 +1217,8 @@ void xz_init_block_stream(xz_stream_t *xstream, FILE *fp) {
 void xz_free_stream(xz_stream_t *xstream) {
     if (!xstream)
         return;
+    lzma_index_end(xstream->file_index, NULL);
+    xstream->file_index = NULL;
     lzma_end(&xstream->strm);
 }
 

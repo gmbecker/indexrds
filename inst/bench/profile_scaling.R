@@ -77,6 +77,7 @@ case_targets <- function(case_id, idx) {
       vec_slice = list(path = "/lab_15", len = n_rows),
       str_slice = list(path = "/notes_code", len = n_rows),
       df_slice  = list(path = "/", len = n_rows),
+      multi_or  = "/flag_04|/patient_id|/score_20|/arm|/lab_30|/site",
       easy_path = "/lab_15",
       hard_path = "//*[@@type = 'INTSXP'][@levels]/.."
     ))
@@ -90,6 +91,7 @@ case_targets <- function(case_id, idx) {
       vec_slice = list(path = "/@assays/logcounts", len = n_genes * n_samples),
       str_slice = NULL,
       df_slice  = list(path = "/@rowData", len = n_genes),
+      multi_or  = "/@metadata/n_samples|/@colData/sample_id|/@rowData/biotype|/@metadata/pipeline/aligner|/@colData/qc_pass|/@rowData/chr",
       easy_path = "/@metadata/pipeline/aligner",
       hard_path = "//@rowData/*[@levels]/.."
     ))
@@ -101,6 +103,7 @@ case_targets <- function(case_id, idx) {
       vec_slice = list(path = "/residuals", len = n_rows),
       str_slice = NULL,
       df_slice  = list(path = "/model", len = n_rows),
+      multi_or  = "/model/@names|/coefficients|/qr/pivot|/rank|/df.residual|/call",
       easy_path = "/qr/pivot",
       hard_path = "//*[@@type = 'REALSXP'][@names]/.."
     ))
@@ -110,6 +113,8 @@ case_targets <- function(case_id, idx) {
     nr <- length(nms)
     mid_nm <- nms[[max(1L, nr %/% 2L)]]
     mid_draws <- rdsi_extract_objs(idx, paste0("/", mid_nm, "/draws"))[[1L]]
+    alt_idxs <- unique(c(nr, 1L, max(1L, nr - 1L), min(nr, 2L),
+                         max(1L, nr - 2L), min(nr, 3L), max(1L, nr - 3L), min(nr, 4L)))
     return(list(
       subobjs   = c(front = paste0("/", nms[[1L]], "/draws"),
                     mid   = paste0("/", mid_nm, "/draws"),
@@ -117,6 +122,7 @@ case_targets <- function(case_id, idx) {
       vec_slice = list(path = paste0("/", mid_nm, "/draws"), len = length(mid_draws)),
       str_slice = NULL,
       df_slice  = NULL,
+      multi_or  = paste(sprintf("/%s/metrics", nms[alt_idxs]), collapse = "|"),
       easy_path = paste0("/", nms[[1L]], "/metrics/rmse"),
       hard_path = "//*[converged]/metrics/.."
     ))
@@ -129,6 +135,7 @@ case_targets <- function(case_id, idx) {
       vec_slice = list(path = "/scores", len = n_rec),
       str_slice = list(path = "/barcodes", len = n_rec),
       df_slice  = NULL,
+      multi_or  = "/metadata|/summary/quantiles|/scores|/metadata/schema_version",
       easy_path = "/summary/quantiles",
       hard_path = "//*[@@type = 'REALSXP'][@names]/.."
     ))
@@ -147,7 +154,8 @@ inmem_targets <- function(case_id, x) {
       ),
       vec_slice = list(get = function(o) o$lab_15, len = n_rows),
       str_slice = list(get = function(o) o$notes_code, len = n_rows),
-      df_slice  = list(get = function(o) o, len = n_rows)
+      df_slice  = list(get = function(o) o, len = n_rows),
+      multi_or  = function(o) list(o$flag_04, o$patient_id, o$score_20, o$arm, o$lab_30, o$site)
     ))
   }
   if (case_id == "s4_genomics") {
@@ -162,7 +170,10 @@ inmem_targets <- function(case_id, x) {
       ),
       vec_slice = list(get = function(o) attr(o, "assays")$logcounts, len = n_genes * n_samples),
       str_slice = NULL,
-      df_slice  = list(get = function(o) attr(o, "rowData"), len = n_genes)
+      df_slice  = list(get = function(o) attr(o, "rowData"), len = n_genes),
+      multi_or  = function(o) list(attr(o, "metadata")$n_samples, attr(o, "colData")$sample_id,
+                                   attr(o, "rowData")$biotype, attr(o, "metadata")$pipeline$aligner,
+                                   attr(o, "colData")$qc_pass, attr(o, "rowData")$chr)
     ))
   }
   if (case_id == "lm_model") {
@@ -175,12 +186,15 @@ inmem_targets <- function(case_id, x) {
       ),
       vec_slice = list(get = function(o) o$residuals, len = n_rows),
       str_slice = NULL,
-      df_slice  = list(get = function(o) o$model, len = n_rows)
+      df_slice  = list(get = function(o) o$model, len = n_rows),
+      multi_or  = function(o) list(names(o$model), o$coefficients, o$qr$pivot, o$rank, o$df.residual, o$call)
     ))
   }
   if (case_id == "sim_archive") {
     nr <- length(x)
     mid_i <- max(1L, nr %/% 2L)
+    alt_idxs <- unique(c(nr, 1L, max(1L, nr - 1L), min(nr, 2L),
+                         max(1L, nr - 2L), min(nr, 3L), max(1L, nr - 3L), min(nr, 4L)))
     return(list(
       subobjs = list(
         front = function(o) o[[1L]]$draws,
@@ -189,7 +203,8 @@ inmem_targets <- function(case_id, x) {
       ),
       vec_slice = list(get = function(o) o[[mid_i]]$draws, len = length(x[[mid_i]]$draws)),
       str_slice = NULL,
-      df_slice  = NULL
+      df_slice  = NULL,
+      multi_or  = function(o) lapply(alt_idxs, function(k) o[[k]]$metrics)
     ))
   }
   if (case_id == "string_heavy") {
@@ -202,7 +217,8 @@ inmem_targets <- function(case_id, x) {
       ),
       vec_slice = list(get = function(o) o$scores, len = n_rec),
       str_slice = list(get = function(o) o$barcodes, len = n_rec),
-      df_slice  = NULL
+      df_slice  = NULL,
+      multi_or  = function(o) list(o$metadata, o$summary$quantiles, o$scores, o$metadata$schema_version)
     ))
   }
   stop("Unknown case_id: ", case_id)
@@ -563,6 +579,20 @@ for (scale_str in scale_strs) {
         }
       }
 
+      if (!is.null(tgts$multi_or)) {
+        t_bytes <- NA_real_
+        for (r in seq_len(n_reps)) {
+          t0 <- proc.time()[["elapsed"]]
+          val <- tgts$multi_or(x)
+          dt <- proc.time()[["elapsed"]] - t0
+          if (r == 1L) t_bytes <- get_target_bytes("multi_or", val)
+          im_rows[[length(im_rows) + 1L]] <- make_row(
+            cid, scale_num, "in_memory", "extract_multi_or", rep = r,
+            elapsed_s = dt, target_bytes = t_bytes, n_matches = length(val)
+          )
+        }
+      }
+
       im_slice_specs <- list(
         extract_vec_slice = tgts$vec_slice,
         extract_str_slice = tgts$str_slice
@@ -805,6 +835,21 @@ for (scale_str in scale_strs) {
           cell_rows[[length(cell_rows) + 1L]] <- make_row(
             cid, scale_num, fmt, "extract_subobj", position = pos, rep = r,
             elapsed_s = dt, target_bytes = t_bytes
+          )
+        }
+      }
+
+      ## 3b. Out-of-order multi-match | extraction
+      if (!is.null(targets$multi_or)) {
+        t_bytes <- NA_real_
+        for (r in seq_len(cell_reps)) {
+          t0 <- proc.time()[["elapsed"]]
+          val <- rdsi_extract_objs(idx_mem, targets$multi_or)
+          dt <- proc.time()[["elapsed"]] - t0
+          if (r == 1L) t_bytes <- get_target_bytes("multi_or", val)
+          cell_rows[[length(cell_rows) + 1L]] <- make_row(
+            cid, scale_num, fmt, "extract_multi_or", rep = r,
+            elapsed_s = dt, target_bytes = t_bytes, n_matches = length(val)
           )
         }
       }

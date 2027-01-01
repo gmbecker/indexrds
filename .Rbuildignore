@@ -6,8 +6,10 @@
 ^src/src_tests$
 ^src/src_tests/
 ^AGENTS\.md$
+^RELEASE_CHECKLIST\.md$
 ^TECH_DEBT\.md$
 ^TODO\.md$
+^inst/bench/results/.*\.log$
 ^rda_indexing_plan\.md$
 ^rds_index_format\.md$
 ^possible_r_bugs\.md$

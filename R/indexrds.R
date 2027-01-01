@@ -560,23 +560,25 @@ rdsi_extract_slice <- function(index, rdsipath, start, n, keep_attrs = c("auto",
     ))
   }
 
-  mapply(
-    function(p, plt_flag) {
-      if (plt_flag) {
-        return(.slice_posixlt(index, p, start, n, keep_attrs))
-      }
-      val <- .Call(R_rdsi_extract_slice, index@index, p, start, n)[[1L]]
-      if (keep_attrs == "none") return(val)
-      .handle_slice_attrs(
-        val, index = index, rdsipath = p,
+  out <- vector("list", length(norm_paths))
+  reg_idx <- which(!is_plt)
+  if (length(reg_idx) > 0L) {
+    reg_paths <- norm_paths[reg_idx]
+    reg_vals <- .Call(
+      R_rdsi_extract_slice, index@index, paste(reg_paths, collapse = "|"), start, n
+    )
+    if (keep_attrs != "none") {
+      reg_vals <- .handle_slice_attrs_batch(
+        reg_vals, index = index, norm_paths = reg_paths,
         keep_attrs = keep_attrs, start = start, n = n
       )
-    },
-    norm_paths,
-    is_plt,
-    SIMPLIFY = FALSE,
-    USE.NAMES = FALSE
-  )
+    }
+    out[reg_idx] <- reg_vals
+  }
+  for (j in which(is_plt)) {
+    out[[j]] <- .slice_posixlt(index, norm_paths[j], start, n, keep_attrs)
+  }
+  out
 }
 
 path_to_sub_path <- function(rdsipath, names = "*", is_attr = FALSE) {
@@ -600,23 +602,12 @@ path_to_sub_path <- function(rdsipath, names = "*", is_attr = FALSE) {
   .Call(R_rdsi_extract_slice, index@index, rdsipath, start, n)[[1L]]
 }
 
-.slice_df_rownames <- function(index, rdsipath, start, n) {
-  stopifnot(length(rdsipath) == 1L && !is.na(rdsipath))
-  rn_path <- path_to_sub_path(rdsipath, "row.names", is_attr = TRUE)
-  if (!rdsi_path_exists(rn_path, index)) {
-    return(seq.int(start, length.out = n))
-  }
-
-  ## Compact representations (ALTREP_SXP or length-2 INTSXP c(NA_integer_, ±N))
-  ## are tiny on disk and cannot be sliced via R_rdsi_extract_slice directly.
-  is_compact_candidate <-
-    rdsi_path_exists(paste0(rn_path, "[@@type = 'ALTREP_SXP']"), index) ||
+.is_compact_df_rownames <- function(index, rn_path) {
+  rdsi_path_exists(paste0(rn_path, "[@@type = 'ALTREP_SXP']"), index) ||
     rdsi_path_exists(paste0(rn_path, "[@@type = 'INTSXP' and @@length = 2]"), index)
-  if (!is_compact_candidate) {
-    return(.slice_eltwise_attr(index, rdsipath, start, n, "row.names"))
-  }
+}
 
-  rn <- rdsi_extract_objs(index, rn_path)[[1L]]
+.eval_compact_rownames <- function(rn, start, n) {
   end_row <- start + n - 1
   if (is.integer(rn) && length(rn) == 2L && is.na(rn[1L])) {
     total_n <- abs(rn[2L])
@@ -751,22 +742,6 @@ path_to_sub_path <- function(rdsipath, names = "*", is_attr = FALSE) {
   ret
 }
 
-.handle_slice_attrs <- function(ret, index, rdsipath, keep_attrs, start, n) {
-  attrnms <- .get_attr_names(index, rdsipath)
-  if (keep_attrs == "auto")
-    attrnms <- intersect(attrnms, .auto_attr_names)
-  retnames <- .slice_eltwise_attr(index, rdsipath, start, n, "names")
-  attrnms <- setdiff(attrnms, .eltwise_attr_names) ## names are handled below
-  if (length(attrnms) == 0) return(setNames(ret, retnames))
-  atpath <- path_to_sub_path(rdsipath, attrnms, is_attr = TRUE)
-  atvals <- rdsi_extract_objs(index, atpath)
-  stopifnot(length(atvals) == length(attrnms))
-  names(atvals) <- attrnms
-  attributes(ret) <- atvals
-  names(ret) <- retnames
-  ret
-}
-
 #' @rdname rdsi_extract_slice
 #' @export
 rdsi_extract_df_slice <- function(index, rdsipath, start, n, keep_attrs = c("auto", "all", "none")) {
@@ -776,14 +751,28 @@ rdsi_extract_df_slice <- function(index, rdsipath, start, n, keep_attrs = c("aut
   colvecs <- rdsi_extract_slice(index, col_path, start = start, n = n, keep_attrs = keep_attrs)
   ## Always preserve all attributes on the data.frame itself (slicing row.names);
   ## keep_attrs controls column attribute retention above.
-  attrnms <- setdiff(.get_attr_names(index, rdsipath), "row.names")
-  atvals <- list()
-  if (length(attrnms) > 0L) {
-    atvals <- rdsi_extract_objs(index, path_to_sub_path(rdsipath, attrnms, is_attr = TRUE))
-    stopifnot(length(atvals) == length(attrnms))
-    names(atvals) <- attrnms
+  all_attrnms <- .get_attr_names(index, rdsipath)
+  has_rn <- "row.names" %in% all_attrnms
+  rn_path <- path_to_sub_path(rdsipath, "row.names", is_attr = TRUE)
+  compact_rn <- has_rn && .is_compact_df_rownames(index, rn_path)
+
+  fetch_nms <- setdiff(all_attrnms, "row.names")
+  if (compact_rn) {
+    fetch_nms <- all_attrnms
   }
-  atvals[["row.names"]] <- .slice_df_rownames(index, rdsipath, start, n)
+  atvals <- list()
+  if (length(fetch_nms) > 0L) {
+    atvals <- rdsi_extract_objs(index, path_to_sub_path(rdsipath, fetch_nms, is_attr = TRUE))
+    stopifnot(length(atvals) == length(fetch_nms))
+    names(atvals) <- fetch_nms
+  }
+  if (compact_rn) {
+    atvals[["row.names"]] <- .eval_compact_rownames(atvals[["row.names"]], start, n)
+  } else if (has_rn) {
+    atvals[["row.names"]] <- .slice_eltwise_attr(index, rdsipath, start, n, "row.names")
+  } else {
+    atvals[["row.names"]] <- seq.int(start, length.out = n)
+  }
   attributes(colvecs) <- atvals
   colvecs
 }
