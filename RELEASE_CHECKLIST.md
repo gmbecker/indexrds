@@ -11,12 +11,13 @@
 - [ ] Run the final lockstep scaling benchmark (with `caffeinate -i` on macOS to prevent idle-sleep spikes):
   ```bash
   caffeinate -i Rscript inst/bench/profile_scaling.R \
-    --out-dir inst/bench/results \
-    --data-dir bench_data \
-    --scales 0.01,0.25,0.5,1.0,2.0,5.0 \
-    --reps 3
+    bench_data inst/bench/results 3 0.01,0.25,0.50,1.00,2.00,5.00 raw,zran,bgzf,bzip2,blockxz
   ```
-- [ ] (Optional, if included in `vignettes/performance.Rmd`) Run single-block `xz` for smaller scales (`0.01,0.25,0.5`) and `inst/bench/profile_codec_tuning.R` against the same frozen commit.
+- [ ] (Optional, if included in `vignettes/performance.Rmd`) Run single-block `xz` for smaller scales (`0.01,0.25,0.50`) and `inst/bench/profile_codec_tuning.R` against the same frozen commit:
+  ```bash
+  caffeinate -i Rscript inst/bench/profile_scaling.R \
+    bench_data inst/bench/results 3 0.01,0.25,0.50 xz
+  ```
 - [ ] Scan `inst/bench/results/timings.tsv` for anomalous per-rep outliers (e.g., sleep spikes) and verify all expected `(case, scale, format)` cells are present.
 - [ ] Commit the canonical profiling output files to git (excluding `*.log`):
   - `inst/bench/results/fixtures.tsv`

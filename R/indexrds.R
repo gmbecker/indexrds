@@ -333,6 +333,20 @@ str.indexRDS <- function(object, ...) {
   inspectRDS(object, ...)
 }
 
+#' Close the cached extraction stream of an `indexRDS` object
+#'
+#' Releases any lazily opened underlying file handle held by `con`.
+#' Subsequent extractions will transparently re-open the stream on demand.
+#'
+#' @param con (`indexRDS`)\cr An `indexRDS` object.
+#' @param ... Unused.
+#' @return `invisible(NULL)`.
+#' @exportS3Method base::close indexRDS
+close.indexRDS <- function(con, ...) {
+  .Call(R_rdsi_close_stream, con@index)
+  invisible(NULL)
+}
+
 #' Extract Subobject(s) From An R Serialization
 #'
 #' @param index (`indexRDS` or `character(1)`)\cr A loaded RDSI index, or a path

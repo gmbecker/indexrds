@@ -13,7 +13,7 @@
 
 ## Traversal (`src/accessrds.c`)
 - [ ] (Maybe / perf) Replace `bool *seen` arrays in `apply_single_rdsipath` / `apply_rdsipath` with a packed `uint64_t` bitset (8× smaller RAM and `calloc`/`memset` footprint; keeps `seen` in L2 cache on 1M+ element indices).
-- [ ] (Maybe / perf) Replace the linear scan in `find_ref_event_idx` (`src/extractrds.c`) with a lower-bound binary search on `ref_event_table.events[].voffset` if profiling ever flags extraction planning on `REFSXP`-heavy files.
+- [x] (Maybe / perf) Replace the linear scan in `find_ref_event_idx` (`src/extractrds.c`) with a lower-bound binary search on `ref_event_table.events[].voffset` if profiling ever flags extraction planning on `REFSXP`-heavy files.
 - [x] Deduplicate cursors in `traverse_step` / `elt_full_subtree` using `calloc(n_elts, sizeof(bool))` `seen[]` for multi-cursor `DESCENDENT` (`//`) and `PARENT` (`..`).
 - [x] Fix chained positional brackets (e.g. `/*[@class][1]`): implemented via `do_one_pred_block` with outer loop over `[...]` groups and `alive_pos` tracking surviving candidates.
 

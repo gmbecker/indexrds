@@ -260,12 +260,14 @@ static rdsi_return_t close_zran(void *rdsi_in) {
 
 static rdsi_return_t close_bgzf(void *rdsi_in) {
     bgzf_stream_t *bstream = (bgzf_stream_t*)((rdsi_input_t*)rdsi_in)->stream;
+    rdsi_block_cache_free(&bstream->base);
     inflateEnd(&(bstream->strm));
     return RDSI_SUCCESS;
 }
 
 static rdsi_return_t close_xz(void *rdsi_in) {
     xz_stream_t *xstream = (xz_stream_t*)((rdsi_input_t*)rdsi_in)->stream;
+    rdsi_block_cache_free(&xstream->base);
     xz_free_stream(xstream);
     return RDSI_SUCCESS;
 }
@@ -361,8 +363,72 @@ rdsi_index_t *build_rdsi_index(rdsi_input_t *stream) {
     return index;
 }
 
+_Static_assert(RDSI_ACTIVE_STREAM_POOL_SIZE >= 1,
+               "RDSI_ACTIVE_STREAM_POOL_SIZE must be >= 1");
+
+static rdsi_index_t *g_stream_head = NULL;
+static rdsi_index_t *g_stream_tail = NULL;
+static int g_stream_count = 0;
+
+static void stream_lru_unlink(rdsi_index_t *index) {
+    if (index->stream_prev) {
+        index->stream_prev->stream_next = index->stream_next;
+    } else {
+        g_stream_head = index->stream_next;
+    }
+    if (index->stream_next) {
+        index->stream_next->stream_prev = index->stream_prev;
+    } else {
+        g_stream_tail = index->stream_prev;
+    }
+    index->stream_prev = NULL;
+    index->stream_next = NULL;
+    g_stream_count--;
+}
+
+static void stream_lru_push_head(rdsi_index_t *index) {
+    index->stream_prev = NULL;
+    index->stream_next = g_stream_head;
+    if (g_stream_head) {
+        g_stream_head->stream_prev = index;
+    } else {
+        g_stream_tail = index;
+    }
+    g_stream_head = index;
+    g_stream_count++;
+}
+
+void rdsi_close_stream(rdsi_index_t *index) {
+    if (!index || !index->active_stream) return;
+    stream_lru_unlink(index);
+    free_rdsi_input(index->active_stream);
+    index->active_stream = NULL;
+}
+
+rdsi_input_t *rdsi_acquire_stream(rdsi_index_t *index) {
+    if (!index || !index->filename) return NULL;
+    if (index->active_stream) {
+        if (index != g_stream_head) {
+            stream_lru_unlink(index);
+            stream_lru_push_head(index);
+        }
+        return index->active_stream;
+    }
+    if (g_stream_count >= RDSI_ACTIVE_STREAM_POOL_SIZE && g_stream_tail) {
+        rdsi_close_stream(g_stream_tail);
+    }
+    rdsi_input_t *s = create_rdsi_stream(index->filename, index->header.seek_mode, 0);
+    if (!s) return NULL;
+    rdsi_set_seek_table(index, s);
+    s->serial_mode = index->header.serial_mode;
+    index->active_stream = s;
+    stream_lru_push_head(index);
+    return s;
+}
+
 void free_rdsi_index(rdsi_index_t *index) {
     if (!index) return;
+    rdsi_close_stream(index);
     free(index->elt_table.elt_table);
     rdsi_pool_free(&index->string_pool);
     free(index->string_hash_table.hash_array);
@@ -815,6 +881,10 @@ static rdsi_return_t consume_symsxp(rdsi_input_t *stream, rdsi_index_t *index, r
     }
     new_ref.str_nbytes = real_len;
     new_ref.ref_kind = SYMSXP;
+    if (new_row->packed_flags == (uint32_t)SYMSXP && (char_flags & 0xF0000F00u) == 0) {
+      new_ref.sym_flags = RDSI_REF_SYM_SYNTH;
+      new_ref.char_levels = (uint16_t)(char_flags >> 12);
+    }
     uint32_t ref_idx = RDSI_NO_IDX;
     RDSI_LOG_RET_ON_ERR(tmppos, stream, index, ref_row_add(index, &new_ref, &ref_idx), "Index Failure - SYMSXP ref");
     if (str_offset != UINT64_MAX && real_len == 5) {
@@ -1692,6 +1762,8 @@ static rdsi_return_t consume_strsxp(rdsi_input_t *stream, rdsi_index_t *index, R
     size_t pos = 0;
     size_t avail = 0;
     bool is_xdr = (stream->serial_mode == 'X');
+    R_xlen_t last_chkpt_i = 0;
+    offset last_chkpt_voff = 0;
 
     for (R_xlen_t i = 0; i < length; i++) {
         if (avail < 8) {
@@ -1712,11 +1784,14 @@ static rdsi_return_t consume_strsxp(rdsi_input_t *stream, rdsi_index_t *index, R
         }
 
         offset elt_voff = stream->position(stream) - (offset)avail;
-        if (i % STRSXP_CHKPT_STRIDE == 0) {
+        if (i == 0 || (i - last_chkpt_i) >= STRSXP_CHKPT_STRIDE ||
+            (elt_voff - last_chkpt_voff) >= STRSXP_CHKPT_BYTES) {
             offset tmppos;
             charsxp_lookup_t chk_row = { .pos_in_string = (offset)i, .voffset = elt_voff };
             RDSI_LOGF_RET_ON_ERR(tmppos, stream, index, append_seek_row(&index->strsxp_lookup.charsxp_chkpts, &chk_row, sizeof(charsxp_lookup_t)),
                                  "Failed to record CHARSXP checkpoint at index %lu", (unsigned long) i);
+            last_chkpt_i = i;
+            last_chkpt_voff = elt_voff;
         }
         uint32_t cflags;
         int32_t nbytes;
@@ -2098,7 +2173,7 @@ const rdsi_name_row_t *rdsi_lookup_elt_class(const rdsi_index_t *index,
 
 static rdsi_return_t close_bz2(void *rdsi_in) {
     bz2_stream_t *bz = (bz2_stream_t *)((rdsi_input_t *)rdsi_in)->stream;
-    free(bz->base.outbuf);
+    rdsi_block_cache_free(&bz->base);
     free(bz->synbuf);
     return RDSI_SUCCESS;
 }

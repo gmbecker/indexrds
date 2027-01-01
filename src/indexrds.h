@@ -205,9 +205,17 @@ const char *rdsi_strerror(rdsi_return_t errcode);
 // (Fixed buffer-size constants required by struct member array dimensions
 //  are kept immediately above the structs that use them.)
 
+// Maximum number of open extraction streams kept warm across rdsi_index_t handles
+// (override at compile time with -DRDSI_ACTIVE_STREAM_POOL_SIZE=<N>)
+#ifndef RDSI_ACTIVE_STREAM_POOL_SIZE
+#define RDSI_ACTIVE_STREAM_POOL_SIZE 8
+#endif
+
 // we record a seek checkpoint every STRSXP_CHKPT_STRIDE elements
-// of STRSXPs during indexing, minimum of 1 chkpt per SEXP
+// or every STRSXP_CHKPT_BYTES bytes of STRSXPs during indexing,
+// minimum of 1 chkpt per non-empty SEXP
 #define STRSXP_CHKPT_STRIDE 10000
+#define STRSXP_CHKPT_BYTES (256 * 1024)
 
 typedef uint64_t offset;
 
@@ -263,13 +271,16 @@ typedef struct {
     offset name_table_offset;
 } rdsi_header_t;
 
+#define RDSI_REF_SYM_SYNTH 1u
+
 typedef struct {
     offset str_pool_offset; // UINT64_MAX for nonstring
     offset ref_voffset; //into RDS file, UINT64_MAX for strings
     offset ref_end_voffset; // end voffset of ref item in RDS file
     int32_t str_nbytes; // -1 for nonstring
     uint8_t ref_kind;
-    uint8_t _pad[3];
+    uint8_t sym_flags;      // RDSI_REF_SYM_SYNTH if wire bytes reconstructible from string_pool + char_levels
+    uint16_t char_levels;   // (char_flags >> 12) for SYMSXP CHARSXP
 } rdsi_ref_row_t;
 _Static_assert(sizeof(rdsi_ref_row_t) == 32, "rdsi_ref_row_t size mismatch");
 
@@ -423,6 +434,9 @@ typedef struct rdsi_index {
     char *filename; // target RDS/RDA file path
     string_hash_table_t string_hash_table;
     rdsi_ref_cache_t ref_cache; // in-memory lazy cache of small self-contained ref definitions
+    rdsi_input_t *active_stream; // lazily opened reusable extraction stream (O(1) LRU pool)
+    struct rdsi_index *stream_prev;
+    struct rdsi_index *stream_next;
     rdsi_strsxp_lookup_t strsxp_lookup;
 } rdsi_index_t;
 
@@ -537,6 +551,8 @@ const rdsi_name_row_t *rdsi_lookup_elt_class(const rdsi_index_t *index,
 // Index & .rdsi file lifecycle
 rdsi_input_t *create_rdsi_stream(const char *filename, seek_mode_t file_type, offset zran_span);
 void free_rdsi_input(rdsi_input_t *stream);
+rdsi_input_t *rdsi_acquire_stream(rdsi_index_t *index);
+void rdsi_close_stream(rdsi_index_t *index);
 
 rdsi_index_t *build_rdsi_index(rdsi_input_t *stream);
 void free_rdsi_index(rdsi_index_t *index);
@@ -835,17 +851,32 @@ typedef struct {
 } rdsi_xz_point_t;
 _Static_assert(sizeof(rdsi_xz_point_t) == 24, "rdsi_xz_point_t size mismatch");
 
+#define RDSI_BLOCK_CACHE_SLOTS 4
+
+typedef struct {
+    uint8_t *buf;
+    offset max_nbytes;
+    offset raw_start;
+    offset nbytes;
+    uint64_t lru_tick;
+} rdsi_block_slot_t;
+
 typedef struct rdsi_block_stream {
     FILE *fp;
-    uint8_t *outbuf;          // uncompressed block buffer (owned by codec struct)
-    offset block_comp_start;  // byte offset of current block in compressed file
-    offset block_raw_start;   // byte offset of current block in uncompressed stream
+    uint8_t *outbuf;          // active slot buffer during load_next_block()
+    offset max_outbuf_nbytes; // capacity of active slot buffer
+    offset block_comp_start;  // byte offset of live block in compressed file
+    offset block_raw_start;   // byte offset of live block in uncompressed stream
     offset next_raw_block;    // byte offset of next block in uncompressed stream
     offset next_comp_block;   // byte offset of next block in compressed file
-    offset out_pos;
     offset block_nbytes;
     rdsi_seek_table_t *seek_table;
     bool indexing;
+    bool has_live_block;
+
+    rdsi_block_slot_t slots[RDSI_BLOCK_CACHE_SLOTS];
+    uint64_t cache_tick;
+    int cur_slot;
 
     rdsi_return_t (*load_next_block)(struct rdsi_block_stream *s);
     rdsi_return_t (*skip_block)(struct rdsi_block_stream *s); // NULL => fall back to load_next_block
@@ -856,7 +887,6 @@ typedef struct {
     rdsi_block_stream_t base; // MUST be first
     z_stream strm;
     uint8_t  inbuf[BGZF_BLOCK_SIZE];
-    uint8_t  outbuf[BGZF_BLOCK_SIZE];
 } bgzf_stream_t;
 
 typedef struct {
@@ -870,11 +900,10 @@ typedef struct {
 } bgzf_writer_t;
 
 typedef struct {
-    rdsi_block_stream_t base; // MUST be first; base.outbuf is heap-allocated (max_outbuf_nbytes)
+    rdsi_block_stream_t base; // MUST be first
     uint8_t level;            // 1..9 from BZh<level> header
     uint8_t block_bit_start;  // 0..7 intra-byte bit offset of current block
     uint8_t next_bit_offset;  // 0..7 intra-byte bit offset of next block
-    offset  max_outbuf_nbytes; // level * 100000 bytes
     uint8_t *synbuf;          // reusable synthetic 1-block bz2 buffer
     offset  max_synbuf_nbytes;
     uint8_t inbuf[BZ2_INBUF_SIZE];
@@ -883,7 +912,7 @@ typedef struct {
 } bz2_stream_t;
 
 typedef struct {
-    rdsi_block_stream_t base; // MUST be first; base.outbuf points to outbuf
+    rdsi_block_stream_t base; // MUST be first
     lzma_stream strm;
     lzma_block block;         // must outlive lzma_block_decoder() until LZMA_STREAM_END
     lzma_check check;
@@ -895,7 +924,6 @@ typedef struct {
     uint8_t inbuf[XZ_INBUF_SIZE];
     offset in_pos;
     offset in_nbytes;
-    uint8_t outbuf[XZ_OUTBUF_SIZE];
 } xz_stream_t;
 
 typedef struct {
@@ -949,6 +977,7 @@ rdsi_return_t append_seek_row(rdsi_seek_table_t *st, const void *new_seek_dat, o
 offset scan_seek_table_idx(const rdsi_seek_table_t *seek, offset target);
 const rdsi_seek_header_t *scan_seek_table(rdsi_seek_table_t *seek, offset target);
 
+void rdsi_block_cache_free(rdsi_block_stream_t *base);
 void bgzf_init_block_stream(bgzf_stream_t *bstream, FILE *fp);
 rdsi_return_t bgzf_writer_init(bgzf_writer_t *w, FILE *fp, int level);
 rdsi_return_t bgzf_writer_write(bgzf_writer_t *w, const void *buf, size_t nbytes);

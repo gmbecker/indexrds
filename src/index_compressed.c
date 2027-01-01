@@ -217,10 +217,16 @@ static rdsi_return_t bgzf_read_block_header(bgzf_stream_t *stream,
 static rdsi_return_t bgzf_inflate_block(bgzf_stream_t *stream,
                                         uint32_t comp_len,
                                         offset *nbytes_out) {
+    if (BGZF_BLOCK_SIZE > stream->base.max_outbuf_nbytes) {
+        rdsi_return_t err = RDSI_SUCCESS;
+        RDSI_MAYBE_GROW_RAW(stream->base.outbuf, 0, stream->base.max_outbuf_nbytes,
+                            BGZF_BLOCK_SIZE, BGZF_BLOCK_SIZE, err);
+        RDSI_RET_ON_ERR(err);
+    }
     if (inflateReset2(&stream->strm, 31) != Z_OK) return RDSI_READ_ERR;
     stream->strm.next_in   = stream->inbuf;
     stream->strm.avail_in  = (uInt)comp_len;
-    stream->strm.next_out  = stream->outbuf;
+    stream->strm.next_out  = stream->base.outbuf;
     stream->strm.avail_out = BGZF_BLOCK_SIZE;
     int zret = inflate(&stream->strm, Z_FINISH);
     if (zret != Z_STREAM_END) return RDSI_READ_ERR;
@@ -240,7 +246,6 @@ static rdsi_return_t bgzf_record_block_state(rdsi_block_stream_t *base,
     base->next_comp_block  = base->block_comp_start + (offset)comp_len;
     base->next_raw_block   = base->block_raw_start + nbytes;
     base->block_nbytes     = loaded ? nbytes : 0;
-    base->out_pos          = 0;
 
     if (base->indexing && base->seek_table != NULL) {
         rdsi_bgzf_point_t pt = {
@@ -297,40 +302,98 @@ static rdsi_return_t bgzf_seek_comp_pos(rdsi_block_stream_t *base,
 
 void bgzf_init_block_stream(bgzf_stream_t *bstream, FILE *fp) {
     bstream->base.fp = fp;
-    bstream->base.outbuf = bstream->outbuf;
+    bstream->base.outbuf = NULL;
     bstream->base.indexing = false;
     bstream->base.load_next_block = &load_next_bgzf_block;
     bstream->base.skip_block = &bgzf_skip_block;
     bstream->base.seek_comp_pos = &bgzf_seek_comp_pos;
 }
 
-#define IDX_IN_BLOCK(stream, n) (((stream)->block_nbytes > 0) && ((n) >= (stream)->block_raw_start) && ((n) < ((stream)->block_raw_start + (stream)->block_nbytes)))
-#define SET_POS_IN_BLOCK(in, target) do { \
-    rdsi_input_t *_rdsi_in = (rdsi_input_t *)(in); \
-    rdsi_block_stream_t *_blk_strm = (rdsi_block_stream_t *)_rdsi_in->stream; \
-    _blk_strm->out_pos = (target) - _blk_strm->block_raw_start; \
-    _rdsi_in->pos = (target); \
-} while (0)
+void rdsi_block_cache_free(rdsi_block_stream_t *base) {
+    if (!base) return;
+    for (int i = 0; i < RDSI_BLOCK_CACHE_SLOTS; i++) {
+        free(base->slots[i].buf);
+        base->slots[i] = (rdsi_block_slot_t){0};
+    }
+    base->outbuf = NULL;
+    base->max_outbuf_nbytes = 0;
+    base->cur_slot = 0;
+    base->cache_tick = 0;
+    base->has_live_block = false;
+}
 
+#define SLOT_CONTAINS(s, pos) \
+    (((s)->nbytes > 0) && ((pos) >= (s)->raw_start) && ((pos) < (s)->raw_start + (s)->nbytes))
+
+static bool block_cache_hit(rdsi_block_stream_t *stream, offset target) {
+    for (int i = 0; i < RDSI_BLOCK_CACHE_SLOTS; i++) {
+        if (SLOT_CONTAINS(&stream->slots[i], target)) {
+            stream->cache_tick++;
+            stream->slots[i].lru_tick = stream->cache_tick;
+            stream->cur_slot = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+static int block_cache_pick_victim(const rdsi_block_stream_t *stream) {
+    if (stream->indexing) return 0;
+    int victim = 0;
+    uint64_t oldest_tick = UINT64_MAX;
+    for (int i = 0; i < RDSI_BLOCK_CACHE_SLOTS; i++) {
+        if (stream->slots[i].nbytes == 0) return i;
+        if (stream->slots[i].lru_tick < oldest_tick) {
+            oldest_tick = stream->slots[i].lru_tick;
+            victim = i;
+        }
+    }
+    return victim;
+}
+
+static rdsi_return_t block_load_into_slot(rdsi_block_stream_t *stream, int slot_idx) {
+    rdsi_block_slot_t *s = &stream->slots[slot_idx];
+    stream->outbuf = s->buf;
+    stream->max_outbuf_nbytes = s->max_nbytes;
+    rdsi_return_t rc = stream->load_next_block(stream);
+    s->buf = stream->outbuf;
+    s->max_nbytes = stream->max_outbuf_nbytes;
+    if (rc != RDSI_SUCCESS) {
+        s->nbytes = 0;
+        stream->has_live_block = false;
+        return rc;
+    }
+    s->raw_start = stream->block_raw_start;
+    s->nbytes = stream->block_nbytes;
+    stream->cache_tick++;
+    s->lru_tick = stream->cache_tick;
+    stream->cur_slot = slot_idx;
+    stream->has_live_block = (s->nbytes > 0);
+    return RDSI_SUCCESS;
+}
 
 rdsi_return_t read_block_stream(void *rdsi_in, void *dest, offset nbytes) {
     rdsi_input_t *in = (rdsi_input_t *)rdsi_in;
     rdsi_block_stream_t *stream = (rdsi_block_stream_t *)in->stream;
-    offset cur_avail;
     offset orignbytes = nbytes;
-    offset towrite = 0;
     while (nbytes > 0) {
-      if (!IDX_IN_BLOCK(stream, in->pos)) {
-        RDSI_RET_ON_ERR(stream->load_next_block(stream));
-      }
-      cur_avail = stream->block_nbytes - stream->out_pos;
-      if (cur_avail > 0) {
-        towrite = (cur_avail < nbytes) ? cur_avail : nbytes;
-        memcpy((uint8_t *)dest + (orignbytes - nbytes), stream->outbuf + stream->out_pos, towrite);
-        stream->out_pos += towrite;
-        in->pos += towrite;
-        nbytes -= towrite;
-      }
+        if (!SLOT_CONTAINS(&stream->slots[stream->cur_slot], in->pos)) {
+            if (!block_cache_hit(stream, in->pos)) {
+                if (in->pos == stream->next_raw_block) {
+                    RDSI_RET_ON_ERR(block_load_into_slot(stream, block_cache_pick_victim(stream)));
+                } else {
+                    RDSI_RET_ON_ERR(seek_block_stream(rdsi_in, in->pos));
+                    continue;
+                }
+            }
+        }
+        rdsi_block_slot_t *s = &stream->slots[stream->cur_slot];
+        offset off = in->pos - s->raw_start;
+        offset avail = s->nbytes - off;
+        offset take = (avail < nbytes) ? avail : nbytes;
+        memcpy((uint8_t *)dest + (orignbytes - nbytes), s->buf + off, (size_t)take);
+        in->pos += take;
+        nbytes -= take;
     }
     return RDSI_SUCCESS;
 }
@@ -338,29 +401,32 @@ rdsi_return_t read_block_stream(void *rdsi_in, void *dest, offset nbytes) {
 rdsi_return_t seek_block_stream(void *rdsi_in, offset n) {
     rdsi_block_stream_t *stream = (rdsi_block_stream_t *)(((rdsi_input_t *)rdsi_in)->stream);
 
-    if (IDX_IN_BLOCK(stream, n)) {
-      SET_POS_IN_BLOCK(rdsi_in, n);
-      return RDSI_SUCCESS;
+    if (block_cache_hit(stream, n)) {
+        ((rdsi_input_t *)rdsi_in)->pos = n;
+        return RDSI_SUCCESS;
     }
-    // find the block we need
     const rdsi_seek_header_t *hdr = scan_seek_table(stream->seek_table, n);
     if (!hdr) return RDSI_READ_ERR;
 
-    bool same_block_forward = (stream->block_nbytes > 0 &&
+    bool same_block_forward = (stream->has_live_block &&
                                hdr->comp_offset == stream->block_comp_start &&
                                n >= stream->next_raw_block);
     if (!same_block_forward) {
         RDSI_RET_ON_ERR(stream->seek_comp_pos(stream, hdr));
         stream->next_comp_block = hdr->comp_offset;
         stream->next_raw_block = hdr->raw_offset;
+        stream->has_live_block = false;
     }
-    stream->block_nbytes = 0;
-    while (!IDX_IN_BLOCK(stream, n)) {
-        RDSI_RET_ON_ERR(stream->load_next_block(stream));
-        if (stream->block_nbytes == 0 || stream->block_raw_start > n)
+    int victim = block_cache_pick_victim(stream);
+    while (1) {
+        RDSI_RET_ON_ERR(block_load_into_slot(stream, victim));
+        rdsi_block_slot_t *s = &stream->slots[victim];
+        if (s->nbytes == 0 || s->raw_start > n)
             return RDSI_READ_ERR;
+        if (n < s->raw_start + s->nbytes)
+            break;
     }
-    SET_POS_IN_BLOCK(rdsi_in, n);
+    ((rdsi_input_t *)rdsi_in)->pos = n;
     return RDSI_SUCCESS;
 }
 
@@ -372,16 +438,21 @@ rdsi_return_t skip_block_stream(void *rdsi_in, offset n) {
     if (!stream->indexing) return seek_block_stream(rdsi_in, pos + n);
     offset target = pos + n;
     // the -1 turns target <  to target <=
-    if (IDX_IN_BLOCK(stream, target - 1)) {
-      SET_POS_IN_BLOCK(rdsi_in, target);
-      return RDSI_SUCCESS;
+    if (SLOT_CONTAINS(&stream->slots[stream->cur_slot], target - 1)) {
+        ((rdsi_input_t *)rdsi_in)->pos = target;
+        return RDSI_SUCCESS;
     }
     // step through blocks (without inflating if codec provides skip_block)
     // until we arrive at the one with target (or EOF)
     while (target > stream->next_raw_block) {
-        rdsi_return_t rc = stream->skip_block
-                               ? stream->skip_block(stream)
-                               : stream->load_next_block(stream);
+        rdsi_return_t rc;
+        if (stream->skip_block) {
+            stream->slots[0].nbytes = 0;
+            stream->has_live_block = false;
+            rc = stream->skip_block(stream);
+        } else {
+            rc = block_load_into_slot(stream, 0);
+        }
         RDSI_RET_ON_ERR(rc);
     }
 
@@ -451,7 +522,6 @@ static rdsi_return_t bz2_record_block_state(bz2_stream_t *bz,
     bz->next_bit_offset    = next_bit;
     base->next_raw_block   = base->block_raw_start + nbytes;
     base->block_nbytes     = nbytes;
-    base->out_pos          = 0;
 
     if (base->indexing && base->seek_table != NULL) {
         rdsi_bz2_point_t pt = {
@@ -539,9 +609,9 @@ static rdsi_return_t bz2_try_next_member(bz2_stream_t *bz, uint8_t *cur_bit) {
     int new_level = read_bz2_magic(base->fp);
     if (new_level < 0) return RDSI_READ_ERR;
     offset needed = (offset)new_level * 100000u;
-    if (needed > bz->max_outbuf_nbytes) {
+    if (needed > base->max_outbuf_nbytes) {
         rdsi_return_t err = RDSI_SUCCESS;
-        RDSI_MAYBE_GROW_RAW(base->outbuf, 0, bz->max_outbuf_nbytes, needed,
+        RDSI_MAYBE_GROW_RAW(base->outbuf, 0, base->max_outbuf_nbytes, needed,
                             4u * 1024u * 1024u, err);
         RDSI_RET_ON_ERR(err);
     }
@@ -602,17 +672,17 @@ static rdsi_return_t bz2_inflate_syn_block(bz2_stream_t *bz,
     offset produced = 0;
     int bzret = BZ_OK;
     while (bzret == BZ_OK) {
-        if (produced >= bz->max_outbuf_nbytes) {
+        if (produced >= bz->base.max_outbuf_nbytes) {
             rdsi_return_t err = RDSI_SUCCESS;
             offset grow_req = (offset)bz->level * 100000u;
-            RDSI_MAYBE_GROW_RAW(bz->base.outbuf, produced, bz->max_outbuf_nbytes,
+            RDSI_MAYBE_GROW_RAW(bz->base.outbuf, produced, bz->base.max_outbuf_nbytes,
                                 grow_req, 4u * 1024u * 1024u, err);
             if (err != RDSI_SUCCESS) {
                 BZ2_bzDecompressEnd(&strm);
                 return err;
             }
         }
-        offset avail = bz->max_outbuf_nbytes - produced;
+        offset avail = bz->base.max_outbuf_nbytes - produced;
         unsigned int chunk = (avail > (offset)UINT_MAX) ? UINT_MAX : (unsigned int)avail;
         strm.next_out  = (char *)(bz->base.outbuf + produced);
         strm.avail_out = chunk;
@@ -681,7 +751,6 @@ void bz2_init_block_stream(bz2_stream_t *bstream, FILE *fp, uint8_t level) {
     bstream->base.seek_comp_pos   = &bz2_seek_comp_pos;
     bstream->level                = level;
     bstream->next_bit_offset      = 0;
-    bstream->max_outbuf_nbytes    = 0;
     bstream->synbuf               = NULL;
     bstream->max_synbuf_nbytes    = 0;
     bstream->in_pos               = 0;
@@ -1009,6 +1078,12 @@ static rdsi_return_t xz_seek_comp_pos(rdsi_block_stream_t *base,
 
 static rdsi_return_t xz_load_next_block(rdsi_block_stream_t *base) {
     xz_stream_t *xz = (xz_stream_t *)base;
+    if (XZ_OUTBUF_SIZE > base->max_outbuf_nbytes) {
+        rdsi_return_t err = RDSI_SUCCESS;
+        RDSI_MAYBE_GROW_RAW(base->outbuf, 0, base->max_outbuf_nbytes,
+                            XZ_OUTBUF_SIZE, XZ_OUTBUF_SIZE, err);
+        RDSI_RET_ON_ERR(err);
+    }
     offset produced = 0;
 
     while (produced == 0) {
@@ -1016,7 +1091,7 @@ static rdsi_return_t xz_load_next_block(rdsi_block_stream_t *base) {
             RDSI_RET_ON_ERR(xz_open_next_block(xz));
         }
 
-        xz->strm.next_out = xz->outbuf;
+        xz->strm.next_out = base->outbuf;
         xz->strm.avail_out = XZ_OUTBUF_SIZE;
         while (xz->strm.avail_out > 0 && xz->in_block) {
             lzma_ret lret = LZMA_OK;
@@ -1033,7 +1108,6 @@ static rdsi_return_t xz_load_next_block(rdsi_block_stream_t *base) {
     base->block_raw_start = base->next_raw_block;
     base->next_raw_block  = base->block_raw_start + produced;
     base->block_nbytes    = produced;
-    base->out_pos         = 0;
     return RDSI_SUCCESS;
 }
 
@@ -1191,13 +1265,12 @@ static rdsi_return_t xz_skip_block(rdsi_block_stream_t *base) {
     base->block_raw_start  = raw_off;
     base->next_raw_block   = raw_off + raw_len;
     base->block_nbytes     = 0;
-    base->out_pos          = 0;
     return RDSI_SUCCESS;
 }
 
 void xz_init_block_stream(xz_stream_t *xstream, FILE *fp) {
     xstream->base.fp              = fp;
-    xstream->base.outbuf          = xstream->outbuf;
+    xstream->base.outbuf          = NULL;
     xstream->base.indexing        = false;
     xstream->base.load_next_block = &xz_load_next_block;
     xstream->base.skip_block      = &xz_skip_block;

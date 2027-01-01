@@ -251,16 +251,23 @@ static rdsi_return_t finish_extractor_init(rdsi_index_t *index,
 
 static uint32_t find_ref_event_idx(rdsi_index_t *index, offset target_start,
                                    offset target_end) {
-  // binary search would be faster and is justified if this is ever slow in
-  // practice
-  rdsi_ref_event_t curevent = {0};
-  for (uint32_t i = 0; i < index->ref_event_table.extent.n_used; i++) {
-    curevent = index->ref_event_table.events[i];
-    if (target_start <= curevent.voffset && target_end > curevent.voffset)
-      return i;
-    else if (target_end <= curevent.voffset)
-      break;
+  uint32_t n = index->ref_event_table.extent.n_used;
+  if (n == 0 || target_start >= target_end)
+    return RDSI_NO_IDX;
+
+  const rdsi_ref_event_t *events = index->ref_event_table.events;
+  uint32_t lo = 0;
+  uint32_t hi = n;
+  while (lo < hi) {
+    uint32_t mid = lo + (hi - lo) / 2;
+    if (events[mid].voffset < target_start) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
   }
+  if (lo < n && events[lo].voffset < target_end)
+    return lo;
   return RDSI_NO_IDX;
 }
 
@@ -285,6 +292,34 @@ ref_literal_to_block(rdsi_string_pool_t *lit_pool, serial_mode_t mode,
   RDSI_RET_ON_ERR(rdsi_pool_append(lit_pool, buf, nbytes, &lit_off));
   *block_out = (rdsi_redir_block_t){
       .redir_type = REDIR_LITERAL, .offset = lit_off, .nbytes = nbytes};
+  return RDSI_SUCCESS;
+}
+
+static rdsi_return_t symsxp_literal_to_block(const rdsi_index_t *index,
+                                             rdsi_ref_row_t refrow,
+                                             rdsi_string_pool_t *lit_pool,
+                                             rdsi_redir_block_t *block_out) {
+  uint8_t hdr[12];
+  serial_mode_t mode = index->header.serial_mode;
+  uint32_t char_flags =
+      (uint32_t)CHARSXP | ((uint32_t)refrow.char_levels << 12);
+  encode_u32((uint32_t)SYMSXP, mode, hdr);
+  encode_u32(char_flags, mode, hdr + 4);
+  encode_u32((uint32_t)refrow.str_nbytes, mode, hdr + 8);
+
+  offset total = 12u + (offset)refrow.str_nbytes;
+  offset lit_off = rdsi_pool_reserve(lit_pool, (int64_t)total);
+  if (lit_off == UINT64_MAX)
+    return RDSI_MEM_ERR;
+  memcpy(lit_pool->pool + lit_off, hdr, 12);
+  if (refrow.str_nbytes > 0) {
+    memcpy(lit_pool->pool + lit_off + 12,
+           index->string_pool.pool + refrow.str_pool_offset,
+           (size_t)refrow.str_nbytes);
+  }
+  lit_pool->pool_nbytes += (int64_t)total;
+  *block_out = (rdsi_redir_block_t){
+      .redir_type = REDIR_LITERAL, .offset = lit_off, .nbytes = total};
   return RDSI_SUCCESS;
 }
 
@@ -325,10 +360,21 @@ static rdsi_return_t plan_refs_in_range(rdsi_index_t *index,
                                &block_out, idx_remapper[curevent.ref_idx]));
       RDSI_RET_ON_ERR(append_redir_to_plan(extractor, block_out));
     } else {
+      rdsi_ref_row_t refrow = index->ref_table.ref_table[curevent.ref_idx - 1];
       const uint8_t *cached_bytes = NULL;
       uint32_t cached_nbytes = 0;
-      if (ref_cache_lookup(index, curevent.ref_idx, &cached_bytes,
-                           &cached_nbytes)) {
+      if (refrow.ref_kind == SYMSXP &&
+          (refrow.sym_flags & RDSI_REF_SYM_SYNTH) &&
+          refrow.str_nbytes >= 0) {
+        idx_remapper[curevent.ref_idx] = *next_remap_ref_idx;
+        *next_remap_ref_idx += 1;
+        rdsi_redir_block_t block_out;
+        RDSI_RET_ON_ERR(symsxp_literal_to_block(index, refrow,
+                                                &extractor->lit_pool,
+                                                &block_out));
+        RDSI_RET_ON_ERR(append_redir_to_plan(extractor, block_out));
+      } else if (ref_cache_lookup(index, curevent.ref_idx, &cached_bytes,
+                                  &cached_nbytes)) {
         idx_remapper[curevent.ref_idx] = *next_remap_ref_idx;
         *next_remap_ref_idx += 1;
         offset lit_off;
@@ -339,7 +385,6 @@ static rdsi_return_t plan_refs_in_range(rdsi_index_t *index,
                                             .offset = lit_off,
                                             .nbytes = cached_nbytes}));
       } else {
-        rdsi_ref_row_t refrow = index->ref_table.ref_table[curevent.ref_idx - 1];
         uint32_t blocks_before = extractor->plan->blocks.n_used;
         uint32_t next_ref_before = *next_remap_ref_idx;
         // get all the refs in *that* range
@@ -630,41 +675,51 @@ rdsi_return_t handle_one_charsxp(rdsi_input_t *stream, rdsi_elt_row_t strsxp_row
   return RDSI_SUCCESS;
 }
 
+static rdsi_return_t find_strsxp_chkpt(const rdsi_index_t *index,
+                                       rdsi_elt_row_t strrow, offset target_pos,
+                                       offset *chk_pos_out,
+                                       offset *chk_voff_out) {
+  *chk_pos_out = 0;
+  *chk_voff_out = rdsi_vector_payload_start(strrow);
+
+  const rdsi_seek_table_t *reg = &index->strsxp_lookup.strsxp_registry;
+  const rdsi_seek_table_t *chkpts = &index->strsxp_lookup.charsxp_chkpts;
+  offset strsxp_lookup_idx = scan_seek_table_idx(reg, strrow.start_voffset);
+  if (strsxp_lookup_idx == UINT64_MAX) return RDSI_SUCCESS;
+
+  const strsxp_lookup_t *reg_rows = (const strsxp_lookup_t *)reg->seek_data;
+  strsxp_lookup_t parent_lookup = reg_rows[strsxp_lookup_idx];
+  if (parent_lookup.voffset != strrow.start_voffset) return RDSI_SUCCESS;
+
+  offset next_chkpt = (strsxp_lookup_idx + 1 < reg->n_seek_rows)
+                          ? reg_rows[strsxp_lookup_idx + 1].pos_in_strsxp
+                          : chkpts->n_seek_rows;
+  if (next_chkpt <= parent_lookup.pos_in_strsxp) return RDSI_SUCCESS;
+
+  const rdsi_seek_table_t tmpseek = {
+      .seek_data = chkpts->seek_data + parent_lookup.pos_in_strsxp * chkpts->seek_row_bytes,
+      .seek_row_bytes = chkpts->seek_row_bytes,
+      .n_seek_rows = next_chkpt - parent_lookup.pos_in_strsxp
+  };
+  offset charsxp_chkpt_idx = scan_seek_table_idx(&tmpseek, target_pos);
+  if (charsxp_chkpt_idx == UINT64_MAX) return RDSI_SUCCESS;
+
+  charsxp_lookup_t charsxp_chkpt = ((const charsxp_lookup_t *)tmpseek.seek_data)[charsxp_chkpt_idx];
+  if (charsxp_chkpt.pos_in_string > target_pos) return RDSI_INTERNAL_ERR;
+  *chk_pos_out = charsxp_chkpt.pos_in_string;
+  *chk_voff_out = charsxp_chkpt.voffset;
+  return RDSI_SUCCESS;
+}
+
 rdsi_return_t string_elt_seek(rdsi_index_t *index, rdsi_input_t *stream, uint32_t elt_idx,
                               offset str_pos, offset *out) {
   if (!out) return RDSI_FORMAT_ERR;
   rdsi_elt_row_t strrow = index->elt_table.elt_table[elt_idx];
   if (RDS_SXPTYPE(strrow.packed_flags) != STRSXP) return RDSI_INTERNAL_ERR;
 
-  offset seek_voff = rdsi_vector_payload_start(strrow);
   offset start_i = 0;
-
-  const rdsi_seek_table_t *reg = &index->strsxp_lookup.strsxp_registry;
-  const rdsi_seek_table_t *chkpts = &index->strsxp_lookup.charsxp_chkpts;
-  offset strsxp_lookup_idx = scan_seek_table_idx(reg, strrow.start_voffset);
-  if (strsxp_lookup_idx != UINT64_MAX) {
-    const strsxp_lookup_t *reg_rows = (const strsxp_lookup_t *)reg->seek_data;
-    strsxp_lookup_t parent_lookup = reg_rows[strsxp_lookup_idx];
-    if (parent_lookup.voffset == strrow.start_voffset) {
-      offset next_chkpt = (strsxp_lookup_idx + 1 < reg->n_seek_rows)
-                              ? reg_rows[strsxp_lookup_idx + 1].pos_in_strsxp
-                              : chkpts->n_seek_rows;
-      if (next_chkpt > parent_lookup.pos_in_strsxp) {
-        const rdsi_seek_table_t tmpseek = {
-            .seek_data = chkpts->seek_data + parent_lookup.pos_in_strsxp * chkpts->seek_row_bytes,
-            .seek_row_bytes = chkpts->seek_row_bytes,
-            .n_seek_rows = next_chkpt - parent_lookup.pos_in_strsxp
-        };
-        offset charsxp_chkpt_idx = scan_seek_table_idx(&tmpseek, str_pos);
-        if (charsxp_chkpt_idx != UINT64_MAX) {
-          charsxp_lookup_t charsxp_chkpt = ((const charsxp_lookup_t *)tmpseek.seek_data)[charsxp_chkpt_idx];
-          if (charsxp_chkpt.pos_in_string > str_pos) return RDSI_INTERNAL_ERR;
-          seek_voff = charsxp_chkpt.voffset;
-          start_i = charsxp_chkpt.pos_in_string;
-        }
-      }
-    }
-  }
+  offset seek_voff = 0;
+  RDSI_RET_ON_ERR(find_strsxp_chkpt(index, strrow, str_pos, &start_i, &seek_voff));
 
   RDSI_RET_ON_ERR(stream->seek(stream, seek_voff));
   offset pos_in_char = 0;
@@ -688,12 +743,27 @@ rdsi_return_t init_extractor_str_multi(rdsi_index_t *index, rdsi_input_t *stream
   RDSI_RET_ON_ERR(init_extractor_header(index, stream, extractor));
   RDSI_RET_ON_ERR(emit_container_header(extractor, index->header.serial_mode,
                                         STRSXP, n_elts));
-  offset byte_start, byte_end;
+  offset byte_start = 0, byte_end = 0;
+  offset end_pos = str_pos + n_elts;
   RDSI_RET_ON_ERR(string_elt_seek(index, stream, elt_idx, str_pos, &byte_start));
-  for (offset i = 0; i < n_elts; i++) {
-    RDSI_RET_ON_ERR(handle_one_charsxp(stream, index->elt_table.elt_table[elt_idx], &byte_end));
+  if (n_elts == 0) {
+    byte_end = byte_start;
+  } else if (end_pos == (offset)strrow.length) {
+    byte_end = strrow.body_end_voffset;
+  } else {
+    offset end_chk_i = 0, end_chk_voff = 0;
+    RDSI_RET_ON_ERR(find_strsxp_chkpt(index, strrow, end_pos, &end_chk_i, &end_chk_voff));
+    offset scan_i = str_pos;
+    if (end_chk_i > str_pos) {
+      RDSI_RET_ON_ERR(stream->seek(stream, end_chk_voff));
+      scan_i = end_chk_i;
+    }
+    offset pos_in_char = 0;
+    for (offset i = scan_i; i < end_pos; i++) {
+      RDSI_RET_ON_ERR(handle_one_charsxp(stream, strrow, &pos_in_char));
+    }
+    byte_end = stream->position(stream);
   }
-  byte_end = stream->position(stream);
   RDSI_RET_ON_ERR(append_redir_to_plan(extractor, (rdsi_redir_block_t){.redir_type = REDIR_FILE_BYTES, .offset = byte_start, .nbytes = byte_end - byte_start}));
   RDSI_RET_ON_ERR(finish_extractor_init(index, extractor, stream));
   return RDSI_SUCCESS;

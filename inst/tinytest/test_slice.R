@@ -341,6 +341,9 @@ local({
   s_big[9999L] <- paste(rep("LONGSTR_", 5000L), collapse = "")
   s_big[c(10000L, 10001L, 20000L, 20001L, 25005L)] <-
     c("", NA_character_, "caf\u00e9_20k", "after_20k", "very_last")
+  ## Short-element-count, large-byte-size STRSXP (~700 KB) to exercise STRSXP_CHKPT_BYTES
+  s_long_bytes <- sprintf("L%03d_%s", seq_len(350L), paste(rep("abcdefghij", 200L), collapse = ""))
+  s_long_bytes[c(1L, 150L, 350L)] <- c("", NA_character_, "last_long")
 
   long_named <- seq_len(12005L)
   names(long_named) <- sprintf("nm_%05d", seq_len(12005L))
@@ -359,6 +362,7 @@ local({
     all_empty   = s_all_empty,
     all_na      = s_all_na,
     big         = s_big,
+    long_bytes  = s_long_bytes,
     long_named  = long_named,
     short_named = short_named,
     tail        = c("t1", "t2")
@@ -377,6 +381,11 @@ local({
     list(path = "/all_na",            orig = s_all_na,                starts = c(1L, 9999L, 10001L, 11996L),        n = 5L),
     list(path = "/big",               orig = s_big,                   starts = c(1L, 9998L, 10000L, 10001L, 15000L, 20000L, 20001L, 24996L), n = 10L),
     list(path = "/big",               orig = s_big,                   starts = 25005L,                              n = 1L),
+    list(path = "/big",               orig = s_big,                   starts = c(500L, 10001L),                     n = 15000L),
+    list(path = "/big",               orig = s_big,                   starts = 5000L,                               n = 20006L),
+    list(path = "/long_bytes",        orig = s_long_bytes,            starts = c(1L, 125L, 150L, 260L, 346L),       n = 5L),
+    list(path = "/long_bytes",        orig = s_long_bytes,            starts = c(10L, 140L),                        n = 200L),
+    list(path = "/long_bytes",        orig = s_long_bytes,            starts = 1L,                                  n = 350L),
     list(path = "/long_named/@names", orig = names(long_named),       starts = c(1L, 9998L, 10001L, 12001L),        n = 5L),
     list(path = "/short_named/@names",orig = names(short_named),      starts = c(1L, 5L, 10L),                      n = 1L),
     list(path = "/tail",              orig = c("t1", "t2"),           starts = c(1L, 2L),                           n = 1L)

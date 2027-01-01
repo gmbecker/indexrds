@@ -129,3 +129,26 @@ with_temp_file(".rds", function(f1) {
     expect_false(rdsi_check_freshness(idx1, file = f2, error = FALSE))
   })
 })
+
+## Rotating active_stream pool (> RDSI_ACTIVE_STREAM_POOL_SIZE = 8 handles) + close()
+local({
+  n_handles <- 12L
+  fs <- vapply(seq_len(n_handles), function(k) tempfile(fileext = ".rds"), character(1L))
+  on.exit(unlink(fs), add = TRUE)
+  idxs <- vector("list", n_handles)
+  for (k in seq_len(n_handles)) {
+    saveRDS_bgzf(list(val = k * 10L, tag = paste0("h", k)), fs[k])
+    idxs[[k]] <- indexRDS(fs[k])
+  }
+  ## Extract across all 12 handles (forces LRU eviction of earliest streams)
+  for (k in seq_len(n_handles)) {
+    expect_identical(rdsi_extract_objs(idxs[[k]], "/val")[[1L]], k * 10L,
+                     info = paste("pool pass 1 handle", k))
+  }
+  ## Re-extract from evicted handle 1 and explicitly close + re-open handle 12
+  expect_identical(rdsi_extract_objs(idxs[[1L]], "/tag")[[1L]], "h1", info = "pool reopen evicted")
+  close(idxs[[n_handles]])
+  expect_identical(rdsi_extract_objs(idxs[[n_handles]], "/tag")[[1L]], paste0("h", n_handles),
+                   info = "pool reopen after close()")
+  for (k in seq_len(n_handles)) close(idxs[[k]])
+})

@@ -187,6 +187,7 @@ typedef struct {
   rdsi_extractor_t extractor;
   offset start;
   offset n_vec_elts;
+  bool succeeded;
 } rdsi_extract_ctx_t;
 
 static int cmp_extract_order(const void *a, const void *b) {
@@ -220,10 +221,10 @@ static void rdsi_extract_cleanup(void *data) {
   ctx->order = NULL;
   free(ctx->matches.elt_idxs);
   ctx->matches.elt_idxs = NULL;
-  if (ctx->stream) {
-    free_rdsi_input(ctx->stream);
-    ctx->stream = NULL;
+  if (ctx->stream && !ctx->succeeded) {
+    rdsi_close_stream(ctx->index);
   }
+  ctx->stream = NULL;
 }
 
 static SEXP extract_subobjs_body(void *data) {
@@ -232,8 +233,7 @@ static SEXP extract_subobjs_body(void *data) {
     return Rf_allocVector(VECSXP, 0);
   }
   build_extract_order(ctx);
-  ctx->stream =
-      create_rdsi_stream(ctx->index->filename, ctx->index->header.seek_mode, 0);
+  ctx->stream = rdsi_acquire_stream(ctx->index);
   if (!ctx->stream) {
     Rf_error("Error opening file for extraction");
   }
@@ -253,6 +253,7 @@ static SEXP extract_subobjs_body(void *data) {
                     R_NilValue);
     SET_VECTOR_ELT(ans, (R_xlen_t)orig_idx, R_Unserialize(&rinpstream));
   }
+  ctx->succeeded = true;
   UNPROTECT(1);
   return ans;
 }
@@ -386,8 +387,7 @@ static SEXP extract_slice_body(void *data) {
   }
 
   build_extract_order(ctx);
-  ctx->stream =
-      create_rdsi_stream(ctx->index->filename, ctx->index->header.seek_mode, 0);
+  ctx->stream = rdsi_acquire_stream(ctx->index);
   if (!ctx->stream) {
     Rf_error("Error opening file for extraction");
   }
@@ -446,6 +446,7 @@ static SEXP extract_slice_body(void *data) {
       SET_VECTOR_ELT(ans, (R_xlen_t)orig_idx, R_Unserialize(&rinpstream));
     }
   }
+  ctx->succeeded = true;
   UNPROTECT(1);
   return ans;
 }
@@ -780,6 +781,14 @@ SEXP R_rdsi_recompress(SEXP srcsxp, SEXP dstsxp, SEXP modesxp,
   return R_NilValue;
 }
 
+SEXP R_rdsi_close_stream(SEXP indexsxp) {
+  rdsi_index_t *index = (rdsi_index_t *)R_ExternalPtrAddr(indexsxp);
+  if (index) {
+    rdsi_close_stream(index);
+  }
+  return R_NilValue;
+}
+
 SEXP R_make_weak_ref(SEXP key, SEXP val) {
   if (TYPEOF(key) != ENVSXP && TYPEOF(key) != EXTPTRSXP && key != R_NilValue) {
     Rf_error("weak reference key must be an environment, externalptr, or NULL");
@@ -800,6 +809,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"R_save_rds_bgzf", (DL_FUNC)&R_save_rds_bgzf, 4},
     {"R_save_rds_blockxz", (DL_FUNC)&R_save_rds_blockxz, 5},
     {"R_rdsi_recompress", (DL_FUNC)&R_rdsi_recompress, 5},
+    {"R_rdsi_close_stream", (DL_FUNC)&R_rdsi_close_stream, 1},
     {"R_make_weak_ref", (DL_FUNC)&R_make_weak_ref, 2},
     {NULL, NULL, 0}};
 
