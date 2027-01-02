@@ -55,6 +55,9 @@ static offset position_raw(void *rdsi_in);
 static rdsi_return_t read_i32_raw(rdsi_input_t *stream, int32_t *out, uint8_t raw_out[4]);
 static rdsi_return_t read_header_rdsi(rdsi_input_t *stream, rdsi_index_t *index);
 
+
+
+
 // look at first 12 bytes to determine file type
 // if we don't get all 12, error
 // if it's not gzipped, assume raw [0] != 0x1f || [1] != 0x8b
@@ -371,6 +374,7 @@ static rdsi_index_t *g_stream_tail = NULL;
 static int g_stream_count = 0;
 
 static void stream_lru_unlink(rdsi_index_t *index) {
+    if (!index || !index->active_stream) return;
     if (index->stream_prev) {
         index->stream_prev->stream_next = index->stream_next;
     } else {
@@ -383,6 +387,8 @@ static void stream_lru_unlink(rdsi_index_t *index) {
     }
     index->stream_prev = NULL;
     index->stream_next = NULL;
+    free_rdsi_input(index->active_stream);
+    index->active_stream = NULL;
     g_stream_count--;
 }
 
@@ -401,8 +407,7 @@ static void stream_lru_push_head(rdsi_index_t *index) {
 void rdsi_close_stream(rdsi_index_t *index) {
     if (!index || !index->active_stream) return;
     stream_lru_unlink(index);
-    free_rdsi_input(index->active_stream);
-    index->active_stream = NULL;
+ 
 }
 
 rdsi_input_t *rdsi_acquire_stream(rdsi_index_t *index) {

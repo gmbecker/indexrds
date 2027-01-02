@@ -434,11 +434,17 @@ typedef struct rdsi_index {
     char *filename; // target RDS/RDA file path
     string_hash_table_t string_hash_table;
     rdsi_ref_cache_t ref_cache; // in-memory lazy cache of small self-contained ref definitions
+    uint16_t stream_pool_size; // resetable size of open stream (ie file descriptor) pool
     rdsi_input_t *active_stream; // lazily opened reusable extraction stream (O(1) LRU pool)
     struct rdsi_index *stream_prev;
     struct rdsi_index *stream_next;
     rdsi_strsxp_lookup_t strsxp_lookup;
 } rdsi_index_t;
+
+typedef struct {
+    rdsi_index_t *open_index_pool;
+    rdsi_table_extent_t index_pool_extent;
+};
 
 // --- Macros ---
 

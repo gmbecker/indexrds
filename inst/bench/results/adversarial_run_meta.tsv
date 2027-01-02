@@ -1,0 +1,3 @@
+# timestamp=2027-01-01T13:23:52-0800	commit=4cbba2b
+timestamp	git_sha	r_version	os	arch	n_reps	data_dir
+2027-01-01T13:23:52-0800	4cbba2b	4.5.1	Darwin	arm64	3	bench_data

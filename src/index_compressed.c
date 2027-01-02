@@ -337,18 +337,18 @@ static bool block_cache_hit(rdsi_block_stream_t *stream, offset target) {
     return false;
 }
 
-static int block_cache_pick_victim(const rdsi_block_stream_t *stream) {
+static int block_cache_pick_slot(const rdsi_block_stream_t *stream) {
     if (stream->indexing) return 0;
-    int victim = 0;
+    int oldest = 0;
     uint64_t oldest_tick = UINT64_MAX;
     for (int i = 0; i < RDSI_BLOCK_CACHE_SLOTS; i++) {
         if (stream->slots[i].nbytes == 0) return i;
         if (stream->slots[i].lru_tick < oldest_tick) {
             oldest_tick = stream->slots[i].lru_tick;
-            victim = i;
+            oldest = i;
         }
     }
-    return victim;
+    return oldest;
 }
 
 static rdsi_return_t block_load_into_slot(rdsi_block_stream_t *stream, int slot_idx) {
@@ -380,7 +380,7 @@ rdsi_return_t read_block_stream(void *rdsi_in, void *dest, offset nbytes) {
         if (!SLOT_CONTAINS(&stream->slots[stream->cur_slot], in->pos)) {
             if (!block_cache_hit(stream, in->pos)) {
                 if (in->pos == stream->next_raw_block) {
-                    RDSI_RET_ON_ERR(block_load_into_slot(stream, block_cache_pick_victim(stream)));
+                    RDSI_RET_ON_ERR(block_load_into_slot(stream, block_cache_pick_slot(stream)));
                 } else {
                     RDSI_RET_ON_ERR(seek_block_stream(rdsi_in, in->pos));
                     continue;
@@ -417,10 +417,10 @@ rdsi_return_t seek_block_stream(void *rdsi_in, offset n) {
         stream->next_raw_block = hdr->raw_offset;
         stream->has_live_block = false;
     }
-    int victim = block_cache_pick_victim(stream);
+    int slot_idx = block_cache_pick_slot(stream);
     while (1) {
-        RDSI_RET_ON_ERR(block_load_into_slot(stream, victim));
-        rdsi_block_slot_t *s = &stream->slots[victim];
+        RDSI_RET_ON_ERR(block_load_into_slot(stream, slot_idx));
+        rdsi_block_slot_t *s = &stream->slots[slot_idx];
         if (s->nbytes == 0 || s->raw_start > n)
             return RDSI_READ_ERR;
         if (n < s->raw_start + s->nbytes)
